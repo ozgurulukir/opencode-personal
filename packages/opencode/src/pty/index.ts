@@ -9,7 +9,7 @@ import { Shell } from "@/shell/shell"
 import type { Proc } from "#pty"
 import * as Log from "@opencode-ai/core/util/log"
 import { PtyID } from "./schema"
-import { trimBuffer } from "./ring.shared"
+import { replayChunkEnd, trimBuffer } from "./ring.shared"
 import { Effect, Layer, Context, Schema, Types } from "effect"
 import { zod } from "@opencode-ai/core/effect-zod"
 import { NonNegativeInt, PositiveInt, withStatics } from "@opencode-ai/core/schema"
@@ -327,8 +327,10 @@ export const layer = Layer.effect(
 
       if (data) {
         try {
-          for (let i = 0; i < data.length; i += BUFFER_CHUNK) {
-            ws.send(data.slice(i, i + BUFFER_CHUNK))
+          for (let i = 0; i < data.length; ) {
+            const end = replayChunkEnd(data, i, BUFFER_CHUNK)
+            ws.send(data.slice(i, end))
+            i = end
           }
         } catch {
           cleanup()
