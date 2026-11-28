@@ -9,6 +9,7 @@ import { Shell } from "@/shell/shell"
 import type { Proc } from "#pty"
 import * as Log from "@opencode-ai/core/util/log"
 import { PtyID } from "./schema"
+import { trimBuffer } from "./ring.shared"
 import { Effect, Layer, Context, Schema, Types } from "effect"
 import { zod } from "@opencode-ai/core/effect-zod"
 import { NonNegativeInt, PositiveInt, withStatics } from "@opencode-ai/core/schema"
@@ -248,10 +249,10 @@ export const layer = Layer.effect(
         }
 
         session.buffer += chunk
-        if (session.buffer.length <= BUFFER_LIMIT) return
-        const excess = session.buffer.length - BUFFER_LIMIT
-        session.buffer = session.buffer.slice(excess)
-        session.bufferCursor += excess
+        const trim = trimBuffer(session.buffer, BUFFER_LIMIT)
+        if (!trim.dropped) return
+        session.buffer = trim.buffer
+        session.bufferCursor += trim.dropped
       })
       proc.onExit(({ exitCode }) => {
         if (session.info.status === "exited") return

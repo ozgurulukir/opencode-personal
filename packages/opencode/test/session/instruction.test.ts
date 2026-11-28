@@ -250,6 +250,35 @@ describe("Instruction.resolve", () => {
       }),
     ),
   )
+
+  it.live("does not attach guides from a prefix-sharing sibling directory", () =>
+    isolatedTmpdir((base) =>
+      Effect.gen(function* () {
+        const root = path.join(base, "proj")
+        const sibling = path.join(base, "proj2")
+        const globalTmp = yield* tmpdirScoped()
+        yield* write(path.join(root, "sub", "AGENTS.md"), "# Sub Instructions")
+        yield* write(path.join(root, "sub", "file.ts"), "const x = 1")
+        yield* write(path.join(sibling, "AGENTS.md"), "# SIBLING LEAK")
+        yield* write(path.join(sibling, "file.ts"), "const x = 1")
+
+        yield* Effect.gen(function* () {
+          const svc = yield* Instruction.Service
+
+          // Positive control: reading inside the root still attaches the
+          // nearest guide within the root.
+          const inside = yield* svc.resolve([], path.join(root, "sub", "file.ts"), MessageID.make("msg-sibling-in"))
+          expect(inside.map((item) => item.filepath)).toEqual([path.join(root, "sub", "AGENTS.md")])
+
+          // Reading a file inside the sibling must not attach its guide: the
+          // upward walk is bounded by proper path containment, not a raw
+          // prefix comparison that a shared prefix passes.
+          const siblingResult = yield* svc.resolve([], path.join(sibling, "file.ts"), MessageID.make("msg-sibling-out"))
+          expect(siblingResult).toEqual([])
+        }).pipe(provideInstance(root), provideInstruction({ home: globalTmp, config: globalTmp }))
+      }),
+    ),
+  )
 })
 
 describe("Instruction.system", () => {

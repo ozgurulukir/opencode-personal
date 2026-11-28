@@ -17,7 +17,6 @@ import { useGlobalSDK } from "./global-sdk"
 import {
   bootstrapDirectory,
   bootstrapGlobal,
-  clearProviderRev,
   loadGlobalConfigQuery,
   loadPathQuery,
   loadProvidersQuery,
@@ -204,7 +203,6 @@ function createGlobalSync() {
       queue.clear(key)
       sessionMeta.delete(key)
       sdkCache.delete(key)
-      clearProviderRev(key)
       clearSessionPrefetchDirectory(key)
       clearPendingSessionPatchesForDirectory(directory)
       if (key !== directory) clearPendingSessionPatchesForDirectory(key)
