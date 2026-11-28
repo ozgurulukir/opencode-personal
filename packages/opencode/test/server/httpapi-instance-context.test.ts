@@ -155,6 +155,30 @@ describe("HttpApi instance context middleware", () => {
     }),
   )
 
+  it.live("resolves escape-sequence directories identically via query and header transports", () =>
+    Effect.gen(function* () {
+      const base = yield* tmpdirScoped({ git: true })
+      // Literal percent-escape in the directory name: the query transport
+      // arrives URL-decoded, the header transport arrives single-encoded, and
+      // decoding both paths again would resolve a different instance.
+      const dir = path.join(base, "a%20b")
+      yield* Effect.promise(() => mkdir(dir, { recursive: true }))
+      const project = yield* Project.use.fromDirectory(dir)
+      yield* serveProbe()
+
+      const viaQuery = yield* HttpClient.get(`/probe?directory=${encodeURIComponent(dir)}`)
+      expect(viaQuery.status).toBe(200)
+      expect(yield* viaQuery.json).toMatchObject({ directory: dir, projectID: project.project.id })
+
+      const viaHeader = yield* HttpClientRequest.get("/probe").pipe(
+        HttpClientRequest.setHeader("x-opencode-directory", encodeURIComponent(dir)),
+        HttpClient.execute,
+      )
+      expect(viaHeader.status).toBe(200)
+      expect(yield* viaHeader.json).toMatchObject({ directory: dir, projectID: project.project.id })
+    }),
+  )
+
   it.live("provides selected workspace id on control-plane routes", () =>
     Effect.gen(function* () {
       const dir = yield* tmpdirScoped({ git: true })

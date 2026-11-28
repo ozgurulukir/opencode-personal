@@ -69,8 +69,21 @@ function selectedWorkspaceID(url: URL, sessionWorkspaceID?: WorkspaceID): Worksp
   return sessionWorkspaceID ?? (workspaceParam ? WorkspaceID.make(workspaceParam) : undefined)
 }
 
+function decode(input: string): string {
+  try {
+    return decodeURIComponent(input)
+  } catch {
+    return input
+  }
+}
+
+// The query transport needs no decoding here: URLSearchParams already decoded
+// the value exactly once when the URL was parsed. The header transport does —
+// the SDK client sets x-opencode-directory single-encoded. Decoding
+// query-sourced values again would corrupt directories whose literal name
+// contains a percent-escape sequence (e.g. "a%20b").
 function defaultDirectory(request: HttpServerRequest.HttpServerRequest, url: URL): string {
-  return url.searchParams.get("directory") || request.headers["x-opencode-directory"] || process.cwd()
+  return url.searchParams.get("directory") || decode(request.headers["x-opencode-directory"] ?? "") || process.cwd()
 }
 
 function shouldStayOnControlPlane(request: HttpServerRequest.HttpServerRequest, url: URL): boolean {

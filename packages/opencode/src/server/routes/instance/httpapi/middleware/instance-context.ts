@@ -12,22 +12,16 @@ export class InstanceContextMiddleware extends HttpApiMiddleware.Service<
   }
 >()("@opencode/ExperimentalHttpApiInstanceContext") {}
 
-function decode(input: string): string {
-  try {
-    return decodeURIComponent(input)
-  } catch {
-    return input
-  }
-}
-
 function provideInstanceContext<E>(
   effect: Effect.Effect<HttpServerResponse.HttpServerResponse, E>,
   store: InstanceStore.Interface,
 ): Effect.Effect<HttpServerResponse.HttpServerResponse, E, WorkspaceRouteContext> {
   return Effect.gen(function* () {
     const route = yield* WorkspaceRouteContext
+    // route.directory is already a raw path: the routing middleware decoded
+    // the header transport and the query transport arrives URL-decoded.
     return yield* store.provide(
-      { directory: decode(route.directory) },
+      { directory: route.directory },
       effect.pipe(Effect.provideService(WorkspaceRef, route.workspaceID)),
     )
   })

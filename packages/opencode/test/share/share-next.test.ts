@@ -14,7 +14,7 @@ import { Provider } from "@/provider/provider"
 import { Session } from "@/session/session"
 import { MessageID, type SessionID } from "../../src/session/schema"
 import { SessionEvent } from "../../src/v2/session-event"
-import { ShareNext } from "@/share/share-next"
+import { RETRY_DELAYS_MS, RETRY_DELAYS_TOTAL_MS, ShareNext } from "@/share/share-next"
 import { SessionShareTable } from "../../src/share/share.sql"
 import { Database } from "@/storage/db"
 import { eq } from "drizzle-orm"
@@ -434,5 +434,153 @@ describe("ShareNext", () => {
       },
       { config: { enterprise: { url: "https://legacy-share.example.com" } } },
     ),
+  )
+
+  const seedShare = (sessionID: SessionID, shareID: string) =>
+    Effect.sync(() =>
+      Database.use((db) =>
+        db
+          .insert(SessionShareTable)
+          .values({
+            session_id: sessionID,
+            id: shareID,
+            url: `https://legacy-share.example.com/share/${shareID}`,
+            secret: `sec_${shareID}`,
+          })
+          .run(),
+      ),
+    )
+
+  it.live("retries a failed sync flush and delivers retained data on a later flush", () =>
+    provideTmpdirInstance(
+      () => {
+        let ok = false
+        const seen: Array<{ body: string }> = []
+        const firstReceived = Promise.withResolvers<void>()
+        const secondReceived = Promise.withResolvers<void>()
+        const client = HttpClient.make((req) => {
+          if (req.url.endsWith("/sync") && req.body._tag === "Uint8Array") {
+            seen.push({ body: new TextDecoder().decode(req.body.body) })
+            if (seen.length === 1) firstReceived.resolve()
+            if (seen.length === 2) secondReceived.resolve()
+          }
+          return Effect.succeed(json(req, { ok: ok }, ok ? 200 : 500))
+        })
+
+        return Effect.gen(function* () {
+          const share = yield* ShareNext.Service
+          const bus = yield* Bus.Service
+          const session = yield* Session.Service
+          const info = yield* session.create({ title: "retry target" })
+          yield* share.init()
+          yield* seedShare(info.id, "shr_retry")
+          yield* Effect.sleep(50)
+
+          // First flush fails with a 500 response.
+          yield* bus.publish(SessionEvent.DiffUpdated.Sync, {
+            sessionID: info.id,
+            timestamp: DateTime.makeUnsafe(Date.now()),
+            diff: [
+              {
+                file: "a.ts",
+                patch: "@@ -1,1 +1,1 @@\n-one\n+two\n",
+                additions: 1,
+                deletions: 1,
+                status: "modified",
+              },
+            ],
+          })
+          yield* Effect.promise(() => firstReceived.promise).pipe(Effect.timeout("10 seconds"))
+
+          // While the failed payload is queued, a new event merges into it.
+          yield* Effect.sleep(200)
+          yield* bus.publish(SessionEvent.Updated.Sync, {
+            sessionID: info.id,
+            timestamp: DateTime.makeUnsafe(Date.now()),
+            info: { title: "renamed" },
+          })
+          yield* Effect.sleep(200)
+          ok = true
+
+          // The retried flush delivers both the failed payload and the new data.
+          yield* Effect.promise(() => secondReceived.promise).pipe(Effect.timeout("10 seconds"))
+          yield* Effect.sleep(500)
+          expect(seen).toHaveLength(2)
+
+          const first = JSON.parse(seen[0].body) as { data: Array<{ type: string }> }
+          expect(first.data).toHaveLength(1)
+          expect(first.data[0].type).toBe("session_diff")
+
+          const second = JSON.parse(seen[1].body) as { data: Array<{ type: string; data: Record<string, unknown> }> }
+          expect(second.data.map((item) => item.type).sort()).toEqual(["session", "session_diff"])
+          expect(second.data.find((item) => item.type === "session")?.data).toMatchObject({ id: info.id })
+        }).pipe(Effect.provide(wired(client)))
+      },
+      { config: { enterprise: { url: "https://legacy-share.example.com" } } },
+    ),
+  )
+
+  it.live(
+    "leaves the payload queued when every flush attempt fails and delivers it on the next event",
+    () =>
+      provideTmpdirInstance(
+        () => {
+          let ok = false
+          const seen: Array<{ body: string }> = []
+          const client = HttpClient.make((req) => {
+            if (req.url.endsWith("/sync") && req.body._tag === "Uint8Array") {
+              seen.push({ body: new TextDecoder().decode(req.body.body) })
+            }
+            return Effect.succeed(json(req, { ok: ok }, ok ? 200 : 500))
+          })
+
+          return Effect.gen(function* () {
+            const share = yield* ShareNext.Service
+            const bus = yield* Bus.Service
+            const session = yield* Session.Service
+            const info = yield* session.create({ title: "exhausted target" })
+            yield* share.init()
+            yield* seedShare(info.id, "shr_exhausted")
+            yield* Effect.sleep(50)
+
+            yield* bus.publish(SessionEvent.DiffUpdated.Sync, {
+              sessionID: info.id,
+              timestamp: DateTime.makeUnsafe(Date.now()),
+              diff: [
+                {
+                  file: "a.ts",
+                  patch: "@@ -1,1 +1,1 @@\n-one\n+two\n",
+                  additions: 1,
+                  deletions: 1,
+                  status: "modified",
+                },
+              ],
+            })
+
+            // Initial flush plus all bounded retries fail; no further events arrive.
+            yield* Effect.sleep(RETRY_DELAYS_TOTAL_MS + 2500)
+            expect(seen).toHaveLength(1 + RETRY_DELAYS_MS.length)
+            expect(new Set(seen.map((item) => item.body)).size).toBe(1)
+
+            // The payload is still queued: the next event flushes it merged.
+            ok = true
+            yield* bus.publish(SessionEvent.Updated.Sync, {
+              sessionID: info.id,
+              timestamp: DateTime.makeUnsafe(Date.now()),
+              info: { title: "renamed" },
+            })
+            yield* Effect.sleep(1500)
+            expect(seen).toHaveLength(2 + RETRY_DELAYS_MS.length)
+            const last = JSON.parse(seen.at(-1)!.body) as { data: Array<{ type: string }> }
+            expect(last.data.map((item) => item.type).sort()).toEqual(["session", "session_diff"])
+
+            // Success removed the queue entry: no further re-sends.
+            yield* Effect.sleep(1500)
+            expect(seen).toHaveLength(2 + RETRY_DELAYS_MS.length)
+          }).pipe(Effect.provide(wired(client)))
+        },
+        { config: { enterprise: { url: "https://legacy-share.example.com" } } },
+      ),
+    30_000,
   )
 })
