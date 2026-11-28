@@ -19,6 +19,12 @@ import { SessionShareTable } from "./share.sql"
 const log = Log.create({ service: "share-next" })
 const disabled = process.env["OPENCODE_DISABLE_SHARE"] === "true" || process.env["OPENCODE_DISABLE_SHARE"] === "1"
 
+// Bounded retry cadence for a failed flush: one attempt per delay entry. When
+// attempts are exhausted the payload stays queued and the next lifecycle event
+// schedules a fresh cycle. Exported so tests can wait out the retry window.
+export const RETRY_DELAYS_MS = [1_000, 2_000]
+export const RETRY_DELAYS_TOTAL_MS = RETRY_DELAYS_MS.reduce((sum, delay) => sum + delay, 0)
+
 export type Api = {
   create: string
   sync: (shareID: string) => string
@@ -45,6 +51,7 @@ type State = {
   shared: Map<SessionID, Share | null>
   syncing: Set<SessionID>
   pendingSync: Set<SessionID>
+  flushing: Set<SessionID>
 }
 
 type Data =
@@ -120,6 +127,18 @@ export const layer = Layer.effect(
     const provider = yield* Provider.Service
     const session = yield* Session.Service
 
+    function schedule(sessionID: SessionID, scope: Scope.Closeable) {
+      return flush(sessionID).pipe(
+        Effect.delay(1000),
+        Effect.catchCause((cause) =>
+          Effect.sync(() => {
+            log.error("share flush failed", { sessionID, cause })
+          }),
+        ),
+        Effect.forkIn(scope),
+      )
+    }
+
     function sync(sessionID: SessionID, data: Data[]): Effect.Effect<void> {
       return Effect.gen(function* () {
         if (disabled) return
@@ -132,20 +151,16 @@ export const layer = Layer.effect(
           for (const item of data) {
             existing.set(key(item), item)
           }
-          return
+          // An entry can sit unflushed after the bounded retries of a previous
+          // cycle ran out, so merged data must also schedule a flush when no
+          // cycle is running. When one is, its retry loop re-reads the entry.
+          if (s.flushing.has(sessionID)) return
+          return yield* schedule(sessionID, s.scope)
         }
 
         const next = new Map(data.map((item) => [key(item), item]))
         s.queue.set(sessionID, next)
-        yield* flush(sessionID).pipe(
-          Effect.delay(1000),
-          Effect.catchCause((cause) =>
-            Effect.sync(() => {
-              log.error("share flush failed", { sessionID, cause })
-            }),
-          ),
-          Effect.forkIn(s.scope),
-        )
+        yield* schedule(sessionID, s.scope)
       })
     }
 
@@ -190,6 +205,7 @@ export const layer = Layer.effect(
           shared: new Map(),
           syncing: new Set(),
           pendingSync: new Set(),
+          flushing: new Set(),
         }
 
         yield* Effect.addFinalizer(() =>
@@ -200,6 +216,7 @@ export const layer = Layer.effect(
                 cache.shared.clear()
                 cache.syncing.clear()
                 cache.pendingSync.clear()
+                cache.flushing.clear()
               }),
             ),
           ),
@@ -298,24 +315,64 @@ export const layer = Layer.effect(
     const flush = Effect.fn("ShareNext.flush")(function* (sessionID: SessionID) {
       if (disabled) return
       const s = yield* InstanceState.get(state)
-      const queued = s.queue.get(sessionID)
-      if (!queued) return
+      if (s.flushing.has(sessionID)) return
+      s.flushing.add(sessionID)
+      yield* Effect.gen(function* () {
+        let failures = 0
+        while (true) {
+          const queued = s.queue.get(sessionID)
+          if (!queued) return
 
-      s.queue.delete(sessionID)
+          // Detach before posting so a concurrent sync() starts a fresh batch
+          // instead of mutating the payload being sent.
+          s.queue.delete(sessionID)
 
-      const share = yield* getCached(sessionID)
-      if (!share) return
+          const share = yield* getCached(sessionID)
+          if (!share) return
 
-      const req = yield* request()
-      const res = yield* HttpClientRequest.post(`${req.baseUrl}${req.api.sync(share.id)}`).pipe(
-        HttpClientRequest.setHeaders(req.headers),
-        HttpClientRequest.bodyJson({ secret: share.secret, data: Array.from(queued.values()) }),
-        Effect.flatMap((r) => http.execute(r)),
+          const req = yield* request()
+          const outcome = yield* HttpClientRequest.post(`${req.baseUrl}${req.api.sync(share.id)}`).pipe(
+            HttpClientRequest.setHeaders(req.headers),
+            HttpClientRequest.bodyJson({ secret: share.secret, data: Array.from(queued.values()) }),
+            Effect.flatMap((r) => http.execute(r)),
+            Effect.exit,
+          )
+
+          // Delivered: return so follow-up batches keep the delayed coalescing
+          // cadence of the sync() fork instead of being posted immediately.
+          if (Exit.isSuccess(outcome) && outcome.value.status >= 200 && outcome.value.status < 300) return
+
+          if (Exit.isSuccess(outcome)) {
+            log.warn("failed to sync share", { sessionID, shareID: share.id, status: outcome.value.status })
+          } else {
+            log.error("share flush failed", { sessionID, shareID: share.id, cause: outcome.cause })
+          }
+
+          // Keep the failed payload: fold it back under any newer batch (newer
+          // keys win) so a later successful flush still delivers it.
+          const current = s.queue.get(sessionID)
+          if (current) {
+            for (const [itemKey, item] of queued) {
+              if (!current.has(itemKey)) current.set(itemKey, item)
+            }
+          } else {
+            s.queue.set(sessionID, queued)
+          }
+
+          if (failures >= RETRY_DELAYS_MS.length) {
+            log.warn("share flush retries exhausted, payload left queued", { sessionID, shareID: share.id })
+            return
+          }
+          yield* Effect.sleep(RETRY_DELAYS_MS[failures])
+          failures++
+        }
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            s.flushing.delete(sessionID)
+          }),
+        ),
       )
-
-      if (res.status >= 400) {
-        log.warn("failed to sync share", { sessionID, shareID: share.id, status: res.status })
-      }
     })
 
     const full = Effect.fn("ShareNext.full")(function* (sessionID: SessionID) {
