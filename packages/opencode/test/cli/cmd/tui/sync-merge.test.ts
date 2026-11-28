@@ -15,9 +15,10 @@ describe("mergeSessionLists", () => {
   })
 
   test("fetched rows win for ids present in both", () => {
-    const merged = mergeSessionLists([{ ...session("ses_b"), title: "from-server" } as Session], [
-      { ...session("ses_b"), title: "from-event" } as Session,
-    ])
+    const merged = mergeSessionLists(
+      [{ ...session("ses_b"), title: "from-server" } as Session],
+      [{ ...session("ses_b"), title: "from-event" } as Session],
+    )
     expect(merged).toHaveLength(1)
     expect(merged[0].title).toBe("from-server")
   })

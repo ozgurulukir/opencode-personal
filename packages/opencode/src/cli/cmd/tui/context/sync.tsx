@@ -156,7 +156,9 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
     // the store but can be absent from the server-side snapshot. Wholesale
     // replace dropped it, and patchSession skips entries missing from the
     // store, so it never self-healed. Fetched rows win for ids present in
-    // both; store-only rows (event-inserted) survive.
+    // both; store-only rows (event-inserted) survive. Deliberately bootstrap-
+    // only: `session.refresh()` keeps its wholesale replace because it must
+    // re-apply the active list query (a merge would keep non-matching rows).
     function mergeSessions(fetched: Session[]): Session[] {
       return mergeSessionLists(fetched, store.session)
     }
@@ -483,11 +485,9 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
           if (store.status !== "complete") setStore("status", "partial")
           // non-blocking
           void Promise.all([
-            ...(
-              args.continue
-                ? []
-                : [sessionListPromise.then((sessions) => setStore("session", reconcile(mergeSessions(sessions))))]
-            ),
+            ...(args.continue
+              ? []
+              : [sessionListPromise.then((sessions) => setStore("session", reconcile(mergeSessions(sessions))))]),
             consoleStatePromise.then((consoleState) => setStore("console_state", reconcile(consoleState))),
             sdk.client.command.list({ workspace }).then((x) => setStore("command", reconcile(x.data ?? []))),
             sdk.client.lsp.status({ workspace }).then((x) => setStore("lsp", reconcile(x.data ?? []))),
