@@ -34,6 +34,9 @@ import path from "path"
 import { Global } from "@opencode-ai/core/global"
 import { JsonMigration } from "@/storage/json-migration"
 import { Database } from "@/storage/db"
+import { DataMigrationTable } from "@/data-migration.sql"
+import { ProjectTable } from "@/project/project.sql"
+import { eq } from "drizzle-orm"
 import { errorMessage } from "./util/error"
 import { PluginCommand } from "./cli/cmd/plug"
 import { Heap } from "./cli/heap"
@@ -123,13 +126,26 @@ const cli = yargs(args)
       run_id: processMetadata.runID,
     })
 
-    // Gate the one-shot import on the actual database file this process uses —
-    // not a hardcoded name: non-prod channels resolve opencode-<channel>.db
-    // (or OPENCODE_DB), so a hardcoded marker either re-runs the import on
-    // every boot or silently skips it when a prod DB already exists. An
+    // Gate the one-shot import on an in-DB completion marker written in the
+    // SAME transaction as the imported rows (data_migration.json-import): the
+    // old file-existence gate permanently skipped the import after a crash
+    // mid-import, because Database.Client() creates the file and commits the
+    // schema migrations before any data moves. The import is idempotent
+    // (conflict-nothing upserts), so re-running after a crash is safe. A DB
+    // that already holds data from a pre-marker version gets the marker
+    // backfilled instead of re-scanning every JSON file on each boot. An
     // ephemeral :memory: DB skips the migration entirely.
-    const marker = Database.Path === ":memory:" ? undefined : Database.Path
-    if (marker && !(await Filesystem.exists(marker))) {
+    if (Database.Path !== ":memory:") {
+      const markerDone = Database.use((db) =>
+        db.select({ name: DataMigrationTable.name }).from(DataMigrationTable).where(eq(DataMigrationTable.name, JsonMigration.JSON_IMPORT_MARKER)).get(),
+      )
+      if (!markerDone) {
+        const populated = Database.use((db) => db.select({ id: ProjectTable.id }).from(ProjectTable).limit(1).get())
+        if (populated) {
+          Database.use((db) =>
+            db.insert(DataMigrationTable).values({ name: JsonMigration.JSON_IMPORT_MARKER, time_completed: Date.now() }).onConflictDoNothing().run(),
+          )
+        } else {
       const tty = process.stderr.isTTY
       process.stderr.write("Performing one time database migration, may take a few minutes..." + EOL)
       const width = 36
@@ -169,6 +185,8 @@ const cli = yargs(args)
           `Warning: ${stats.errors.length} item(s) could not be migrated and could not be retried on the next boot; see the log file for details.` +
             EOL,
         )
+      }
+        }
       }
     }
   })

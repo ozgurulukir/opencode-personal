@@ -5,12 +5,18 @@ import * as Log from "@opencode-ai/core/util/log"
 import { ProjectTable } from "../project/project.sql"
 import { SessionTable, MessageTable, PartTable, TodoTable, PermissionTable } from "../session/session.sql"
 import { SessionShareTable } from "../share/share.sql"
+import { DataMigrationTable } from "../data-migration.sql"
 import path from "path"
 import { existsSync } from "fs"
 import { Filesystem } from "@/util/filesystem"
 import { Glob } from "@opencode-ai/core/util/glob"
 
 const log = Log.create({ service: "json-migration" })
+
+// Name of the data_migration completion row for the one-shot JSON import.
+// Written in the same transaction as the imported rows (see the COMMIT
+// block); the boot gate reads it instead of testing for the database file.
+export const JSON_IMPORT_MARKER = "json-import"
 
 export type Progress = {
   current: number
@@ -424,6 +430,15 @@ export async function run(db: SQLiteBunDatabase<any, any> | NodeSQLiteDatabase<a
     if (orphans.shares > 0) {
       log.warn("skipped orphaned session shares", { count: orphans.shares })
     }
+
+    // Completion marker rides the same transaction as the imported rows: a
+    // crash mid-import rolls the marker back with everything else, so the
+    // boot gate re-runs this (conflict-nothing, idempotent) import instead of
+    // silently skipping it forever.
+    db.insert(DataMigrationTable)
+      .values({ name: JSON_IMPORT_MARKER, time_completed: Date.now() })
+      .onConflictDoNothing()
+      .run()
 
     db.run("COMMIT")
   } catch (error) {
