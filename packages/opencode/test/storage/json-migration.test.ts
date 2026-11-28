@@ -614,6 +614,15 @@ describe("JSON to SQLite migration", () => {
     expect(stats.permissions).toBe(0)
     expect(stats.shares).toBe(0)
     expect(stats.errors).toEqual([])
+    // Nothing to import now or ever: the completion marker must be written so
+    // the boot gate stops re-entering the import branch on later boots.
+    expect(
+      db
+        .select()
+        .from(DataMigrationTable)
+        .all()
+        .some((row) => row.name === JsonMigration.JSON_IMPORT_MARKER),
+    ).toBe(true)
   })
 
   test("continues when a JSON file is unreadable and records an error", async () => {
