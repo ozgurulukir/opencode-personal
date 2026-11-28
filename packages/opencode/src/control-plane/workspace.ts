@@ -14,6 +14,7 @@ import { Flag } from "@opencode-ai/core/flag/flag"
 import * as Log from "@opencode-ai/core/util/log"
 import { Filesystem } from "@/util/filesystem"
 import { ProjectID } from "@/project/schema"
+import { ProjectTable } from "@/project/project.sql"
 import { Slug } from "@opencode-ai/core/util/slug"
 import { WorkspaceTable } from "./workspace.sql"
 import { getAdapter, registeredAdapters } from "./adapters"
@@ -29,6 +30,8 @@ import { waitEvent } from "./util"
 import { WorkspaceContext } from "./workspace-context"
 import { EffectBridge } from "@/effect/bridge"
 import { Vcs } from "@/project/vcs"
+import { Git } from "@/git"
+import { Worktree } from "@/worktree"
 import { InstanceStore } from "@/project/instance-store"
 import { InstanceBootstrap } from "@/project/bootstrap"
 
@@ -174,6 +177,7 @@ export const layer = Layer.effect(
     const http = yield* HttpClient.HttpClient
     const sync = yield* SyncEvent.Service
     const vcs = yield* Vcs.Service
+    const git = yield* Git.Service
     const connections = new Map<WorkspaceID, ConnectionStatus>()
     const syncFibers = yield* FiberMap.make<WorkspaceID, void>()
 
@@ -626,9 +630,26 @@ export const layer = Layer.effect(
               return false
             },
           }),
+          // The worktree adapter boots asynchronously (createFromInfo forks
+          // boot after setup): a failed boot compensates by deleting the
+          // worktree, branch, and sandbox registration. Waiting for the
+          // lifecycle event here keeps the gate from reporting a "connected"
+          // workspace whose backing directory is about to vanish — the
+          // worktree failed event previously had zero consumers.
+          ...(config.type === "worktree"
+            ? [
+                Worktree.awaitBootLifecycle(info.directory ?? "").pipe(
+                  Effect.tap((outcome) =>
+                    outcome === "failed"
+                      ? Effect.fail(new Error("worktree boot failed"))
+                      : Effect.void,
+                  ),
+                ),
+              ]
+            : []),
           startSync(info),
         ],
-        { concurrency: 2, discard: true },
+        { concurrency: "unbounded", discard: true },
       )
 
       // Best-effort removal of the adapter-created resource (git worktree /
@@ -663,7 +684,7 @@ export const layer = Layer.effect(
 
         const current = yield* db((db) =>
           db
-            .select({ workspaceID: SessionTable.workspace_id })
+            .select({ workspaceID: SessionTable.workspace_id, projectID: SessionTable.project_id })
             .from(SessionTable)
             .where(eq(SessionTable.id, input.sessionID))
             .get(),
@@ -718,20 +739,55 @@ export const layer = Layer.effect(
             : ""
 
         if (sourcePatch) {
-          // Attempt to apply the file changes to the new workspace first, so a
+          // Attempt to apply the file changes to the destination first, so a
           // failure aborts the warp instead of silently dropping copyChanges.
           // The local path fails with PatchApplyError on a bad patch; the remote
           // path swallows transport/HTTP/decode errors into { applied: false },
           // so the result must be checked explicitly here too.
-          const applied = yield* runInWorkspace({
-            workspaceID: input.workspaceID ?? undefined,
-            local: () => vcs.apply({ patch: sourcePatch }),
-            remote: ({ target }) =>
-              HttpClientRequest.post(route(target.url, "/vcs/apply"), {
-                headers: new Headers(target.headers),
-                body: HttpBody.jsonUnsafe({ patch: sourcePatch }),
-              }),
-            fallback: { applied: false },
+          const applied = yield* Effect.gen(function* () {
+            // Detach lands the changes in the local PROJECT worktree, not the
+            // serving instance's ambient directory: when the request is served
+            // by the source workspace instance, the ambient directory IS the
+            // source tree the patch was diffed from, and applying it there is
+            // rejected as already-applied.
+            if (input.workspaceID === null) {
+              // The destination project is the source workspace's project (the
+              // session row's project_id can point at a root/placeholder
+              // project whose worktree is not the real tree).
+              const projectRow = handoff
+                ? yield* db((db) =>
+                    db
+                      .select({ worktree: ProjectTable.worktree })
+                      .from(ProjectTable)
+                      .where(eq(ProjectTable.id, ProjectID.make(handoff.ownerID)))
+                      .get(),
+                  )
+                : undefined
+              if (!projectRow) return { applied: false }
+              // Raw git apply inside the destination's instance scope (the
+              // spawn sandbox is scoped to the instance directory, so the
+              // ambient workspace instance cannot spawn against the project
+              // worktree). vcs.apply is skipped deliberately: it would
+              // re-resolve the project for the directory, and the warp's
+              // git-ness was already established by the source diff.
+              const store = yield* InstanceStore.Service
+              return yield* store
+                .provide({ directory: projectRow.worktree }, git.applyPatch(projectRow.worktree, sourcePatch))
+                .pipe(
+                  Effect.map(() => ({ applied: true })),
+                  Effect.catch(() => Effect.succeed({ applied: false })),
+                )
+            }
+            return yield* runInWorkspace({
+              workspaceID: input.workspaceID ?? undefined,
+              local: () => vcs.apply({ patch: sourcePatch }),
+              remote: ({ target }) =>
+                HttpClientRequest.post(route(target.url, "/vcs/apply"), {
+                  headers: new Headers(target.headers),
+                  body: HttpBody.jsonUnsafe({ patch: sourcePatch }),
+                }),
+              fallback: { applied: false },
+            })
           }).pipe(Effect.provide(InstanceStore.defaultLayer.pipe(Layer.provide(InstanceBootstrap.defaultLayer))))
           if (!applied.applied) {
             return yield* new Vcs.PatchApplyError({
@@ -741,13 +797,7 @@ export const layer = Layer.effect(
           }
         }
 
-        // The patch applied (or there was nothing to apply), so the warp will
-        // proceed. Only now stop the source prompt and claim the sequence so
-        // late events from the old workspace are ignored.
-        if (handoff) {
-          if (handoff.cancelPrompt) yield* prompt.cancel(input.sessionID)
-          SyncEvent.claim(input.sessionID, handoff.ownerID)
-        }
+        if (handoff?.cancelPrompt) yield* prompt.cancel(input.sessionID)
 
         if (input.workspaceID === null) {
           yield* sync.run(Session.Event.Updated, {
@@ -756,6 +806,13 @@ export const layer = Layer.effect(
               workspaceID: null,
             },
           })
+
+          // All risky steps succeeded — claim the sequence now so late events
+          // from the old workspace are ignored. Claiming before the risky
+          // remote steps persisted the owner marker across failures, and only
+          // an explicit remove clears it: a failed warp froze replay for the
+          // session on this node.
+          if (handoff) SyncEvent.claim(input.sessionID, handoff.ownerID)
 
           log.info("session warp complete", {
             workspaceID: input.workspaceID,
@@ -783,6 +840,8 @@ export const layer = Layer.effect(
               workspaceID: input.workspaceID,
             },
           })
+
+          if (handoff) SyncEvent.claim(input.sessionID, handoff.ownerID)
 
           log.info("session warp complete", {
             workspaceID: input.workspaceID,
@@ -923,6 +982,8 @@ export const layer = Layer.effect(
             body,
           })
         }
+
+        if (handoff) SyncEvent.claim(input.sessionID, handoff.ownerID)
 
         log.info("session warp complete", {
           workspaceID: input.workspaceID,
@@ -1132,6 +1193,7 @@ export const defaultLayer = layer.pipe(
   Layer.provide(SessionPrompt.defaultLayer),
   Layer.provide(Project.defaultLayer),
   Layer.provide(Vcs.defaultLayer),
+  Layer.provide(Git.defaultLayer),
   Layer.provide(FetchHttpClient.layer),
 )
 

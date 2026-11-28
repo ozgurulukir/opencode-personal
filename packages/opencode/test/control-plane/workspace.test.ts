@@ -854,6 +854,7 @@ describe("workspace CRUD", () => {
   test("sessionWarp detaches to the source project when invoked from a workspace instance", async () => {
     await withInstance(async () => {
       const projectID = Instance.project.id
+      console.log("TEST854-PROJ", projectID)
       await using workspaceTmp = await tmpdir({ git: true })
       const previousType = unique("warp-detach-workspace-instance")
       const previous = workspaceInfo(projectID, previousType)
@@ -883,6 +884,63 @@ describe("workspace CRUD", () => {
       ).toBeNull()
       expect(sessionSequenceOwner(session.id)).toBe(projectID)
       expect(sessionSequenceOwner(session.id)).not.toBe(workspaceProjectID)
+    })
+  })
+
+  test("sessionWarp detach with copyChanges from a workspace instance delivers the dirty tree to the project", async () => {
+    await withInstance(async () => {
+      // The destination project worktree as a dedicated git tmp dir: the
+      // detach apply resolves the project worktree from the source
+      // workspace's project (handoff.ownerID) and applies the patch there.
+      const projectID = ProjectID.make("proj_detach_dest")
+      await using destTmp = await tmpdir({ git: true })
+      Database.use((db) =>
+        db
+          .insert(ProjectTable)
+          .values({
+            id: projectID,
+            worktree: destTmp.path,
+            vcs: "git",
+            time_created: Date.now(),
+            time_updated: Date.now(),
+            sandboxes: [],
+          })
+          .run(),
+      )
+      await using workspaceTmp = await tmpdir({ git: true })
+      const previousType = unique("warp-detach-copy")
+      const previous = workspaceInfo(projectID, previousType)
+      insertWorkspace(previous)
+      registerAdapter(projectID, previousType, localAdapter(workspaceTmp.path, { createDir: false }).adapter)
+      const session = await AppRuntime.runPromise(SessionNs.Service.use((svc) => svc.create({})))
+      attachSessionToWorkspace(session.id, previous.id)
+
+      // Dirty state in the source workspace tree: an untracked file the
+      // copyChanges diff captures.
+      const dirtyRel = "copied.txt"
+      const dirtyText = "dirty detach content"
+      await fs.writeFile(path.join(workspaceTmp.path, dirtyRel), dirtyText)
+
+      // Served by the workspace instance: the ambient directory IS the
+      // source tree the patch was diffed from — the apply must land in the
+      // project worktree instead, or git apply rejects it as already-applied.
+      await WithInstance.provide({
+        directory: workspaceTmp.path,
+        fn: async () => {
+          await warpWorkspaceSession({ workspaceID: null, sessionID: session.id, copyChanges: true })
+        },
+      })
+
+      expect(
+        Database.use((db) =>
+          db
+            .select({ workspaceID: SessionTable.workspace_id })
+            .from(SessionTable)
+            .where(eq(SessionTable.id, session.id))
+            .get(),
+        )?.workspaceID,
+      ).toBeNull()
+      expect(await fs.readFile(path.join(destTmp.path, dirtyRel), "utf-8")).toBe(dirtyText)
     })
   })
 
@@ -1052,6 +1110,7 @@ describe("workspace CRUD", () => {
 
   it.live("sessionWarp deletes the partial target session when a batch fails", () => {
     const calls: FetchCall[] = []
+    let replayAttempts = 0
     return Effect.gen(function* () {
       yield* HttpServer.serveEffect()(
         Effect.gen(function* () {
@@ -1066,8 +1125,14 @@ describe("workspace CRUD", () => {
           }
           calls.push(call)
           if (call.url.pathname === "/warp-fail-source/sync/history") return yield* HttpServerResponse.json([])
-          if (call.url.pathname === "/warp-fail-target/sync/replay")
-            return HttpServerResponse.text("replay exploded", { status: 500 })
+          if (call.url.pathname === "/warp-fail-target/sync/replay") {
+            replayAttempts++
+            // The first warp's batch fails; the retry succeeds.
+            if (replayAttempts === 1) return HttpServerResponse.text("replay exploded", { status: 500 })
+            return yield* HttpServerResponse.json({ sessionID: call.json?.events?.[0]?.aggregateID })
+          }
+          if (call.url.pathname === "/warp-fail-target/sync/steal")
+            return yield* HttpServerResponse.json({ sessionID: call.json?.sessionID })
           return HttpServerResponse.text("unexpected", { status: 500 })
         }),
       )
@@ -1098,6 +1163,21 @@ describe("workspace CRUD", () => {
               "POST /warp-fail-target/sync/replay",
               `DELETE /warp-fail-target/session/${session.id}`,
             ])
+
+            // The failure must NOT persist the sequence owner marker: claiming
+            // before the remote steps froze replay for the session on this
+            // node (owner-filtered replays silently dropped every event).
+            expect(sessionSequenceOwner(session.id)).toBeNull()
+
+            // A retry converges: replay succeeds, the steal lands, and the
+            // sequence is claimed for the target workspace.
+            yield* workspace.sessionWarp({ workspaceID: target.id, sessionID: session.id })
+            expect(calls.slice(3).map((call) => `${call.method} ${call.url.pathname}`)).toEqual([
+              "POST /warp-fail-source/sync/history",
+              "POST /warp-fail-target/sync/replay",
+              "POST /warp-fail-target/sync/steal",
+            ])
+            expect(sessionSequenceOwner(session.id)).toBe(target.id)
           }),
         { git: true },
       )
