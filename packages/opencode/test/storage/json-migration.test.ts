@@ -910,8 +910,10 @@ describe("JSON to SQLite migration", () => {
     })
 
     // Simulate the crash: the progress callback throws mid-transaction (after
-    // BEGIN, during the projects phase). run() must roll the whole import —
-    // rows AND the completion marker — back.
+    // BEGIN, during the projects phase). A JS exception is a faithful proxy
+    // for a process kill here — SQLite COMMIT is atomic, so both leave the
+    // same post-mortem state (no rows, no marker). run() must roll the whole
+    // import — rows AND the completion marker — back.
     await expect(
       JsonMigration.run(db, {
         progress: (event) => {
@@ -922,7 +924,11 @@ describe("JSON to SQLite migration", () => {
 
     expect(db.select().from(ProjectTable).all()).toHaveLength(0)
     expect(
-      db.select().from(DataMigrationTable).all().some((row) => row.name === JsonMigration.JSON_IMPORT_MARKER),
+      db
+        .select()
+        .from(DataMigrationTable)
+        .all()
+        .some((row) => row.name === JsonMigration.JSON_IMPORT_MARKER),
     ).toBe(false)
 
     // The next boot re-runs the import: it completes and writes the marker.
@@ -930,7 +936,11 @@ describe("JSON to SQLite migration", () => {
     expect(stats?.projects).toBe(1)
     expect(stats?.sessions).toBe(1)
     expect(
-      db.select().from(DataMigrationTable).all().some((row) => row.name === JsonMigration.JSON_IMPORT_MARKER),
+      db
+        .select()
+        .from(DataMigrationTable)
+        .all()
+        .some((row) => row.name === JsonMigration.JSON_IMPORT_MARKER),
     ).toBe(true)
   })
 })

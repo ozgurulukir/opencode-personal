@@ -33,6 +33,13 @@ export async function run(db: SQLiteBunDatabase<any, any> | NodeSQLiteDatabase<a
 
   if (!existsSync(storageDir)) {
     log.info("storage directory does not exist, skipping migration")
+    // Nothing to import now or ever — write the completion marker so the
+    // boot gate stops re-entering the import branch (and re-printing the
+    // migration banner) on every boot of a fresh install.
+    db.insert(DataMigrationTable)
+      .values({ name: JSON_IMPORT_MARKER, time_completed: Date.now() })
+      .onConflictDoNothing()
+      .run()
     return {
       projects: 0,
       sessions: 0,
