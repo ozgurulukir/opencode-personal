@@ -8,10 +8,11 @@ import { Instance } from "../../src/project/instance"
 import { WithInstance } from "../../src/project/with-instance"
 import { InstanceRuntime } from "../../src/project/instance-runtime"
 import { Worktree } from "../../src/worktree"
+import { Project } from "../../src/project/project"
 import { disposeAllInstances, provideInstance, provideTmpdirInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
-const it = testEffect(Layer.mergeAll(Worktree.defaultLayer, CrossSpawnSpawner.defaultLayer))
+const it = testEffect(Layer.mergeAll(Worktree.defaultLayer, Project.defaultLayer, CrossSpawnSpawner.defaultLayer))
 const wintest = process.platform !== "win32" ? it.live : it.live.skip
 
 function normalize(input: string) {
@@ -194,6 +195,44 @@ describe("Worktree", () => {
 
             yield* Effect.promise(() => ready)
             yield* svc.remove({ directory: info.directory })
+          }),
+        { git: true },
+      ),
+    )
+
+    wintest("awaitBootLifecycle resolves ready after createFromInfo", () =>
+      provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            const svc = yield* Worktree.Service
+            const info = yield* svc.makeWorktreeInfo("lifecycle-ready")
+            yield* svc.createFromInfo(info)
+            // createFromInfo returns after setup only; the gate must resolve
+            // once the forked boot emits its lifecycle event.
+            const outcome = yield* Worktree.awaitBootLifecycle(info.directory)
+            expect(outcome).toBe("ready")
+            yield* svc.remove({ directory: info.directory })
+          }),
+        { git: true },
+      ),
+    )
+
+    wintest("remove drops the sandbox registration setup added", () =>
+      provideTmpdirInstance(
+        (dir) =>
+          Effect.gen(function* () {
+            const svc = yield* Worktree.Service
+            const project = yield* Project.Service
+            const info = yield* svc.makeWorktreeInfo("sandbox-cleanup")
+            yield* svc.createFromInfo(info)
+            yield* Worktree.awaitBootLifecycle(info.directory)
+
+            const before = yield* project.sandboxes(Instance.project.id)
+            expect(before).toContain(info.directory)
+
+            yield* svc.remove({ directory: info.directory })
+            const after = yield* project.sandboxes(Instance.project.id)
+            expect(after).not.toContain(info.directory)
           }),
         { git: true },
       ),

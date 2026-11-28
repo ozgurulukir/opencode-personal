@@ -12,6 +12,7 @@ import * as Log from "@opencode-ai/core/util/log"
 import { Slug } from "@opencode-ai/core/util/slug"
 import { errorMessage } from "../util/error"
 import { BusEvent } from "@/bus/bus-event"
+import { waitEvent } from "@/control-plane/util"
 import { GlobalBus } from "@/bus/global"
 import { Git } from "@/git"
 import { gitRunner, type GitResult } from "../git/local-runner"
@@ -221,7 +222,10 @@ export const layer: Layer.Layer<
         throw new CreateFailedError({ message: created.stderr || created.text || "Failed to create git worktree" })
       }
 
-      yield* project.addSandbox(ctx.project.id, info.directory).pipe(Effect.catch(() => Effect.void))
+      // Register the canonical path: remove() removes by canonical key, so a
+      // raw registration diverges wherever the data dir sits under a symlink.
+      const canonicalDirectory = yield* canonical(info.directory)
+      yield* project.addSandbox(ctx.project.id, canonicalDirectory).pipe(Effect.catch(() => Effect.void))
     })
 
     const boot = Effect.fnUntraced(function* (info: Info, startCommand?: string) {
@@ -388,6 +392,11 @@ export const layer: Layer.Layer<
       }
 
       const directory = yield* canonical(input.directory)
+      // Drop the sandbox registration `setup()` added — every removal path
+      // (registered worktree, failed-boot compensation, managed-leftover
+      // cleanup) flows through here, so leaving the entry behind would
+      // orphan it in the project record.
+      yield* project.removeSandbox(ctx.project.id, directory).pipe(Effect.ignore)
 
       const list = yield* git(["worktree", "list", "--porcelain"], { cwd: ctx.worktree })
       if (list.code !== 0) {
@@ -625,5 +634,23 @@ export const appLayer = layer.pipe(
 )
 
 export const defaultLayer = appLayer.pipe(Layer.provide(InstanceLayer.layer))
+
+/**
+ * Resolves to "ready" or "failed" when the forked boot for `directory` (see
+ * `createFromInfo`, which returns after setup only) emits its lifecycle event,
+ * and fails on timeout. Callers that report success — the workspace create
+ * gate and the HTTP create route — must await this so they never report a
+ * worktree the background boot may compensate away (delete directory +
+ * branch + sandbox registration).
+ */
+export function awaitBootLifecycle(directory: string, timeoutMs = 60_000) {
+  const matches = (type: string) => (event: { payload: { type?: string }; directory?: string }) =>
+    event.payload.type === type && event.directory === directory
+  const failed = waitEvent({ timeout: timeoutMs, fn: matches(Event.Failed.type) }).pipe(Effect.as("failed" as const))
+  const ready = waitEvent({ timeout: timeoutMs, fn: matches(Event.Ready.type) }).pipe(Effect.as("ready" as const))
+  // The first lifecycle event wins; a timeout on either wait fails the
+  // effect (a silent boot is treated as a failure by the callers' gates).
+  return Effect.raceFirst(failed, ready)
+}
 
 export * as Worktree from "."

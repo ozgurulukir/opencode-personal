@@ -28,13 +28,6 @@ function createSession(input?: Session.CreateInput) {
   return runSession(Session.Service.use((svc) => svc.create(input)))
 }
 
-async function waitReady(directory: string) {
-  await waitGlobalBusEventPromise({
-    message: "timed out waiting for worktree.ready",
-    predicate: (event) => event.payload.type === Worktree.Event.Ready.type && event.directory === directory,
-  })
-}
-
 afterEach(async () => {
   await disposeAllInstances()
   await resetDatabase()
@@ -161,6 +154,16 @@ describe("experimental HttpApi", () => {
     await using tmp = await tmpdir({ git: true, config: { formatter: false, lsp: false } })
 
     const headers = { "x-opencode-directory": tmp.path, "content-type": "application/json" }
+    // The create route now awaits the worktree ready/failed lifecycle before
+    // responding, so the ready event fires before the response arrives —
+    // subscribe before issuing the request.
+    const readyPromise = waitGlobalBusEventPromise({
+      message: "timed out waiting for worktree.ready",
+      // Managed worktree dirs live under the data dir's worktree root; the
+      // exact directory is only known after the create response.
+      predicate: (event) =>
+        event.payload.type === Worktree.Event.Ready.type && (event.directory ?? "").includes("worktree"),
+    })
     const created = await app().request(ExperimentalPaths.worktree, {
       method: "POST",
       headers,
@@ -170,7 +173,7 @@ describe("experimental HttpApi", () => {
     expect(created.status).toBe(200)
     const info = (await created.json()) as Worktree.Info
     expect(info).toMatchObject({ name: "api-test", branch: "opencode/api-test" })
-    await waitReady(info.directory)
+    await readyPromise
 
     const listed = await app().request(ExperimentalPaths.worktree, { headers })
     expect(listed.status).toBe(200)
