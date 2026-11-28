@@ -154,8 +154,8 @@ export const layer = Layer.effect(
           // An entry can sit unflushed after the bounded retries of a previous
           // cycle ran out, so merged data must also schedule a flush when no
           // cycle is running. When one is, its retry loop re-reads the entry.
-          if (s.flushing.has(sessionID)) return
-          return yield* schedule(sessionID, s.scope)
+          if (!s.flushing.has(sessionID)) yield* schedule(sessionID, s.scope)
+          return
         }
 
         const next = new Map(data.map((item) => [key(item), item]))
@@ -323,18 +323,25 @@ export const layer = Layer.effect(
           const queued = s.queue.get(sessionID)
           if (!queued) return
 
+          // Resolve everything the POST needs before detaching, so a failure
+          // in the lookups cannot strand a detached payload without a retry.
+          const share = yield* getCached(sessionID)
+          if (!share) {
+            s.queue.delete(sessionID)
+            return
+          }
+          const req = yield* request()
+
           // Detach before posting so a concurrent sync() starts a fresh batch
           // instead of mutating the payload being sent.
           s.queue.delete(sessionID)
-
-          const share = yield* getCached(sessionID)
-          if (!share) return
-
-          const req = yield* request()
           const outcome = yield* HttpClientRequest.post(`${req.baseUrl}${req.api.sync(share.id)}`).pipe(
             HttpClientRequest.setHeaders(req.headers),
             HttpClientRequest.bodyJson({ secret: share.secret, data: Array.from(queued.values()) }),
             Effect.flatMap((r) => http.execute(r)),
+            // A hung share server must not pin the flushing guard forever:
+            // time the attempt out so it takes the retry path instead.
+            Effect.timeout("30 seconds"),
             Effect.exit,
           )
 

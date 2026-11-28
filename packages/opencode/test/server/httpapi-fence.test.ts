@@ -24,6 +24,10 @@ describe("Fence.scope", () => {
     expect(Fence.scope(url("/session/status"))).toBeUndefined()
     expect(Fence.scope(url("/config"))).toBeUndefined()
   })
+
+  test("falls back to the full scan for fork, which spawns a child aggregate", () => {
+    expect(Fence.scope(url("/session/ses_123/fork"))).toBeUndefined()
+  })
 })
 
 const bump = (aggregateID: string, seq: number) =>
@@ -40,8 +44,7 @@ const bump = (aggregateID: string, seq: number) =>
 const seedRow = (aggregateID: string) => bump(aggregateID, 1)
 
 const serve = (path: HttpRouter.PathInput, handler: Effect.Effect<HttpServerResponse.HttpServerResponse>) =>
-  HttpRouter.add("POST", path, handler)
-    .pipe(Layer.provide(fenceLayer), HttpRouter.serve, Layer.build)
+  HttpRouter.add("POST", path, handler).pipe(Layer.provide(fenceLayer), HttpRouter.serve, Layer.build)
 
 // Requests run against a scratch router wrapped by the fence middleware. Each
 // mutating handler bumps the event-sequence rows itself, so the fence header

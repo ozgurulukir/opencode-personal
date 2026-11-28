@@ -454,18 +454,18 @@ describe("ShareNext", () => {
   it.live("retries a failed sync flush and delivers retained data on a later flush", () =>
     provideTmpdirInstance(
       () => {
-          let ok = false
-          const seen: Array<{ body: string }> = []
-          const firstReceived = Promise.withResolvers<void>()
-          const secondReceived = Promise.withResolvers<void>()
-          const client = HttpClient.make((req) => {
-            if (req.url.endsWith("/sync") && req.body._tag === "Uint8Array") {
-              seen.push({ body: new TextDecoder().decode(req.body.body) })
-              if (seen.length === 1) firstReceived.resolve()
-              if (seen.length === 2) secondReceived.resolve()
-            }
-            return Effect.succeed(json(req, { ok: ok }, ok ? 200 : 500))
-          })
+        let ok = false
+        const seen: Array<{ body: string }> = []
+        const firstReceived = Promise.withResolvers<void>()
+        const secondReceived = Promise.withResolvers<void>()
+        const client = HttpClient.make((req) => {
+          if (req.url.endsWith("/sync") && req.body._tag === "Uint8Array") {
+            seen.push({ body: new TextDecoder().decode(req.body.body) })
+            if (seen.length === 1) firstReceived.resolve()
+            if (seen.length === 2) secondReceived.resolve()
+          }
+          return Effect.succeed(json(req, { ok: ok }, ok ? 200 : 500))
+        })
 
         return Effect.gen(function* () {
           const share = yield* ShareNext.Service

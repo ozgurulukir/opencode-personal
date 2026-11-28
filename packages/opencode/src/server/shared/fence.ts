@@ -17,9 +17,14 @@ const log = Log.create({ service: "fence" })
 // their fence loads can be scoped to that single row instead of scanning the
 // whole event-sequence table twice per mutating request. Paths without a
 // session target (e.g. POST /session) return undefined and keep the full scan.
+// Fork is excluded: it spawns a child session whose events key to the new id,
+// so the parent's row is not the only one that moves. The v2 /api/session
+// routes keep the full scan too (the session-id matcher only sees /session/...,
+// and an unresolvable id simply skips the wait rather than fencing wrongly).
 export function scope(url: URL): string[] | undefined {
   const sessionID = getWorkspaceRouteSessionID(url)
-  return sessionID ? [sessionID] : undefined
+  if (!sessionID || url.pathname.endsWith("/fork")) return undefined
+  return [sessionID]
 }
 
 export function load(ids?: string[]) {
