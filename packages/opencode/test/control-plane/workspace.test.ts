@@ -854,7 +854,6 @@ describe("workspace CRUD", () => {
   test("sessionWarp detaches to the source project when invoked from a workspace instance", async () => {
     await withInstance(async () => {
       const projectID = Instance.project.id
-      console.log("TEST854-PROJ", projectID)
       await using workspaceTmp = await tmpdir({ git: true })
       const previousType = unique("warp-detach-workspace-instance")
       const previous = workspaceInfo(projectID, previousType)
@@ -941,6 +940,60 @@ describe("workspace CRUD", () => {
         )?.workspaceID,
       ).toBeNull()
       expect(await fs.readFile(path.join(destTmp.path, dirtyRel), "utf-8")).toBe(dirtyText)
+    })
+  })
+
+  test("sessionWarp detach with copyChanges refuses a conflicting destination and stays unclaimed", async () => {
+    await withInstance(async () => {
+      const projectID = ProjectID.make("proj_detach_conflict")
+      await using destTmp = await tmpdir({ git: true })
+      Database.use((db) =>
+        db
+          .insert(ProjectTable)
+          .values({
+            id: projectID,
+            worktree: destTmp.path,
+            vcs: "git",
+            time_created: Date.now(),
+            time_updated: Date.now(),
+            sandboxes: [],
+          })
+          .run(),
+      )
+      await using workspaceTmp = await tmpdir({ git: true })
+      const previousType = unique("warp-detach-conflict")
+      const previous = workspaceInfo(projectID, previousType)
+      insertWorkspace(previous)
+      registerAdapter(projectID, previousType, localAdapter(workspaceTmp.path, { createDir: false }).adapter)
+      const session = await AppRuntime.runPromise(SessionNs.Service.use((svc) => svc.create({})))
+      attachSessionToWorkspace(session.id, previous.id)
+
+      // The patch adds copied.txt; the destination already has a different
+      // file at that path — git apply must exit non-zero and the warp must
+      // refuse instead of silently proceeding without the changes.
+      await fs.writeFile(path.join(workspaceTmp.path, "copied.txt"), "dirty source content")
+      await fs.writeFile(path.join(destTmp.path, "copied.txt"), "conflicting destination content")
+
+      await expect(
+        WithInstance.provide({
+          directory: workspaceTmp.path,
+          fn: async () => warpWorkspaceSession({ workspaceID: null, sessionID: session.id, copyChanges: true }),
+        }),
+      ).rejects.toThrow()
+
+      // The warp refused: the session stays attached and unclaimed.
+      expect(
+        Database.use((db) =>
+          db
+            .select({ workspaceID: SessionTable.workspace_id })
+            .from(SessionTable)
+            .where(eq(SessionTable.id, session.id))
+            .get(),
+        )?.workspaceID,
+      ).toBe(previous.id)
+      expect(sessionSequenceOwner(session.id)).toBeNull()
+      // Destination content untouched.
+      expect(await fs.readFile(path.join(destTmp.path, "copied.txt"), "utf-8")).toBe("conflicting destination content")
     })
   })
 

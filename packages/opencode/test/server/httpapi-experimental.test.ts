@@ -28,14 +28,6 @@ function createSession(input?: Session.CreateInput) {
   return runSession(Session.Service.use((svc) => svc.create(input)))
 }
 
-async function waitReady(directory: string) {
-  await waitGlobalBusEventPromise({
-    message: "timed out waiting for worktree.ready",
-    predicate: (event) => event.payload.type === Worktree.Event.Ready.type && event.directory === directory,
-  })
-}
-void waitReady
-
 afterEach(async () => {
   await disposeAllInstances()
   await resetDatabase()
@@ -167,7 +159,10 @@ describe("experimental HttpApi", () => {
     // subscribe before issuing the request.
     const readyPromise = waitGlobalBusEventPromise({
       message: "timed out waiting for worktree.ready",
-      predicate: (event) => event.payload.type === Worktree.Event.Ready.type,
+      // Managed worktree dirs live under the data dir's worktree root; the
+      // exact directory is only known after the create response.
+      predicate: (event) =>
+        event.payload.type === Worktree.Event.Ready.type && (event.directory ?? "").includes("worktree"),
     })
     const created = await app().request(ExperimentalPaths.worktree, {
       method: "POST",

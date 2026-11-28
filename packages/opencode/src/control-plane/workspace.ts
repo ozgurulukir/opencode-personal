@@ -638,13 +638,20 @@ export const layer = Layer.effect(
           // worktree failed event previously had zero consumers.
           ...(config.type === "worktree"
             ? [
-                Worktree.awaitBootLifecycle(info.directory ?? "").pipe(
-                  Effect.tap((outcome) =>
-                    outcome === "failed"
-                      ? Effect.fail(new Error("worktree boot failed"))
-                      : Effect.void,
-                  ),
-                ),
+                // The worktree adapter always resolves a directory, so
+                // absence is a programming error: fail fast instead of
+                // silently stalling on the 60s lifecycle timeout.
+                ...(info.directory
+                  ? [
+                      Worktree.awaitBootLifecycle(info.directory).pipe(
+                        Effect.tap((outcome) =>
+                          outcome === "failed"
+                            ? Effect.fail(new Error("worktree boot failed"))
+                            : Effect.void,
+                        ),
+                      ),
+                    ]
+                  : [Effect.fail(new Error("worktree workspace created without a directory"))]),
               ]
             : []),
           startSync(info),
@@ -757,24 +764,30 @@ export const layer = Layer.effect(
               const projectRow = handoff
                 ? yield* db((db) =>
                     db
-                      .select({ worktree: ProjectTable.worktree })
+                      .select({ worktree: ProjectTable.worktree, vcs: ProjectTable.vcs })
                       .from(ProjectTable)
                       .where(eq(ProjectTable.id, ProjectID.make(handoff.ownerID)))
                       .get(),
                   )
                 : undefined
               if (!projectRow) return { applied: false }
+              // Preserve vcs.apply's refusal semantics: only apply into a git
+              // destination.
+              if (projectRow.vcs !== "git") return { applied: false }
               // Raw git apply inside the destination's instance scope (the
               // spawn sandbox is scoped to the instance directory, so the
               // ambient workspace instance cannot spawn against the project
               // worktree). vcs.apply is skipped deliberately: it would
               // re-resolve the project for the directory, and the warp's
               // git-ness was already established by the source diff.
+              // Git.run never fails its error channel (spawn errors land in
+              // the Result), so the exit code — not the error channel — is
+              // the gate.
               const store = yield* InstanceStore.Service
               return yield* store
                 .provide({ directory: projectRow.worktree }, git.applyPatch(projectRow.worktree, sourcePatch))
                 .pipe(
-                  Effect.map(() => ({ applied: true })),
+                  Effect.map((result) => ({ applied: result.exitCode === 0 })),
                   Effect.catch(() => Effect.succeed({ applied: false })),
                 )
             }

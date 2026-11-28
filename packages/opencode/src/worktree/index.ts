@@ -222,7 +222,10 @@ export const layer: Layer.Layer<
         throw new CreateFailedError({ message: created.stderr || created.text || "Failed to create git worktree" })
       }
 
-      yield* project.addSandbox(ctx.project.id, info.directory).pipe(Effect.catch(() => Effect.void))
+      // Register the canonical path: remove() removes by canonical key, so a
+      // raw registration diverges wherever the data dir sits under a symlink.
+      const canonicalDirectory = yield* canonical(info.directory)
+      yield* project.addSandbox(ctx.project.id, canonicalDirectory).pipe(Effect.catch(() => Effect.void))
     })
 
     const boot = Effect.fnUntraced(function* (info: Info, startCommand?: string) {
