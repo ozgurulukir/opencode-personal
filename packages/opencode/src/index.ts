@@ -15,7 +15,6 @@ import { InstallationVersion } from "@opencode-ai/core/installation/version"
 import { NamedError } from "@opencode-ai/core/util/error"
 import { FormatError } from "./cli/error"
 import { ServeCommand } from "./cli/cmd/serve"
-import { Filesystem } from "@/util/filesystem"
 import { DebugCommand } from "./cli/cmd/debug"
 import { StatsCommand } from "./cli/cmd/stats"
 import { McpCommand } from "./cli/cmd/mcp"
@@ -34,6 +33,9 @@ import path from "path"
 import { Global } from "@opencode-ai/core/global"
 import { JsonMigration } from "@/storage/json-migration"
 import { Database } from "@/storage/db"
+import { DataMigrationTable } from "@/data-migration.sql"
+import { ProjectTable } from "@/project/project.sql"
+import { eq } from "drizzle-orm"
 import { errorMessage } from "./util/error"
 import { PluginCommand } from "./cli/cmd/plug"
 import { Heap } from "./cli/heap"
@@ -123,52 +125,79 @@ const cli = yargs(args)
       run_id: processMetadata.runID,
     })
 
-    // Gate the one-shot import on the actual database file this process uses —
-    // not a hardcoded name: non-prod channels resolve opencode-<channel>.db
-    // (or OPENCODE_DB), so a hardcoded marker either re-runs the import on
-    // every boot or silently skips it when a prod DB already exists. An
+    // Gate the one-shot import on an in-DB completion marker written in the
+    // SAME transaction as the imported rows (data_migration.json-import): the
+    // old file-existence gate permanently skipped the import after a crash
+    // mid-import, because Database.Client() creates the file and commits the
+    // schema migrations before any data moves. The import is idempotent
+    // (conflict-nothing upserts), so re-running after a crash is safe. A DB
+    // that already holds data from a pre-marker version gets the marker
+    // backfilled: re-running the import there would be one wasted full scan
+    // (idempotent, no dupes), but it would also permanently suppress the
+    // legacy JSON of a DB damaged by the old skip bug whose user kept using
+    // the old version afterwards — the backfill preserves that status quo,
+    // and `opencode db migrate` remains the manual escape hatch. An
     // ephemeral :memory: DB skips the migration entirely.
-    const marker = Database.Path === ":memory:" ? undefined : Database.Path
-    if (marker && !(await Filesystem.exists(marker))) {
-      const tty = process.stderr.isTTY
-      process.stderr.write("Performing one time database migration, may take a few minutes..." + EOL)
-      const width = 36
-      const orange = "\x1b[38;5;214m"
-      const muted = "\x1b[0;2m"
-      const reset = "\x1b[0m"
-      let last = -1
-      if (tty) process.stderr.write("\x1b[?25l")
-      let stats: Awaited<ReturnType<typeof JsonMigration.run>>
-      try {
-        stats = await JsonMigration.run(drizzle({ client: Database.Client().$client }), {
-          progress: (event) => {
-            const percent = Math.floor((event.current / event.total) * 100)
-            if (percent === last && event.current !== event.total) return
-            last = percent
-            if (tty) {
-              const fill = Math.round((percent / 100) * width)
-              const bar = `${"■".repeat(fill)}${"･".repeat(width - fill)}`
-              process.stderr.write(
-                `\r${orange}${bar} ${percent.toString().padStart(3)}%${reset} ${muted}${event.label.padEnd(12)} ${event.current}/${event.total}${reset}`,
-              )
-              if (event.current === event.total) process.stderr.write("\n")
-            } else {
-              process.stderr.write(`sqlite-migration:${percent}${EOL}`)
+    if (Database.Path !== ":memory:") {
+      const markerDone = Database.use((db) =>
+        db
+          .select({ name: DataMigrationTable.name })
+          .from(DataMigrationTable)
+          .where(eq(DataMigrationTable.name, JsonMigration.JSON_IMPORT_MARKER))
+          .get(),
+      )
+      if (!markerDone) {
+        const populated = Database.use((db) => db.select({ id: ProjectTable.id }).from(ProjectTable).limit(1).get())
+        if (populated) {
+          Database.use((db) =>
+            db
+              .insert(DataMigrationTable)
+              .values({ name: JsonMigration.JSON_IMPORT_MARKER, time_completed: Date.now() })
+              .onConflictDoNothing()
+              .run(),
+          )
+        } else {
+          const tty = process.stderr.isTTY
+          process.stderr.write("Performing one time database migration, may take a few minutes..." + EOL)
+          const width = 36
+          const orange = "\x1b[38;5;214m"
+          const muted = "\x1b[0;2m"
+          const reset = "\x1b[0m"
+          let last = -1
+          if (tty) process.stderr.write("\x1b[?25l")
+          let stats: Awaited<ReturnType<typeof JsonMigration.run>>
+          try {
+            stats = await JsonMigration.run(drizzle({ client: Database.Client().$client }), {
+              progress: (event) => {
+                const percent = Math.floor((event.current / event.total) * 100)
+                if (percent === last && event.current !== event.total) return
+                last = percent
+                if (tty) {
+                  const fill = Math.round((percent / 100) * width)
+                  const bar = `${"■".repeat(fill)}${"･".repeat(width - fill)}`
+                  process.stderr.write(
+                    `\r${orange}${bar} ${percent.toString().padStart(3)}%${reset} ${muted}${event.label.padEnd(12)} ${event.current}/${event.total}${reset}`,
+                  )
+                  if (event.current === event.total) process.stderr.write("\n")
+                } else {
+                  process.stderr.write(`sqlite-migration:${percent}${EOL}`)
+                }
+              },
+            })
+          } finally {
+            if (tty) process.stderr.write("\x1b[?25h")
+            else {
+              process.stderr.write(`sqlite-migration:done${EOL}`)
             }
-          },
-        })
-      } finally {
-        if (tty) process.stderr.write("\x1b[?25h")
-        else {
-          process.stderr.write(`sqlite-migration:done${EOL}`)
+          }
+          process.stderr.write("Database migration complete." + EOL)
+          if (stats.errors.length > 0) {
+            process.stderr.write(
+              `Warning: ${stats.errors.length} item(s) could not be migrated and could not be retried on the next boot; see the log file for details.` +
+                EOL,
+            )
+          }
         }
-      }
-      process.stderr.write("Database migration complete." + EOL)
-      if (stats.errors.length > 0) {
-        process.stderr.write(
-          `Warning: ${stats.errors.length} item(s) could not be migrated and could not be retried on the next boot; see the log file for details.` +
-            EOL,
-        )
       }
     }
   })

@@ -11,6 +11,7 @@ import { ProjectTable } from "../../src/project/project.sql"
 import { ProjectID } from "../../src/project/schema"
 import { SessionTable, MessageTable, PartTable, TodoTable, PermissionTable } from "../../src/session/session.sql"
 import { SessionShareTable } from "../../src/share/share.sql"
+import { DataMigrationTable } from "../../src/data-migration.sql"
 import { SessionID, MessageID, PartID } from "../../src/session/schema"
 
 // Test fixtures
@@ -613,6 +614,15 @@ describe("JSON to SQLite migration", () => {
     expect(stats.permissions).toBe(0)
     expect(stats.shares).toBe(0)
     expect(stats.errors).toEqual([])
+    // Nothing to import now or ever: the completion marker must be written so
+    // the boot gate stops re-entering the import branch on later boots.
+    expect(
+      db
+        .select()
+        .from(DataMigrationTable)
+        .all()
+        .some((row) => row.name === JsonMigration.JSON_IMPORT_MARKER),
+    ).toBe(true)
   })
 
   test("continues when a JSON file is unreadable and records an error", async () => {
@@ -887,5 +897,59 @@ describe("JSON to SQLite migration", () => {
       .map((r) => r.id)
       .sort()
     expect(ids).toEqual([ProjectID.make("proj_good_1"), ProjectID.make("proj_good_2")])
+  })
+
+  test("a crash mid-import leaves the marker unwritten; the next run completes", async () => {
+    await writeProject(storageDir, {
+      id: "proj_test123abc",
+      worktree: "/test/path",
+      vcs: "git",
+      name: "Test Project",
+      time: { created: 1700000000000, updated: 1700000001000 },
+      sandboxes: [],
+    })
+    await writeSession(storageDir, "proj_test123abc", {
+      id: "ses_test456def",
+      projectID: "proj_test123abc",
+      slug: "crash",
+      directory: "/test/path",
+      title: "Crash Session",
+      version: "1.0.0",
+      time: { created: 1700000000000, updated: 1700000001000 },
+    })
+
+    // Simulate the crash: the progress callback throws mid-transaction (after
+    // BEGIN, during the projects phase). A JS exception is a faithful proxy
+    // for a process kill here — SQLite COMMIT is atomic, so both leave the
+    // same post-mortem state (no rows, no marker). run() must roll the whole
+    // import — rows AND the completion marker — back.
+    await expect(
+      JsonMigration.run(db, {
+        progress: (event) => {
+          if (event.label === "projects") throw new Error("simulated crash")
+        },
+      }),
+    ).rejects.toThrow("simulated crash")
+
+    expect(db.select().from(ProjectTable).all()).toHaveLength(0)
+    expect(
+      db
+        .select()
+        .from(DataMigrationTable)
+        .all()
+        .some((row) => row.name === JsonMigration.JSON_IMPORT_MARKER),
+    ).toBe(false)
+
+    // The next boot re-runs the import: it completes and writes the marker.
+    const stats = await JsonMigration.run(db)
+    expect(stats?.projects).toBe(1)
+    expect(stats?.sessions).toBe(1)
+    expect(
+      db
+        .select()
+        .from(DataMigrationTable)
+        .all()
+        .some((row) => row.name === JsonMigration.JSON_IMPORT_MARKER),
+    ).toBe(true)
   })
 })
