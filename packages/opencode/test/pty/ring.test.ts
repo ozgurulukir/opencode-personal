@@ -62,7 +62,7 @@ describe("replayChunkEnd", () => {
   })
 
   test("ends the chunk before a high surrogate at the boundary", () => {
-    // "abc😀def" is 7 units (a, b, c, high, low, d, e...). A raw cap at 4
+    // "abc😀def" is 8 units (a, b, c, high, low, d, e, f). A raw cap at 4
     // would split the pair after the high half; the chunk ends one unit
     // earlier and the next chunk starts on the whole pair.
     const data = "abc\ud83d\ude00def"

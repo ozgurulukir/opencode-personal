@@ -16,10 +16,13 @@ export function trimBuffer(buffer: string, limit: number): { buffer: string; dro
 }
 
 // Returns the end offset (exclusive) of the next replay chunk starting at
-// `start`, capped at `maxSize` code units. Never ends a chunk between the
-// halves of a surrogate pair: WebSocket text frames are UTF-8 serialized and
-// a lone half becomes a replacement character on the wire. The final chunk
-// always runs to the end of the string, which is pair-safe by construction.
+// `start`, capped at `maxSize` code units (`maxSize` must be at least 1 —
+// the sole call site passes a positive constant; a smaller value would
+// return `start` and loop the caller forever). Never ends a chunk between
+// the halves of a surrogate pair: WebSocket text frames are UTF-8 serialized
+// and a lone half becomes a replacement character on the wire. The final
+// chunk always runs to the end of the string, which is pair-safe by
+// construction.
 export function replayChunkEnd(data: string, start: number, maxSize: number): number {
   let end = Math.min(start + maxSize, data.length)
   if (end < data.length) {
