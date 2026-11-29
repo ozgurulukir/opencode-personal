@@ -4,6 +4,25 @@ This package follows the root [AGENTS.md](../../AGENTS.md) for general repo rule
 
 This file covers package-specific conventions only.
 
+## Subsystem guides
+
+Read the nearest nested guide before modifying a subsystem:
+
+| Area                                            | Guide                                                                                                                                                                                                                                                                              |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Session, compaction, prompts                    | [src/session/AGENTS.md](src/session/AGENTS.md)                                                                                                                                                                                                                                     |
+| V2 session read model & subagent                | [src/v2/AGENTS.md](src/v2/AGENTS.md)                                                                                                                                                                                                                                               |
+| Agent permissions & nesting                     | [src/agent/AGENTS.md](src/agent/AGENTS.md)                                                                                                                                                                                                                                         |
+| Permission rules & evaluation                   | [src/permission/AGENTS.md](src/permission/AGENTS.md)                                                                                                                                                                                                                               |
+| Tools, truncation, SSRF                         | [src/tool/AGENTS.md](src/tool/AGENTS.md)                                                                                                                                                                                                                                           |
+| Skills & zvec auto-match                        | [src/skill/AGENTS.md](src/skill/AGENTS.md)                                                                                                                                                                                                                                         |
+| Providers & transforms                          | [src/provider/AGENTS.md](src/provider/AGENTS.md)                                                                                                                                                                                                                                   |
+| MCP & LSP                                       | [src/mcp/AGENTS.md](src/mcp/AGENTS.md), [src/lsp/AGENTS.md](src/lsp/AGENTS.md)                                                                                                                                                                                                     |
+| Plugins, storage, sync, snapshot, search, share | [src/plugin/AGENTS.md](src/plugin/AGENTS.md), [src/storage/AGENTS.md](src/storage/AGENTS.md), [src/sync/AGENTS.md](src/sync/AGENTS.md), [src/snapshot/AGENTS.md](src/snapshot/AGENTS.md), [src/search/AGENTS.md](src/search/AGENTS.md), [src/share/AGENTS.md](src/share/AGENTS.md) |
+| CLI, `run` scrollback, TUI                      | [src/cli/AGENTS.md](src/cli/AGENTS.md), [src/cli/cmd/run/AGENTS.md](src/cli/cmd/run/AGENTS.md), [src/cli/cmd/tui/AGENTS.md](src/cli/cmd/tui/AGENTS.md)                                                                                                                             |
+| Server & HttpApi routes                         | [src/server/AGENTS.md](src/server/AGENTS.md), [src/server/routes/instance/httpapi/AGENTS.md](src/server/routes/instance/httpapi/AGENTS.md)                                                                                                                                         |
+| Test fixtures & Effect helpers                  | [test/AGENTS.md](test/AGENTS.md)                                                                                                                                                                                                                                                   |
+
 ## Prompt architecture
 
 System prompt uses a **shared core + provider delta** structure:
@@ -15,7 +34,7 @@ System prompt uses a **shared core + provider delta** structure:
 **Assembly flow** (`session/llm.ts:130-199`):
 
 1. `prefix` = core + delta (cacheable, stable across turns for same model; resolved at `llm.ts:135` from `agent.prompt ?? SystemPrompt.provider(model).prefix`)
-2. `suffix` = environment + skills + structured-output hint + user system (dynamic, session-specific; built in `run-loop.ts:315-321`)
+2. `suffix` = environment + skills + structured-output hint + user system (dynamic, session-specific; built via `assemblePromptSuffix` in `session/loop/run-loop.ts`)
 3. Plugin transform hook may mutate `{system}`; an emptied prefix is restored and a mutated prefix is warned (`llm.ts:140-152`)
 
 **Known limitations (documented, not bugs to fix here):**
@@ -83,6 +102,8 @@ ln -sf "$PWD/dist/opencode-linux-x64/bin/opencode" ~/.local/bin/opencode-dev
 Renaming the binary does not affect the runtime — channel/DB/data-dir are build-time baked (`OPENCODE_CHANNEL` define), not derived from the binary name. A local build uses channel `local`, so it reads/writes `opencode-local.db` (separate from the npm release's `opencode.db`). Re-running `bun run build -- --single ...` refreshes `opencode-dev` automatically since the symlink points at the fixed `dist/...` path.
 
 - Build-time pre-bundle entrypoints must live under the project tree: Bun resolves bare imports relative to the entry file, not the cwd, so a `mkdtemp(os.tmpdir())` entry fails with "Could not resolve" on workspace deps. `script/build.ts` stages the tree-sitter worker source under `packages/opencode/` for this reason.
+- **Compiled-binary tree-sitter worker & native lib**: Bun `compile` mode cannot load `files`-map virtual entries as `Worker` scripts, and `Bun.build` plugins (`onResolve`/`onLoad`) only intercept static imports — patch dynamic imports in source before `Bun.build()`. `script/build.ts` pre-bundles `parser.worker.js` (inlining `web-tree-sitter` and `web-tree-sitter.wasm` bytes via `Parser.init({ wasmBinary })`) as an `embedded:ts-worker-bundle` text module; `src/util/ts-worker.ts` extracts it to the data dir (`parser.worker.bundle-<WORKER_BUNDLE_VERSION>.js`) and sets `OTUI_TREE_SITTER_WORKER_PATH` at boot. `src/util/opentui-lib.ts` resolves `libopentui.so` for compile vs dev mode. On `@opentui/core` / `web-tree-sitter` upgrades, refresh `patches/@opentui%2Fcore@0.2.16.patch`, bump `WORKER_BUNDLE_VERSION`, and rebuild.
+- **Debugging raw markdown / silent binary exit**: Both `<markdown>` and `<code filetype="markdown">` TUI branches (`OPENCODE_EXPERIMENTAL_MARKDOWN` defaults true) need the tree-sitter worker; `@opentui/core` `highlightOnce` swallows `Parser.init` errors into `{ error }`, which `startHighlight` ignores (`highlights ?? []` → plain text). In compiled ESM binaries, `Bun.write({ append: true })` and `require("fs")` fail — use top-level `import { appendFileSync } from "fs"`. If a compiled binary TUI renders then exits cleanly with code 0 (`worker shutting down` in logs) after a branch switch/rollback, stale `node_modules` left duplicate `@opentui/core` or `solid-js` copies embedded at build time — delete all `node_modules` across root and `packages/*`, run `bun install`, and rebuild.
 
 ## CLI Event Loop Architecture
 
@@ -227,8 +248,6 @@ evaluate every sibling, which defeats tree-shaking and slows module load.
 
 Use these rules when writing or migrating Effect code.
 
-See `specs/effect/migration.md` for the compact pattern reference and examples.
-
 ## Core
 
 - Use `Effect.gen(function* () { ... })` for composition.
@@ -271,7 +290,7 @@ See `specs/effect/migration.md` for the compact pattern reference and examples.
 ## Effect v4 beta API
 
 - `Effect.fork` and `Effect.forkDaemon` do not exist. Use `Effect.forkIn(scope)` to fork a fiber into a specific scope.
-- For fiber error handling in `FiberMap`, use `Effect.tapError` (observe + propagate) instead of `Effect.catch` (swallow). The error propagates, the fiber fails, and FiberMap auto-removes it. See `control-plane/workspace.ts:512`.
+- For fiber error handling in `FiberMap`, use `Effect.tapError` (observe + propagate) instead of `Effect.catch` (swallow). The error propagates, the fiber fails, and FiberMap auto-removes it. See `control-plane/workspace.ts`.
 - `Effect.catchAll` is renamed to `Effect.catch` in v4. Signature is the same: `Effect.catch(f: (e: E) => Effect<A2, E2, R2>)`. Using the v3 name fails typecheck with "Property 'catchAll' does not exist".
 - In `Effect.gen` / `Effect.fn`, the `Effect.catch` callback must return an `Effect` — wrap `Effect.succeed(undefined)` / `Effect.void` directly, never the bare value (the type signature requires it).
 - `Effect.tryPromise` with a `catch` callback transforms the caught error into the error channel type. The catch callback returns a value (not an Effect) — that value becomes the error. To recover from the error, chain `.pipe(Effect.catch(() => Effect.void))` after `Effect.tryPromise`. This is the canonical pattern for "try an async fn, log on failure, continue" in Effect v4. See `plugin/index.ts:275-284`.
@@ -311,7 +330,15 @@ For any non-trajectory LLM call (e.g. ghost-text predict, auto-title suggestions
 
 ## Effect.cached for deduplication
 
-Use `Effect.cached` when multiple concurrent callers should share a single in-flight computation rather than storing `Fiber | undefined` or `Promise | undefined` manually. See `specs/effect/migration.md` for the full pattern.
+Use `Effect.cached` when multiple concurrent callers should share a single in-flight computation rather than storing `Fiber | undefined` or `Promise | undefined` manually.
+
+## Utilities & security
+
+- `Process.spawn` (`src/util/process.ts`): executes binaries directly with argument arrays (`node:child_process.spawn`), rejects `opts.shell`, and rejects `cmd[0]` containing null bytes, CR/LF, or shell metacharacters (`/[\0\r\n;|<>&`$]/`) while keeping spaces valid for Windows paths.
+- `safeCatch` (`src/util/error.ts`): use for promise error wrapping instead of manual `try`/`catch` — logs context automatically.
+- `Wildcard.match` (`src/util/wildcard.ts`): caps `MAX_WILDCARDS = 10` with a non-throwing `false` fallback to prevent ReDoS.
+- `constantTimeEqual` (`src/server/auth.ts`): use `node:crypto` `timingSafeEqual` (checking length mismatch first) for secret comparisons instead of `!==`.
+- `Agent.Service.get()` is a method on the service interface (`yield* Agent.Service`), not a separate Context tag.
 
 ## Instance.bind — ALS for native callbacks
 

@@ -183,3 +183,4 @@ These fail for environment reasons, not logic — do not attribute them to your 
 - Full `bun test` from `packages/opencode` is very slow on Windows and did not finish in 40 min; prefer targeted runs (`bun test test/<path>`).
 - `test/config/config.test.ts` remote-config tests ("loads config with defaults…", "project config overrides remote well-known config", "wellknown URL with trailing slash is normalized") fetch from `https://example.com` and fail offline with 404/timeout.
 - `test/util/which.test.ts` PATHEXT/PATH cases fail on Windows.
+- Git-init temporary test directories used with `Project.fromDirectory` so `fsys.up` walks stay bounded to the fixture instead of sweeping `~/.claude`/`~/.agents`.

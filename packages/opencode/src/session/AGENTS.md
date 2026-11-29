@@ -184,3 +184,8 @@ The double-compaction guard lives in `session/compaction-trigger.ts` (`isCurrent
 ## Slash command inline shell execution (`command.ts`)
 
 Inline shell expansions (`!bash ...`) in command markdown templates execute `sh` with `-c` via `Process.text`. To prevent uncontrolled absolute path taint in CodeQL (`js/shell-command-injection-from-environment`), `process.cwd()` is not embedded into shell command arguments; instead, `Shell.args(sh, cmd, ".")` is passed with `{ cwd: process.cwd(), nothrow: true }` in process options.
+
+## `runLoop` and `wrapMessageContinuation`
+
+- `runLoop` (`session/loop/run-loop.ts:79-403`) is the main agent loop invoked by `SessionPrompt.engineLayer` (`session/prompt.ts:83-272`, `loop` at `:224`).
+- `wrapMessageContinuation()` (`session/message-continuation.ts`) is a pure function returning new message arrays without mutation — pass a copy when mutating upstream.
