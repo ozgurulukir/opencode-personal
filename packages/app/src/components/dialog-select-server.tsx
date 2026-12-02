@@ -550,21 +550,28 @@ export function DialogSelectServer() {
     })
   })
 
-  async function refreshHealth() {
-    const results: Record<ServerConnection.Key, ServerHealth> = {}
-    await Promise.all(
-      items().map(async (conn) => {
-        results[ServerConnection.key(conn)] = await checkServerHealth(conn.http)
-      }),
-    )
-    setStatusStore("status", reconcile(results))
-  }
-
   createEffect(() => {
     items()
-    void refreshHealth()
-    const interval = setInterval(refreshHealth, 10_000)
-    onCleanup(() => clearInterval(interval))
+    // Guard against stale writes: an in-flight refresh from a previous items()
+    // list (or after unmount) must not overwrite fresh state. Matches the
+    // useServerHealth idiom in status-popover-body.tsx.
+    let dead = false
+    const refresh = async () => {
+      const results: Record<ServerConnection.Key, ServerHealth> = {}
+      await Promise.all(
+        items().map(async (conn) => {
+          results[ServerConnection.key(conn)] = await checkServerHealth(conn.http)
+        }),
+      )
+      if (dead) return
+      setStatusStore("status", reconcile(results))
+    }
+    void refresh()
+    const interval = setInterval(() => void refresh(), 10_000)
+    onCleanup(() => {
+      dead = true
+      clearInterval(interval)
+    })
   })
 
   async function select(conn: ServerConnection.Any, persist?: boolean) {

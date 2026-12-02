@@ -72,7 +72,10 @@ export async function createOpencodeServer(options?: ServerOptions) {
       }
     })
     proc.stderr?.on("data", (chunk) => {
-      output += chunk.toString()
+      // Startup diagnostics only: stop accumulating once resolved and cap the
+      // buffer to a 64KiB tail — the child logs for its whole lifetime.
+      if (resolved) return
+      output = (output + chunk.toString()).slice(-65536)
     })
     proc.on("exit", (code) => {
       clearTimeout(id)
