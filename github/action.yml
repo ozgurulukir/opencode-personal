@@ -50,7 +50,7 @@ runs:
 
     - name: Cache opencode-personal
       id: cache
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
       with:
         path: ~/.opencode-personal/bin
         key: opencode-personal-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.version }}
@@ -58,7 +58,10 @@ runs:
     - name: Install opencode-personal
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
-      run: curl -fsSL https://raw.githubusercontent.com/ozgurulukir/opencode-personal/main/install.sh | bash
+      # Pinned to the resolved release tag — never pipe an unpinned branch.
+      # If the tag API call failed, this fails loudly instead of silently
+      # running whatever is on main.
+      run: curl -fsSL "https://raw.githubusercontent.com/ozgurulukir/opencode-personal/${{ steps.version.outputs.version }}/install.sh" | bash
 
     - name: Add opencode-personal to PATH
       shell: bash
