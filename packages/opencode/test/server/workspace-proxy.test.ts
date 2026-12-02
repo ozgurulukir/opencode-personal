@@ -5,6 +5,7 @@ import { Context, Effect, Layer, Queue } from "effect"
 import {
   FetchHttpClient,
   HttpClient,
+  HttpClientRequest,
   HttpClientResponse,
   HttpServer,
   HttpServerRequest,
@@ -106,6 +107,37 @@ describe("HttpApi workspace proxy", () => {
       expect(response.headers["x-remote"]).toBe("yes")
       expect(response.headers["content-encoding"]).toBeUndefined()
       expect(response.headers["content-length"]).toBeUndefined()
+    }),
+  )
+
+  it.live("streams the request body through the real Node adapter", () =>
+    Effect.gen(function* () {
+      const upstream = yield* listenServer(
+        Effect.fnUntraced(function* (req: HttpServerRequest.HttpServerRequest) {
+          const body = yield* req.text
+          return yield* HttpServerResponse.json({ method: req.method, body })
+        }),
+      )
+
+      // A second real Node listener whose handler proxies the inbound request
+      // onward — its request.source is a Node IncomingMessage, not a web
+      // Request, which is exactly the production adapter shape.
+      const proxyUrl = yield* listenTestServer(
+        Effect.fnUntraced(function* (req: HttpServerRequest.HttpServerRequest) {
+          const httpClient = yield* HttpClient.HttpClient
+          return yield* HttpApiProxy.http(httpClient, `${upstream}/session/abc`, undefined, req)
+        }),
+      )
+
+      const response = yield* HttpClientRequest.post(`${proxyUrl}/anything`)
+        .pipe(
+          HttpClientRequest.bodyText("proxied-payload"),
+          HttpClientRequest.setHeader("content-type", "text/plain"),
+          HttpClient.execute,
+        )
+        .pipe(Effect.flatMap((res) => res.json))
+
+      expect(response).toEqual({ method: "POST", body: "proxied-payload" })
     }),
   )
 
