@@ -42,7 +42,7 @@
       "@openauthjs/openauth": "0.0.0-20250322224806",
       "@pierre/diffs": "1.5.2",
       "opentui-spinner": "0.0.7",
-      "@solid-primitives/storage": "4.3.3",
+      "@solid-primitives/storage": "4.4.0",
       "@tailwindcss/vite": "4.1.11",
       "diff": "8.0.4",
       "dompurify": "3.4.17",
