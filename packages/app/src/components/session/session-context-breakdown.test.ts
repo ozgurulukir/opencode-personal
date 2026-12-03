@@ -40,6 +40,24 @@ describe("estimateSessionContextBreakdown", () => {
     expect(map.other).toBe(8)
   })
 
+  test("treats a reasoning part with missing text as empty", () => {
+    const messages = [user("u1"), assistant("a1")]
+    const parts = {
+      u1: [],
+      a1: [{ type: "text", text: "abcd" }, { type: "reasoning" }] as unknown as Part[],
+    }
+
+    const output = estimateSessionContextBreakdown({
+      messages,
+      parts,
+      input: 10,
+      systemPrompt: "",
+    })
+
+    const map = Object.fromEntries(output.map((segment) => [segment.key, segment.tokens]))
+    expect(map.assistant).toBe(1)
+  })
+
   test("scales segments when estimates exceed input", () => {
     const messages = [user("u1"), assistant("a1")]
     const parts = {

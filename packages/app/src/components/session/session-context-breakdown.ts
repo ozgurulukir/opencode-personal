@@ -22,7 +22,7 @@ const charsFromUserPart = (part: Part) => {
 
 const charsFromAssistantPart = (part: Part) => {
   if (part.type === "text") return { assistant: part.text.length, tool: 0 }
-  if (part.type === "reasoning") return { assistant: part.text.length, tool: 0 }
+  if (part.type === "reasoning") return { assistant: part.text?.length ?? 0, tool: 0 }
   if (part.type !== "tool") return { assistant: 0, tool: 0 }
 
   const input = Object.keys(part.state.input).length * 16

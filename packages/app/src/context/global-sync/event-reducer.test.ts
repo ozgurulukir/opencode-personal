@@ -1354,6 +1354,26 @@ describe("applyDirectoryEvent", () => {
     expect(store.part["evt_2"]?.[0]).toMatchObject({ type: "reasoning", text: "thinking" })
   })
 
+  test("reasoning ended without text preserves the streamed deltas", () => {
+    const sessionID = "ses_1"
+    const [store, setStore] = createStore(baseState())
+    const apply = (event: { type: string; id?: string; properties: Record<string, unknown> }) =>
+      applyDirectoryEvent({ event, store, setStore, push() {}, directory: "/tmp", loadLsp() {} })
+
+    apply(promptedEvent("evt_1", sessionID, "hello"))
+    apply({
+      id: "evt_2",
+      type: "session.next.step.started",
+      properties: { sessionID, timestamp: 2, agent: "assistant", model: { id: "gpt", providerID: "openai" } },
+    })
+    apply({ type: "session.next.reasoning.started", properties: { sessionID, reasoningID: "rsn_1" } })
+    apply({ type: "session.next.reasoning.delta", properties: { sessionID, reasoningID: "rsn_1", delta: "think" } })
+    // An ended event missing `text` must not blank the part and crash the renderer's `.trim()`.
+    apply({ type: "session.next.reasoning.ended", properties: { sessionID, reasoningID: "rsn_1" } })
+
+    expect(store.part["evt_2"]?.[0]).toMatchObject({ type: "reasoning", text: "think" })
+  })
+
   test("updates interleaved reasoning parts by reasoning ID", () => {
     const sessionID = "ses_1"
     const [store, setStore] = createStore(baseState())

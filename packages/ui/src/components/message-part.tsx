@@ -1,6 +1,6 @@
 import { Component, createMemo, createSignal, For, Match, Show, Switch, Index, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
-import { findLastTextPart, parseUserMessageParts } from "./message-part-utils"
+import { findLastTextPart, parseUserMessageParts, partText } from "./message-part-utils"
 import { PacedMarkdown } from "./message-part-paced"
 import { ContextToolGroup } from "./message-part-context"
 import { HighlightedText } from "./message-part-highlight"
@@ -676,7 +676,7 @@ PART_MAPPING["text"] = function TextPartDisplay(props) {
   const streaming = createMemo(
     () => props.message.role === "assistant" && typeof (props.message as AssistantMessage).time.completed !== "number",
   )
-  const text = () => (part().text ?? "").trim()
+  const text = () => partText(part())
   const isLastTextPart = createMemo(() => findLastTextPart(data.store.part?.[props.message.id] ?? [], part().id))
   const showCopy = createMemo(() => {
     if (props.message.role !== "assistant") return isLastTextPart()
@@ -735,7 +735,7 @@ PART_MAPPING["reasoning"] = function ReasoningPartDisplay(props) {
   const streaming = createMemo(
     () => props.message.role === "assistant" && typeof (props.message as AssistantMessage).time.completed !== "number",
   )
-  const text = () => part().text.trim()
+  const text = () => partText(part())
 
   return (
     <Show when={text()}>

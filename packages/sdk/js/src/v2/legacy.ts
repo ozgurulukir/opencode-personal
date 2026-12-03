@@ -163,7 +163,7 @@ export function legacyReasoningPart(input: {
   id: string
   sessionID: string
   messageID: string
-  text: string
+  text?: string
   start: number
   end?: number
 }): ReasoningPart {
@@ -172,7 +172,8 @@ export function legacyReasoningPart(input: {
     sessionID: input.sessionID,
     messageID: input.messageID,
     type: "reasoning",
-    text: input.text,
+    // Older projected rows can omit text; keep the V1 shape valid for renderers.
+    text: input.text ?? "",
     time: { start: input.start, ...(input.end === undefined ? {} : { end: input.end }) },
   }
 }

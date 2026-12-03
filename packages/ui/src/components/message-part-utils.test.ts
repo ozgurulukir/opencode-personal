@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { contextToolSummary, findLastTextPart } from "./message-part-utils"
+import { contextToolSummary, findLastTextPart, partText } from "./message-part-utils"
 import type { Part, TextPart, ToolPart } from "@opencode-ai/sdk/v2"
 
 describe("message-part optimizations", () => {
@@ -75,5 +75,13 @@ describe("parseUserMessageParts", () => {
 
     const parsed2 = parseUserMessageParts(undefined as any)
     expect(parsed2).toEqual({ files: [], attachments: [], inlineFiles: [], agents: [] })
+  })
+})
+
+describe("partText", () => {
+  test("trims text and treats missing text as empty", () => {
+    expect(partText({ text: "  hello  " })).toBe("hello")
+    expect(partText({})).toBe("")
+    expect(partText({ text: undefined })).toBe("")
   })
 })
