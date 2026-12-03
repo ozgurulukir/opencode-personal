@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { applyUpdate, type UpdateTarget } from "../../src/pty/update.shared"
 
-const target = (status: string): UpdateTarget => ({
+const target = (status: UpdateTarget["info"]["status"]): UpdateTarget => ({
   info: { status, title: "old" },
   process: {
     resize: () => {

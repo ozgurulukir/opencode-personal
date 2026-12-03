@@ -1,10 +1,11 @@
 import type { Proc } from "./pty"
 
 export type UpdateTarget = {
-  info: { status: string; title: string }
+  info: { status: "running" | "exited"; title: string }
   process: Pick<Proc, "resize">
 }
 
+// Mirrors Pty.UpdateInput; kept local to avoid importing index.ts (cycle).
 export type UpdateInput = {
   title?: string
   size?: { cols: number; rows: number }
