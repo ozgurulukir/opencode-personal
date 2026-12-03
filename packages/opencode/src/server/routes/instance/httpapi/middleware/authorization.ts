@@ -2,8 +2,9 @@ import { ServerAuth } from "@/server/auth"
 import { Effect, Encoding, Layer, Redacted } from "effect"
 import { HttpEffect, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
 import { HttpApiError, HttpApiMiddleware } from "effect/unstable/httpapi"
-import { hasPtyConnectTicketURL } from "@/server/shared/pty-ticket"
+import { hasPtyConnectTicketURL, isPtyConnectPath } from "@/server/shared/pty-ticket"
 import { isPublicUIPath } from "@/server/shared/public-ui"
+import { EventPaths } from "../event"
 
 const AUTH_TOKEN_QUERY = "auth_token"
 const UNAUTHORIZED = 401
@@ -64,12 +65,40 @@ function decodeCredential(input: string) {
 }
 
 function credentialFromRequest(request: HttpServerRequest.HttpServerRequest) {
-  return credentialFromURL(new URL(request.url, "http://localhost"), request)
+  // Typed API groups are consumed by header-capable clients (SDK/TUI fetch).
+  return credentialFromURL(new URL(request.url, "http://localhost"), request, "never")
 }
 
-function credentialFromURL(url: URL, request: HttpServerRequest.HttpServerRequest) {
+function credentialFromURL(
+  url: URL,
+  request: HttpServerRequest.HttpServerRequest,
+  queryScope: "never" | "websocket-or-ui",
+) {
+  // Query-string credentials leak into access logs, browser history, and
+  // Referer headers, so they are only accepted where custom headers are
+  // impossible: WebSocket upgrades (the pty terminal), and the UI catch-all
+  // route — which only receives requests that matched no API route (browser
+  // page navigations; entry.tsx consumes and strips the token). Raw API
+  // routes (/event, /doc, the pty connect path) and every typed API group
+  // must authenticate via the Authorization header.
+  const allowQueryToken =
+    queryScope === "websocket-or-ui" &&
+    (request.headers.upgrade?.toLowerCase() === "websocket" || !isRawApiPath(url.pathname))
+  if (!allowQueryToken) return credentialFromHeadersOnly(request)
   const token = url.searchParams.get(AUTH_TOKEN_QUERY)
   if (token) return decodeCredential(token)
+  return credentialFromHeadersOnly(request)
+}
+
+// Raw routes the router middleware wraps and that are consumed by
+// header-capable clients, so query credentials are rejected there. A new raw
+// API route must be added here — unlisted paths fall through to the UI
+// catch-all semantics and keep accepting query credentials.
+function isRawApiPath(pathname: string) {
+  return pathname === "/doc" || pathname === EventPaths.event || isPtyConnectPath(pathname)
+}
+
+function credentialFromHeadersOnly(request: HttpServerRequest.HttpServerRequest) {
   const match = /^Basic\s+(.+)$/i.exec(request.headers.authorization ?? "")
   if (match) return decodeCredential(match[1])
   return Effect.succeed(emptyCredential())
@@ -102,7 +131,7 @@ export const authorizationRouterMiddleware = HttpRouter.middleware()(
         const url = new URL(request.url, "http://localhost")
         if (isPublicUIPath(request.method, url.pathname)) return yield* effect
         if (hasPtyConnectTicketURL(url)) return yield* effect
-        return yield* credentialFromURL(url, request).pipe(
+        return yield* credentialFromURL(url, request, "websocket-or-ui").pipe(
           Effect.flatMap((credential) => validateRawCredential(effect, credential, config)),
         )
       })

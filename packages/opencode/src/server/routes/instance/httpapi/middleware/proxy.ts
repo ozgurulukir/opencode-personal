@@ -5,17 +5,19 @@ import * as Socket from "effect/unstable/socket/Socket"
 import { WebSocketTracker } from "../websocket-tracker"
 import * as Log from "@opencode-ai/core/util/log"
 
-function webSource(request: HttpServerRequest.HttpServerRequest): Request | undefined {
-  return request.source instanceof Request ? request.source : undefined
-}
-
 function requestBody(request: HttpServerRequest.HttpServerRequest) {
   if (request.method === "GET" || request.method === "HEAD") return HttpBody.empty
   const len = request.headers["content-length"]
-  return HttpBody.raw(webSource(request)?.body ?? null, {
+  const options = {
     contentType: request.headers["content-type"],
     contentLength: len ? Number(len) : undefined,
-  })
+  }
+  const web = request.source instanceof Request ? request.source : undefined
+  if (web) return HttpBody.raw(web.body ?? null, options)
+  // The Node adapter's source is a Node IncomingMessage, so its body is not a
+  // web Request body. Stream it instead of silently dropping the payload of
+  // every proxied mutating request.
+  return HttpBody.stream(request.stream, options.contentType, options.contentLength)
 }
 
 export function websocket(
