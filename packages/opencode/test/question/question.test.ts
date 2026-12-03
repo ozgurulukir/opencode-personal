@@ -1,6 +1,8 @@
 import { afterEach, expect } from "bun:test"
-import { Cause, Effect, Exit, Fiber, Layer } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
+import * as Log from "@opencode-ai/core/util/log"
 import { Question } from "../../src/question"
+import { Bus } from "../../src/bus"
 import { Instance } from "../../src/project/instance"
 import { WithInstance } from "../../src/project/with-instance"
 import { InstanceRuntime } from "../../src/project/instance-runtime"
@@ -11,6 +13,26 @@ import { testEffect } from "../lib/effect"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 
 const it = testEffect(Layer.mergeAll(Question.defaultLayer, CrossSpawnSpawner.defaultLayer))
+
+let blockPublish = false
+let publishStarted: Deferred.Deferred<void> | undefined
+const blockingLayer = Layer.mergeAll(
+  Question.layer.pipe(
+    Layer.provide(
+      Layer.mock(Bus.Service, {
+        publish: () =>
+          blockPublish
+            ? Effect.gen(function* () {
+                if (publishStarted) yield* Deferred.succeed(publishStarted, undefined)
+                return yield* Effect.never
+              })
+            : Effect.void,
+      }),
+    ),
+  ),
+  CrossSpawnSpawner.defaultLayer,
+)
+const itBlocking = testEffect(blockingLayer)
 
 const askEffect = Effect.fn("QuestionTest.ask")(function* (input: {
   sessionID: SessionID
@@ -183,6 +205,81 @@ it.instance(
     replyEffect({
       requestID: QuestionID.make("que_unknown"),
       answers: [["Option 1"]],
+    }),
+  { git: true },
+)
+
+itBlocking.instance(
+  "reply - interruption during publish still resolves the asker",
+  () =>
+    Effect.gen(function* () {
+      blockPublish = false
+      const fiber = yield* askEffect({
+        sessionID: SessionID.make("ses_test"),
+        questions: [
+          {
+            question: "What would you like to do?",
+            header: "Action",
+            options: [{ label: "Option 1", description: "First option" }],
+          },
+        ],
+      }).pipe(Effect.forkScoped)
+
+      const pending = yield* waitForPending(1)
+      const started = yield* Deferred.make<void>()
+      publishStarted = started
+      blockPublish = true
+      const replyFiber = yield* replyEffect({
+        requestID: pending[0].id,
+        answers: [["Option 1"]],
+      }).pipe(Effect.forkScoped)
+      yield* Deferred.await(started)
+      yield* Fiber.interrupt(replyFiber)
+
+      const result = yield* Effect.exit(Fiber.join(fiber).pipe(Effect.timeout("2 seconds")))
+      expect(Exit.isSuccess(result)).toBe(true)
+      if (Exit.isSuccess(result)) expect(result.value).toEqual([["Option 1"]])
+      blockPublish = false
+      publishStarted = undefined
+    }),
+  { git: true },
+)
+
+it.instance(
+  "reply - logs answer count instead of answer text",
+  () =>
+    Effect.gen(function* () {
+      const infos: { message?: unknown; data?: Record<string, unknown> }[] = []
+      const logger = Log._internal.loggers.get("question")
+      if (!logger) throw new Error("question logger not found")
+      const original = logger.info
+      logger.info = (message, data) => {
+        infos.push({ message, data })
+      }
+      try {
+        const fiber = yield* askEffect({
+          sessionID: SessionID.make("ses_test"),
+          questions: [
+            {
+              question: "What would you like to do?",
+              header: "Action",
+              options: [{ label: "Option 1", description: "First option" }],
+            },
+          ],
+        }).pipe(Effect.forkScoped)
+        const pending = yield* waitForPending(1)
+        yield* replyEffect({
+          requestID: pending[0].id,
+          answers: [["secret-answer-sentinel"]],
+        })
+        yield* Fiber.join(fiber)
+
+        const serialized = JSON.stringify(infos)
+        expect(serialized).not.toContain("secret-answer-sentinel")
+        expect(serialized).toContain("answerCount")
+      } finally {
+        logger.info = original
+      }
     }),
   { git: true },
 )
