@@ -374,9 +374,9 @@ function AssistantMessage(props: {
 
 function AssistantText(props: { part: SessionMessageAssistantText; syntax: SyntaxStyle }) {
   return (
-    <Show when={props.part.text.trim()}>
+    <Show when={(props.part.text ?? "").trim()}>
       <box paddingLeft={3} marginTop={1} flexShrink={0} id="text">
-        <AssistantMarkdown content={props.part.text.trim()} conceal={true} syntax={props.syntax} />
+        <AssistantMarkdown content={(props.part.text ?? "").trim()} conceal={true} syntax={props.syntax} />
       </box>
     </Show>
   )
@@ -384,7 +384,7 @@ function AssistantText(props: { part: SessionMessageAssistantText; syntax: Synta
 
 function AssistantReasoning(props: { part: SessionMessageAssistantReasoning; subtleSyntax: SyntaxStyle }) {
   const { theme } = useTheme()
-  const content = createMemo(() => props.part.text.replace("[REDACTED]", "").trim())
+  const content = createMemo(() => (props.part.text ?? "").replace("[REDACTED]", "").trim())
   return (
     <Show when={content()}>
       <box

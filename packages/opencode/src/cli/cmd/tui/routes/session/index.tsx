@@ -1551,7 +1551,7 @@ function ReasoningPart(props: {
   const content = createMemo(() => {
     // Filter out redacted reasoning chunks from OpenRouter
     // OpenRouter sends encrypted reasoning data that appears as [REDACTED]
-    return props.part.text.replace("[REDACTED]", "").trim()
+    return (props.part.text ?? "").replace("[REDACTED]", "").trim()
   })
   return (
     <Show when={content() && ctx.showThinking()}>
