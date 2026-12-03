@@ -26,10 +26,22 @@ let lastCreatedClientName: string | undefined
 let connectShouldFail = false
 let connectShouldHang = false
 let connectError = "Mock transport cannot connect"
+// Per-instance closed flag, so the test can distinguish the late-created
+// client from its same-named predecessor.
+interface MockClientInstance {
+  closedSelf: boolean
+}
+
 // Tracks how many Client instances were created (detects leaks)
 let clientCreateCount = 0
 // Tracks how many times transport.close() is called across all mock transports
 let transportCloseCount = 0
+// Created client instances (oldest first), so tests can drive transport-level
+// close events and inspect the late-created client directly.
+const createdClients: Array<MockClientInstance & { transport: { onclose: () => void } }> = []
+// When set, the next transport.start() parks behind this gate — used to hold a
+// reconnect's create() in flight across a disposal.
+let connectGate: Promise<void> | null = null
 
 function getOrCreateClientState(name?: string): MockClientState {
   const key = name ?? "default"
@@ -66,6 +78,7 @@ class MockStdioTransport {
   async start() {
     if (connectShouldHang) return new Promise<void>(() => {}) // never resolves
     if (connectShouldFail) throw new Error(connectError)
+    if (connectGate) await connectGate
   }
   // Swallow requests so they stay pending (no response ever arrives) — lets
   // the pending-call test exercise the close-time rejection path.
@@ -128,6 +141,10 @@ void mock.module("@modelcontextprotocol/sdk/client/index.js", () => ({
     _state!: MockClientState
     transport: any
     onclose: (() => void) | null = null
+    // Per-instance flag: which MockClient instance close() ran on (state is
+    // shared per server name, so state.closed alone is ambiguous when a
+    // server's client was replaced).
+    closedSelf = false
     // Rejects for in-flight requests, invoked by the transport close chain —
     // mirrors the real SDK's Protocol._onclose (abort in-flight request
     // handlers, clear the transport, invoke client.onclose, then reject
@@ -137,6 +154,7 @@ void mock.module("@modelcontextprotocol/sdk/client/index.js", () => ({
 
     constructor(_opts: any) {
       clientCreateCount++
+      createdClients.push(this as unknown as MockClientInstance & { transport: { onclose: () => void } })
     }
 
     async connect(transport: { start: () => Promise<void>; onclose?: unknown }) {
@@ -202,6 +220,7 @@ void mock.module("@modelcontextprotocol/sdk/client/index.js", () => ({
 
     async close() {
       if (this._state) this._state.closed = true
+      this.closedSelf = true
     }
   },
 }))
@@ -214,6 +233,8 @@ beforeEach(() => {
   connectError = "Mock transport cannot connect"
   clientCreateCount = 0
   transportCloseCount = 0
+  createdClients.length = 0
+  connectGate = null
 })
 
 // mock.module() persists across test files — restore to prevent leakage (AGENTS.md).
@@ -707,6 +728,73 @@ test(
       expect(Object.keys(tools).length).toBe(0)
     }),
   ),
+)
+
+// ========================================================================
+// Test: disposal during an in-flight reconnect must not leak the late client
+// ========================================================================
+
+test(
+  "disposal while a reconnect is in flight closes the late-created client",
+  async () => {
+    await using tmp = await tmpdir({
+      init: async (dir) => {
+        await Bun.write(
+          `${dir}/opencode.json`,
+          JSON.stringify({
+            $schema: "https://opencode.ai/config.json",
+            mcp: { "race-server": { type: "local", command: ["echo", "test"] } },
+          }),
+        )
+      },
+    })
+
+    await WithInstance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        await Effect.runPromise(
+          Effect.gen(function* () {
+            lastCreatedClientName = "race-server"
+
+            const mcp = yield* MCP.Service
+            // State init connects the config server (client 1); add() replaces
+            // it (client 2).
+            const addResult = yield* mcp.add("race-server", { type: "local", command: ["echo", "test"] })
+            expect(statusName(addResult.status, "race-server")).toBe("connected")
+            expect(clientCreateCount).toBe(2)
+
+            // Park the next transport.start() behind a gate so the reconnect's
+            // create() is still in flight when the instance is disposed.
+            let releaseGate: () => void = () => {}
+            connectGate = new Promise<void>((resolve) => {
+              releaseGate = resolve
+            })
+
+            // Fire the transport close chain: client.onclose schedules a
+            // reconnect timer with a 1s backoff for attempt 0.
+            createdClients[1]!.transport.onclose()
+            yield* Effect.sleep("1.2 seconds")
+
+            // The timer has fired by now and create() is parked on the gate.
+            // Dispose the instance mid-flight — the finalizer marks the state
+            // disposed, so the late-resolved client must be closed, not
+            // stored/watched.
+            yield* Effect.tryPromise(() => InstanceRuntime.disposeInstance(Instance.current)).pipe(Effect.ignore)
+
+            releaseGate()
+            yield* Effect.sleep("0.2 seconds")
+
+            // The reconnect created a third client; resurrected() saw disposed
+            // and closed it instead of storing it.
+            expect(clientCreateCount).toBe(3)
+            expect(createdClients[2]!.closedSelf).toBe(true)
+          }).pipe(Effect.provide(MCP.defaultLayer)),
+        )
+        // The test disposes the instance itself mid-flight; the helper's
+        // trailing dispose would touch an already-closed scope.
+      },
+    })
+  },
 )
 
 // ========================================================================

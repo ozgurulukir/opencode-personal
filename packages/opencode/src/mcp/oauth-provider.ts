@@ -133,7 +133,11 @@ export class McpOAuthProvider implements OAuthClientProvider {
   }
 
   async redirectToAuthorization(authorizationUrl: URL): Promise<void> {
-    log.info("redirecting to authorization", { mcpName: this.mcpName, url: authorizationUrl.toString() })
+    // Same redaction as index.ts: the query string carries state and PKCE data.
+    log.info("redirecting to authorization", {
+      mcpName: this.mcpName,
+      url: authorizationUrl.origin + authorizationUrl.pathname,
+    })
     await this.callbacks.onRedirect(authorizationUrl)
   }
 

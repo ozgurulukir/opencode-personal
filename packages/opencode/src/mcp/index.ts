@@ -366,6 +366,11 @@ interface State {
   // Pending auto-reconnect timers, so disconnect()/storeClient() can cancel them
   // instead of letting a fired timer resurrect a disconnected server.
   reconnects: Map<string, ReturnType<typeof setTimeout>>
+  // Set by the disposal finalizer before it tears clients down. The finalizer's
+  // own client.close() calls re-enter onclose, which schedules fresh reconnect
+  // timers nothing will ever cancel, and an in-flight create() from a timer
+  // that fired pre-disposal would otherwise store a leaked client afterwards.
+  disposed: boolean
 }
 
 export interface Interface {
@@ -680,11 +685,13 @@ export const layer = Layer.effect(
         delete s.clients[name]
         delete s.defs[name]
 
-        // Live guard against resurrecting a server that was disconnected or
-        // manually reconnected. A closure (not an inline check) so it reads the
-        // current state on every call — TS narrowing of `s.status[name]` must
-        // not carry across the awaits below, where disconnect() may mutate it.
-        const resurrected = () => Boolean(s.clients[name]) || s.status[name]?.status === "disabled"
+        // Live guard against resurrecting a server that was disconnected,
+        // manually reconnected, or whose instance was disposed while a
+        // reconnect was in flight. A closure (not an inline check) so it reads
+        // the current state on every call — TS narrowing of `s.status[name]`
+        // must not carry across the awaits below, where disconnect() may
+        // mutate it.
+        const resurrected = () => Boolean(s.clients[name]) || s.status[name]?.status === "disabled" || s.disposed
 
         // Schedule reconnect with exponential backoff
         const reconnect = (attempt: number) => {
@@ -738,6 +745,7 @@ export const layer = Layer.effect(
           clients: {},
           defs: {},
           reconnects: new Map(),
+          disposed: false,
         }
 
         yield* Effect.forEach(
@@ -769,6 +777,10 @@ export const layer = Layer.effect(
 
         yield* Effect.addFinalizer(() =>
           Effect.gen(function* () {
+            // Mark disposed FIRST: closing clients below re-enters client.onclose,
+            // which schedules reconnect timers after s.reconnects is cleared, and
+            // resurrected() must reject them.
+            s.disposed = true
             for (const timer of s.reconnects.values()) clearTimeout(timer)
             s.reconnects.clear()
             yield* Effect.forEach(
@@ -1082,7 +1094,13 @@ export const layer = Layer.effect(
         return yield* storeClient(s, mcpName, client, listed, mcpConfig.timeout)
       }
 
-      log.info("opening browser for oauth", { mcpName, url: result.authorizationUrl, state: result.oauthState })
+      // The authorization URL carries client_id, redirect_uri, code_challenge,
+      // and state — log only the endpoint so query params never reach logs.
+      const authorizationEndpoint = new URL(result.authorizationUrl)
+      log.info("opening browser for oauth", {
+        mcpName,
+        url: authorizationEndpoint.origin + authorizationEndpoint.pathname,
+      })
 
       const callbackPromise = McpOAuthCallback.waitForCallback(result.oauthState, mcpName)
 
