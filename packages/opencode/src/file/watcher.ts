@@ -50,10 +50,7 @@ function getBackend() {
 }
 
 function protecteds(dir: string) {
-  return Protected.paths().filter((item) => {
-    const rel = path.relative(dir, item)
-    return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel)
-  })
+  return Protected.paths().filter((item) => Protected.isContained(dir, item))
 }
 
 export const hasNativeBinding = () => !!watcher()
