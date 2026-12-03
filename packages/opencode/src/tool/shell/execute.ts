@@ -250,6 +250,23 @@ export function createShellTool(
       let file = ""
       let sink: ReturnType<typeof createWriteStream> | undefined
       let cut = false
+      // Set by the creation-time error listener; an errored stream is already
+      // destroyed (fd released), so end() would never fire its callback.
+      let sinkErrored = false
+      // Idempotent teardown shared by the scope finalizer and the happy-path
+      // drain — whichever runs first initiates the end(), the other awaits it.
+      let sinkDone: Promise<void> | undefined
+      const closeSink = () => {
+        if (!sink || sinkDone) return sinkDone ?? Promise.resolve()
+        const stream = sink
+        sinkDone = sinkErrored
+          ? Promise.resolve()
+          : new Promise<void>((resolve) => {
+              stream.end(() => resolve())
+              stream.on("error", () => resolve())
+            })
+        return sinkDone
+      }
       let expired = false
       let aborted = false
 
@@ -340,6 +357,11 @@ export function createShellTool(
         Effect.gen(function* () {
           const handle = yield* spawner.spawn(cmd(input.shell, input.command, input.cwd, input.env))
 
+          // Close the truncation sink on every exit path — interruption,
+          // timeout, or a defect must not leak the open file descriptor. The
+          // happy-path drain below awaits the same end().
+          yield* Effect.addFinalizer(() => Effect.promise(() => closeSink()))
+
           const outputFiber = yield* Effect.forkScoped(
             Stream.runForEach(Stream.decodeText(handle.all), (chunk) => {
               const size = Buffer.byteLength(chunk, "utf-8")
@@ -355,17 +377,39 @@ export function createShellTool(
               last = preview(last + chunk)
 
               if (file) {
-                sink?.write(chunk)
+                const stream = sink
+                // Respect WriteStream backpressure: pause the output consumer
+                // on "drain" instead of buffering unboundedly on a slow disk.
+                if (stream && !stream.write(chunk)) {
+                  return Effect.callback<void>((resume) => {
+                    const done = () => resume(Effect.void)
+                    stream.once("drain", done)
+                    stream.once("error", done)
+                    stream.once("close", done)
+                    return Effect.sync(() => {
+                      stream.off("drain", done)
+                      stream.off("error", done)
+                      stream.off("close", done)
+                    })
+                  })
+                }
               } else {
                 full += chunk
                 if (Buffer.byteLength(full, "utf-8") > limits.maxBytes) {
                   return trunc.write(full).pipe(
                     Effect.andThen((next) =>
                       Effect.sync(() => {
-                        file = next
-                        cut = true
-                        sink = createWriteStream(next, { flags: "a" })
-                        full = ""
+                      file = next
+                      cut = true
+                      sink = createWriteStream(next, { flags: "a" })
+                      // An async open/write error (ENOSPC, EACCES) before the
+                      // happy-path drain at the end of run() would otherwise
+                      // surface as an uncaught "error" event and crash.
+                      sink.on("error", (err) => {
+                        sinkErrored = true
+                        log.warn("shell output sink failed", { file: next, error: String(err) })
+                      })
+                      full = ""
                       }),
                     ),
                     Effect.andThen(
@@ -453,14 +497,7 @@ export function createShellTool(
         output += "\n\n<shell_metadata>\n" + meta.join("\n") + "\n</shell_metadata>"
       }
       if (sink) {
-        const stream = sink
-        yield* Effect.promise(
-          () =>
-            new Promise<void>((resolve) => {
-              stream.end(() => resolve())
-              stream.on("error", () => resolve())
-            }),
-        )
+        yield* Effect.promise(() => closeSink())
       }
 
       if (ctx.extra?.sync) {
