@@ -1,4 +1,5 @@
-import { test, expect, describe, afterEach } from "bun:test"
+import { test, expect, describe, afterEach, beforeEach } from "bun:test"
+import * as Log from "@opencode-ai/core/util/log"
 import { McpOAuthCallback } from "../../src/mcp/oauth-callback"
 import { escapeHtml } from "../../src/util/escape-html"
 import { parseRedirectUri } from "../../src/mcp/oauth-provider"
@@ -38,5 +39,44 @@ describe("McpOAuthCallback.ensureRunning", () => {
   test("starts server with custom redirectUri port and path", async () => {
     await McpOAuthCallback.ensureRunning("http://127.0.0.1:18000/custom/callback")
     expect(McpOAuthCallback.isRunning()).toBe(true)
+  })
+})
+
+describe("McpOAuthCallback invalid-state logging", () => {
+  const port = 18001
+  const path = "/custom/callback"
+  const errors: { message?: unknown; data?: Record<string, unknown> }[] = []
+  let originalError: Log.Logger["error"] | undefined
+
+  beforeEach(async () => {
+    await McpOAuthCallback.stop()
+    errors.length = 0
+    const logger = Log._internal.loggers.get("mcp.oauth-callback")
+    if (!logger) throw new Error("mcp.oauth-callback logger not found")
+    originalError = logger.error
+    logger.error = (message, data) => {
+      errors.push({ message, data })
+    }
+    await McpOAuthCallback.ensureRunning(`http://127.0.0.1:${port}${path}`)
+    // Keep one real pending state so the old log would have leaked it.
+    McpOAuthCallback.waitForCallback("valid-pending-state-sentinel", "test-mcp").catch(() => {})
+  })
+
+  afterEach(async () => {
+    const logger = Log._internal.loggers.get("mcp.oauth-callback")
+    if (logger && originalError) logger.error = originalError
+    originalError = undefined
+    await McpOAuthCallback.stop()
+  })
+
+  test("does not log the supplied state or pending state values", async () => {
+    const res = await fetch(`http://127.0.0.1:${port}${path}?code=abc&state=invalid-state-sentinel`)
+    expect(res.status).toBe(400)
+
+    const serialized = JSON.stringify(errors)
+    expect(errors.length).toBeGreaterThan(0)
+    expect(serialized).not.toContain("invalid-state-sentinel")
+    expect(serialized).not.toContain("valid-pending-state-sentinel")
+    expect(serialized).toContain("pendingCount")
   })
 })

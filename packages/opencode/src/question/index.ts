@@ -190,13 +190,20 @@ export const layer = Layer.effect(
         return
       }
       pending.delete(input.requestID)
-      log.info("replied", { requestID: input.requestID, answers: input.answers })
-      yield* bus.publish(Event.Replied, {
-        sessionID: existing.info.sessionID,
-        requestID: existing.info.id,
-        answers: input.answers.map((a) => [...a]),
-      })
-      yield* Deferred.succeed(existing.deferred, input.answers)
+      log.info("replied", { requestID: input.requestID, answerCount: input.answers.length })
+      // Complete the asker before publishing so a failing/interrupted publish
+      // cannot strand a deleted request. Keep the pair uninterruptible so an
+      // interruption during publish still delivers the event.
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          yield* Deferred.succeed(existing.deferred, input.answers)
+          yield* bus.publish(Event.Replied, {
+            sessionID: existing.info.sessionID,
+            requestID: existing.info.id,
+            answers: input.answers.map((a) => [...a]),
+          })
+        }),
+      )
     })
 
     const reject = Effect.fn("Question.reject")(function* (requestID: QuestionID) {
@@ -208,11 +215,15 @@ export const layer = Layer.effect(
       }
       pending.delete(requestID)
       log.info("rejected", { requestID })
-      yield* bus.publish(Event.Rejected, {
-        sessionID: existing.info.sessionID,
-        requestID: existing.info.id,
-      })
-      yield* Deferred.fail(existing.deferred, new RejectedError())
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          yield* Deferred.fail(existing.deferred, new RejectedError())
+          yield* bus.publish(Event.Rejected, {
+            sessionID: existing.info.sessionID,
+            requestID: existing.info.id,
+          })
+        }),
+      )
     })
 
     const list = Effect.fn("Question.list")(function* () {

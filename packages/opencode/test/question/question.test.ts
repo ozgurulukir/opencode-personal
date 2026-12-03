@@ -1,6 +1,8 @@
 import { afterEach, expect } from "bun:test"
-import { Cause, Effect, Exit, Fiber, Layer } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
+import * as Log from "@opencode-ai/core/util/log"
 import { Question } from "../../src/question"
+import { Bus } from "../../src/bus"
 import { Instance } from "../../src/project/instance"
 import { WithInstance } from "../../src/project/with-instance"
 import { InstanceRuntime } from "../../src/project/instance-runtime"
@@ -11,6 +13,29 @@ import { testEffect } from "../lib/effect"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 
 const it = testEffect(Layer.mergeAll(Question.defaultLayer, CrossSpawnSpawner.defaultLayer))
+
+let blockPublish = false
+let publishStarted: Deferred.Deferred<void> | undefined
+let publishGate: Deferred.Deferred<void> | undefined
+let published = false
+const blockingLayer = Layer.mergeAll(
+  Question.layer.pipe(
+    Layer.provide(
+      Layer.mock(Bus.Service, {
+        publish: () =>
+          blockPublish
+            ? Effect.gen(function* () {
+                if (publishStarted) yield* Deferred.succeed(publishStarted, undefined)
+                if (publishGate) yield* Deferred.await(publishGate)
+                published = true
+              })
+            : Effect.void,
+      }),
+    ),
+  ),
+  CrossSpawnSpawner.defaultLayer,
+)
+const itBlocking = testEffect(blockingLayer)
 
 const askEffect = Effect.fn("QuestionTest.ask")(function* (input: {
   sessionID: SessionID
@@ -183,6 +208,136 @@ it.instance(
     replyEffect({
       requestID: QuestionID.make("que_unknown"),
       answers: [["Option 1"]],
+    }),
+  { git: true },
+)
+
+itBlocking.instance(
+  "reply - interruption during publish resolves the asker and delivers the event",
+  () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>()
+      const gate = yield* Deferred.make<void>()
+      publishStarted = started
+      publishGate = gate
+      published = false
+      blockPublish = true
+      try {
+        const fiber = yield* askEffect({
+          sessionID: SessionID.make("ses_test"),
+          questions: [
+            {
+              question: "What would you like to do?",
+              header: "Action",
+              options: [{ label: "Option 1", description: "First option" }],
+            },
+          ],
+        }).pipe(Effect.forkScoped)
+
+        const pending = yield* waitForPending(1)
+        const replyFiber = yield* replyEffect({
+          requestID: pending[0].id,
+          answers: [["Option 1"]],
+        }).pipe(Effect.forkScoped)
+        yield* Deferred.await(started)
+
+        // Interruption is deferred while publish is blocked, then released so
+        // the reply fiber can finish publishing the event.
+        const interrupt = yield* Fiber.interrupt(replyFiber).pipe(Effect.forkScoped)
+        yield* Deferred.succeed(gate, undefined)
+        yield* Fiber.join(interrupt)
+
+        const result = yield* Effect.exit(Fiber.join(fiber).pipe(Effect.timeout("2 seconds")))
+        expect(Exit.isSuccess(result)).toBe(true)
+        if (Exit.isSuccess(result)) expect(result.value).toEqual([["Option 1"]])
+        expect(published).toBe(true)
+      } finally {
+        blockPublish = false
+        publishGate = undefined
+        publishStarted = undefined
+      }
+    }),
+  { git: true },
+)
+
+itBlocking.instance(
+  "reject - interruption during publish rejects the asker and delivers the event",
+  () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>()
+      const gate = yield* Deferred.make<void>()
+      publishStarted = started
+      publishGate = gate
+      published = false
+      blockPublish = true
+      try {
+        const fiber = yield* askEffect({
+          sessionID: SessionID.make("ses_test"),
+          questions: [
+            {
+              question: "What would you like to do?",
+              header: "Action",
+              options: [{ label: "Option 1", description: "First option" }],
+            },
+          ],
+        }).pipe(Effect.forkScoped)
+
+        const pending = yield* waitForPending(1)
+        const rejectFiber = yield* rejectEffect(pending[0].id).pipe(Effect.forkScoped)
+        yield* Deferred.await(started)
+
+        const interrupt = yield* Fiber.interrupt(rejectFiber).pipe(Effect.forkScoped)
+        yield* Deferred.succeed(gate, undefined)
+        yield* Fiber.join(interrupt)
+
+        const exit = yield* Fiber.await(fiber)
+        expect(exit._tag).toBe("Failure")
+        if (exit._tag === "Failure") expect(exit.cause.toString()).toContain("QuestionRejectedError")
+        expect(published).toBe(true)
+      } finally {
+        blockPublish = false
+        publishGate = undefined
+        publishStarted = undefined
+      }
+    }),
+  { git: true },
+)
+
+it.instance(
+  "reply - logs answer count instead of answer text",
+  () =>
+    Effect.gen(function* () {
+      const infos: { message?: unknown; data?: Record<string, unknown> }[] = []
+      const logger = Log._internal.loggers.get("question")
+      if (!logger) throw new Error("question logger not found")
+      const original = logger.info
+      logger.info = (message, data) => {
+        infos.push({ message, data })
+      }
+      try {
+        const fiber = yield* askEffect({
+          sessionID: SessionID.make("ses_test"),
+          questions: [
+            {
+              question: "What would you like to do?",
+              header: "Action",
+              options: [{ label: "Option 1", description: "First option" }],
+            },
+          ],
+        }).pipe(Effect.forkScoped)
+        const pending = yield* waitForPending(1)
+        yield* replyEffect({
+          requestID: pending[0].id,
+          answers: [["secret-answer-sentinel"]],
+        })
+        yield* Fiber.join(fiber)
+
+        const serialized = JSON.stringify(infos)
+        expect(serialized).not.toContain("secret-answer-sentinel")
+        expect(serialized).toContain("answerCount")
+      } finally {
+        logger.info = original
+      }
     }),
   { git: true },
 )
