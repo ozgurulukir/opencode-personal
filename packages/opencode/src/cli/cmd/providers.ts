@@ -25,9 +25,15 @@ const promptValue = <Value>(value: Option.Option<Value>) => {
   return Effect.succeed(value.value)
 }
 
+// auth.json can be unreadable (corrupt JSON, a directory, bad permissions) and
+// Auth.set/remove now fail instead of clobbering it; surface that as a CLI error
+// rather than crashing with a defect.
+const credentialFailure = (error: Auth.AuthError) =>
+  fail(`Cannot update credentials in ${path.join(Global.Path.data, "auth.json")}: ${error.message}`)
+
 const put = Effect.fn("Cli.providers.put")(function* (key: string, info: Auth.Info) {
   const auth = yield* Auth.Service
-  yield* Effect.orDie(auth.set(key, info))
+  yield* auth.set(key, info).pipe(Effect.catch(credentialFailure))
 })
 
 const cliTry = <Value>(message: string, fn: () => PromiseLike<Value>) =>
@@ -383,7 +389,7 @@ export const ProvidersLoginCommand = effectCmd({
         yield* Prompt.outro("Done")
         return
       }
-      yield* Effect.orDie(authSvc.set(url, { type: "wellknown", key: wellknown.auth.env, token: token.trim() }))
+      yield* put(url, { type: "wellknown", key: wellknown.auth.env, token: token.trim() })
       yield* Prompt.log.success("Logged into " + url)
       yield* Prompt.outro("Done")
       return
@@ -520,7 +526,7 @@ export const ProvidersLoginCommand = effectCmd({
       validate: (x) => (x && x.length > 0 ? undefined : "Required"),
     })
     const apiKey = yield* promptValue(key)
-    yield* Effect.orDie(authSvc.set(provider, { type: "api", key: apiKey }))
+    yield* put(provider, { type: "api", key: apiKey })
 
     yield* Prompt.outro("Done")
   }),
@@ -550,7 +556,8 @@ export const ProvidersLogoutCommand = effectCmd({
         value: key,
       })),
     })
-    yield* Effect.orDie(authSvc.remove(yield* promptValue(selected)))
+    const provider = yield* promptValue(selected)
+    yield* authSvc.remove(provider).pipe(Effect.catch(credentialFailure))
     yield* Prompt.outro("Logout successful")
   }),
 })

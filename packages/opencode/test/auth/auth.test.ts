@@ -183,6 +183,21 @@ describe("Auth", () => {
     ),
   )
 
+  it.live("set fails on a non-object auth.json without overwriting it", () =>
+    provideTmpdirInstance(() =>
+      Effect.gen(function* () {
+        const auth = yield* Auth.Service
+        const corrupt = "[]"
+        yield* Effect.promise(() => Bun.write(file, corrupt))
+
+        const error = yield* Effect.flip(auth.set("new", { type: "api", key: "sk-new" }))
+        expect(error._tag).toBe("AuthError")
+        expect(error.message).toContain("does not contain a JSON object")
+        expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(corrupt)
+      }),
+    ),
+  )
+
   it.live("set preserves entries rejected by the Info schema", () =>
     provideTmpdirInstance(() =>
       Effect.gen(function* () {
@@ -221,16 +236,23 @@ describe("Auth", () => {
           else process.env.OPENCODE_AUTH_CONTENT = previous
         }
 
-        const data = yield* auth.all()
-        expect(data["env-secret"]).toBeUndefined()
-        expect(data["disk-keep"]).toBeDefined()
-        expect(data["disk-new"]).toBeDefined()
-        expect(data["disk-drop"]).toBeUndefined()
-
         const raw = (yield* Effect.promise(() => Bun.file(file).json())) as Record<string, unknown>
         expect(raw["env-secret"]).toBeUndefined()
         expect(raw["disk-keep"]).toBeDefined()
         expect(raw["disk-new"]).toBeDefined()
+
+        // all() with an env override returns only env entries, so clear it to
+        // assert the disk store that set/remove wrote is intact.
+        delete process.env.OPENCODE_AUTH_CONTENT
+        try {
+          const data = yield* auth.all()
+          expect(data["env-secret"]).toBeUndefined()
+          expect(data["disk-keep"]).toBeDefined()
+          expect(data["disk-new"]).toBeDefined()
+          expect(data["disk-drop"]).toBeUndefined()
+        } finally {
+          if (previous !== undefined) process.env.OPENCODE_AUTH_CONTENT = previous
+        }
       }),
     ),
   )

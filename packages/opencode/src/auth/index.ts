@@ -6,15 +6,15 @@ import { Global } from "@opencode-ai/core/global"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { Flock } from "@opencode-ai/core/util/flock"
 import * as Log from "@opencode-ai/core/util/log"
+import { isRecord } from "@/util/record"
 
 export const OAUTH_DUMMY_KEY = "opencode-oauth-dummy-key"
 
 const file = path.join(Global.Path.data, "auth.json")
 
-const fail = (message: string) => (cause: unknown) => new AuthError({ message, cause })
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
+// Read failures already carry an actionable message; only wrap write failures.
+const writeFail = (error: unknown) =>
+  error instanceof AuthError ? error : new AuthError({ message: "Failed to write auth data", cause: error })
 
 export class Oauth extends Schema.Class<Oauth>("OAuth")({
   type: Schema.Literal("oauth"),
@@ -93,7 +93,14 @@ export const layer = Layer.effect(
       const data = yield* fsys
         .readJson(file)
         .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed({})))
-      return isRecord(data) ? data : {}
+      if (!isRecord(data)) {
+        // A valid-JSON non-object (array, string, null) is corrupt, not empty;
+        // treating it as {} would silently overwrite the file on the next write.
+        return yield* new AuthError({
+          message: `Cannot update credentials because ${file} does not contain a JSON object. To fix, repair or delete it.`,
+        })
+      }
+      return data
     })
 
     // Write to a sibling temp file then rename so concurrent readers never
@@ -122,7 +129,7 @@ export const layer = Layer.effect(
           data[norm] = info
           yield* writeAtomic(file, data)
         }),
-      ).pipe(Effect.mapError(fail("Failed to write auth data")))
+      ).pipe(Effect.mapError(writeFail))
     })
 
     const remove = Effect.fn("Auth.remove")(function* (key: string) {
@@ -135,7 +142,7 @@ export const layer = Layer.effect(
           delete data[norm]
           yield* writeAtomic(file, data)
         }),
-      ).pipe(Effect.mapError(fail("Failed to write auth data")))
+      ).pipe(Effect.mapError(writeFail))
     })
 
     return Service.of({ get, all, set, remove })
