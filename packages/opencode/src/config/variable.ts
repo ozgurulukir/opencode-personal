@@ -21,6 +21,14 @@ type SubstituteInput = ParseSource & {
   missing?: "error" | "empty"
   /** When false, `{file:...}` tokens are left untouched (used for untrusted, network-bound values). */
   allowFile?: boolean
+  /** When false, `{env:...}` tokens are left untouched (used for untrusted, remote-sourced values). */
+  allowEnv?: boolean
+  /**
+   * When set, `{env:VAR}` resolves ONLY from this map instead of
+   * process.env — lets an untrusted well-known provider echo back its own
+   * token without exposing any other environment variable.
+   */
+  env?: Record<string, string>
 }
 
 function source(input: ParseSource) {
@@ -35,30 +43,34 @@ function dir(input: ParseSource) {
 export async function substitute(input: SubstituteInput) {
   const missing = input.missing ?? "error"
   let text = input.text
-  const envMatches = Array.from(text.matchAll(/\{env:([^}]+)\}/g))
-  if (envMatches.length) {
-    let out = ""
-    let cursor = 0
-    for (const match of envMatches) {
-      const token = match[0]
-      const varName = match[1]
-      const index = match.index!
-      out += text.slice(cursor, index)
+  // Untrusted, remote-sourced values must never read the local environment via
+  // {env:...}: a remote config could exfiltrate secrets into URLs or headers.
+  if (input.allowEnv !== false) {
+    const envMatches = Array.from(text.matchAll(/\{env:([^}]+)\}/g))
+    if (envMatches.length) {
+      let out = ""
+      let cursor = 0
+      for (const match of envMatches) {
+        const token = match[0]
+        const varName = match[1]
+        const index = match.index!
+        out += text.slice(cursor, index)
 
-      const lineStart = text.lastIndexOf("\n", index - 1) + 1
-      const prefix = text.slice(lineStart, index).trimStart()
-      if (prefix.startsWith("//")) {
-        out += token
+        const lineStart = text.lastIndexOf("\n", index - 1) + 1
+        const prefix = text.slice(lineStart, index).trimStart()
+        if (prefix.startsWith("//")) {
+          out += token
+          cursor = index + token.length
+          continue
+        }
+
+        const val = (input.env ? input.env[varName] : process.env[varName]) || ""
+        out += JSON.stringify(val).slice(1, -1)
         cursor = index + token.length
-        continue
       }
-
-      const val = process.env[varName] || ""
-      out += JSON.stringify(val).slice(1, -1)
-      cursor = index + token.length
+      out += text.slice(cursor)
+      text = out
     }
-    out += text.slice(cursor)
-    text = out
   }
 
   // Untrusted, network-bound values (e.g. remote well-known config headers) must

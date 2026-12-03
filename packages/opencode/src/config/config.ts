@@ -141,33 +141,39 @@ function normalizeLoadedConfig(data: unknown, source: string) {
   return copy
 }
 
-async function substituteWellKnownRemoteConfig(input: { value: unknown; dir: string; source: string }) {
+async function substituteWellKnownRemoteConfig(input: {
+  value: unknown
+  dir: string
+  source: string
+  provider?: { key: string; token: string }
+}) {
   if (!isRecord(input.value) || typeof input.value.url !== "string") return
 
-  // These values are sent over the network to the remote config host. Never let
-  // an untrusted well-known provider read local files via {file:...}.
-  const url = await ConfigVariable.substitute({
-    text: input.value.url,
-    type: "virtual",
-    dir: input.dir,
-    source: input.source,
-    allowFile: false,
-  })
+  // These values are sent over the network to the remote config host. An
+  // untrusted well-known provider must never read local files or arbitrary
+  // environment variables via {file:...}/{env:...}. The provider may echo back
+  // its OWN token: the env override makes {env:<key>} resolve only from this
+  // map, so any other {env:...} reference stays empty.
+  const provider = input.provider
+  const scopedEnv =
+    provider && /^[A-Z_][A-Z0-9_]*$/.test(provider.key) ? { [provider.key]: provider.token } : undefined
+  const substitute = (text: string) =>
+    ConfigVariable.substitute({
+      text,
+      type: "virtual",
+      dir: input.dir,
+      source: input.source,
+      allowFile: false,
+      allowEnv: scopedEnv !== undefined,
+      env: scopedEnv,
+    })
+  const url = await substitute(input.value.url)
   const headers = isRecord(input.value.headers)
     ? Object.fromEntries(
         await Promise.all(
           Object.entries(input.value.headers)
             .filter((entry): entry is [string, string] => typeof entry[1] === "string")
-            .map(async ([key, value]) => [
-              key,
-              await ConfigVariable.substitute({
-                text: value,
-                type: "virtual",
-                dir: input.dir,
-                source: input.source,
-                allowFile: false,
-              }),
-            ]),
+            .map(async ([key, value]) => [key, await substitute(value)]),
         ),
       )
     : undefined
@@ -533,14 +539,24 @@ export const layer = Layer.effect(
 
     const loadConfig = Effect.fnUntraced(function* (
       text: string,
-      options: ({ path: string } | { dir: string; source: string }) & { allowFile?: boolean },
+      options: ({ path: string } | { dir: string; source: string }) & {
+        allowFile?: boolean
+        allowEnv?: boolean
+      },
     ) {
       const source = "path" in options ? options.path : options.source
       const expanded = yield* Effect.promise(() =>
         ConfigVariable.substitute(
           "path" in options
-            ? { text, type: "path", path: options.path, allowFile: options.allowFile }
-            : { text, type: "virtual", dir: options.dir, source: options.source, allowFile: options.allowFile },
+            ? { text, type: "path", path: options.path, allowFile: options.allowFile, allowEnv: options.allowEnv }
+            : {
+                text,
+                type: "virtual",
+                dir: options.dir,
+                source: options.source,
+                allowFile: options.allowFile,
+                allowEnv: options.allowEnv,
+              },
         ),
       )
       const parsed = ConfigParse.jsonc(expanded, source)
@@ -731,6 +747,7 @@ export const layer = Layer.effect(
                     value: wellknown.remote_config,
                     dir: url,
                     source: `${url}/.well-known/opencode`,
+                    provider: { key: value.key, token: value.token },
                   }),
                 )
                 const fetchedConfig = remote
@@ -750,8 +767,10 @@ export const layer = Layer.effect(
                 const next = yield* loadConfig(JSON.stringify(remoteConfig), {
                   dir: path.dirname(source),
                   source,
-                  // Remote-sourced config must not let its body read local files.
+                  // Remote-sourced config must not let its body read local files
+                  // or environment variables.
                   allowFile: false,
+                  allowEnv: false,
                 })
                 yield* merge(source, next, "global")
                 log.debug("loaded remote config from well-known", { url })
@@ -788,8 +807,10 @@ export const layer = Layer.effect(
               const next = yield* loadConfig(JSON.stringify(configOpt.value), {
                 dir: path.dirname(source),
                 source,
-                // Remote-sourced config is untrusted: never let its body read local files.
+                // Remote-sourced config is untrusted: never let its body read
+                // local files or environment variables.
                 allowFile: false,
+                allowEnv: false,
               })
               for (const providerID of Object.keys(next.provider ?? {})) {
                 consoleManagedProviders.add(providerID)

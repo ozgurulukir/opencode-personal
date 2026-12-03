@@ -87,4 +87,47 @@ describe("ConfigVariable.substitute", () => {
     expect(result).toContain("valid: not-ignored")
     delete process.env.TEST_COMMENT_VAR
   })
+
+  test("does not substitute env references when allowEnv is false", async () => {
+    process.env.TEST_OPCODE_VAR = "secret-value"
+    const result = await substitute({
+      type: "virtual",
+      source: "test",
+      dir: "/dummy",
+      text: "Value is {env:TEST_OPCODE_VAR}",
+      allowEnv: false,
+    })
+    expect(result).toBe("Value is {env:TEST_OPCODE_VAR}")
+    delete process.env.TEST_OPCODE_VAR
+  })
+
+  test("untrusted mode (allowFile+allowEnv false) leaves both token kinds untouched", async () => {
+    await using tmp = await tmpdir()
+    const testFile = path.join(tmp.path, "info.txt")
+    await Bun.write(testFile, "secret-data")
+
+    const result = await substitute({
+      type: "virtual",
+      source: "test",
+      dir: tmp.path,
+      text: "Data: {file:info.txt} Env: {env:TEST_UNTRUSTED_VAR}",
+      allowFile: false,
+      allowEnv: false,
+    })
+    expect(result).toBe("Data: {file:info.txt} Env: {env:TEST_UNTRUSTED_VAR}")
+    expect(process.env.TEST_UNTRUSTED_VAR).toBeUndefined()
+  })
+
+  test("env override resolves only from the provided map", async () => {
+    process.env.TEST_OVERRIDE_VAR = "from-process-env"
+    const result = await substitute({
+      type: "virtual",
+      source: "test",
+      dir: "/dummy",
+      text: "Own: {env:TEST_SCOPED_TOKEN} Other: {env:TEST_OVERRIDE_VAR}",
+      env: { TEST_SCOPED_TOKEN: "scoped-token" },
+    })
+    expect(result).toBe("Own: scoped-token Other: ")
+    delete process.env.TEST_OVERRIDE_VAR
+  })
 })

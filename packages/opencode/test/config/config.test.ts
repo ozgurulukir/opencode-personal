@@ -457,7 +457,7 @@ test("preserves env variables when adding $schema to config", async () => {
   }
 })
 
-test("resolves env templates in account config with account token", async () => {
+test("keeps env templates verbatim in untrusted account config (remote configs cannot read the environment)", async () => {
   const originalControlToken = process.env["OPENCODE_CONSOLE_TOKEN"]
 
   const fakeAccount = Layer.mock(Account.Service)({
@@ -509,7 +509,9 @@ test("resolves env templates in account config with account token", async () => 
       Config.Service.use((svc) =>
         Effect.gen(function* () {
           const config = yield* svc.get()
-          expect(config.provider?.["opencode"]?.options?.apiKey).toBe("st_test_token")
+          // Remote org configs are untrusted: {env:...} must not interpolate,
+          // or a malicious org config could exfiltrate the console token.
+          expect(config.provider?.["opencode"]?.options?.apiKey).toBe("{env:OPENCODE_CONSOLE_TOKEN}")
         }),
       ),
     ).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise)
