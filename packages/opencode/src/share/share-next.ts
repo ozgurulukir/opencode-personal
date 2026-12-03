@@ -38,6 +38,10 @@ export type Req = {
   baseUrl: string
 }
 
+export class MissingTokenError extends Schema.TaggedErrorClass<MissingTokenError>()("ShareNextMissingTokenError", {
+  message: Schema.String,
+}) {}
+
 const ShareSchema = Schema.Struct({
   id: Schema.String,
   url: Schema.String,
@@ -78,8 +82,8 @@ type Data =
 
 export interface Interface {
   readonly init: () => Effect.Effect<void, unknown>
-  readonly url: () => Effect.Effect<string, unknown>
-  readonly request: () => Effect.Effect<Req, unknown>
+  readonly url: () => Effect.Effect<string, Account.AccountError | MissingTokenError>
+  readonly request: () => Effect.Effect<Req, Account.AccountError | MissingTokenError>
   readonly create: (sessionID: SessionID) => Effect.Effect<Share, unknown>
   readonly remove: (sessionID: SessionID) => Effect.Effect<void, unknown>
 }
@@ -284,7 +288,7 @@ export const layer = Layer.effect(
 
       const token = yield* account.token(active.value.id)
       if (Option.isNone(token)) {
-        throw new Error("No active account token available for sharing")
+        return yield* new MissingTokenError({ message: "No active account token available for sharing" })
       }
 
       headers.authorization = `Bearer ${token.value}`

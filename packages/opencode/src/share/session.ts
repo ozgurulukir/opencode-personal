@@ -23,16 +23,21 @@ export const layer = Layer.effect(
     const scope = yield* Scope.Scope
     const sync = yield* SyncEvent.Service
 
+    const accountFailure = (error: unknown) =>
+      error instanceof ShareNext.MissingTokenError
+        ? new Error("Cannot share without an active account token. Sign in to an account first.")
+        : error
+
     const share = Effect.fn("SessionShare.share")(function* (sessionID: SessionID) {
       const conf = yield* cfg.get()
-      if (conf.share === "disabled") throw new Error("Sharing is disabled in configuration")
-      const result = yield* shareNext.create(sessionID)
+      if (conf.share === "disabled") return yield* Effect.fail(new Error("Sharing is disabled in configuration"))
+      const result = yield* shareNext.create(sessionID).pipe(Effect.mapError(accountFailure))
       yield* sync.run(Session.Event.Updated, { sessionID, info: { share: { url: result.url } } })
       return result
     })
 
     const unshare = Effect.fn("SessionShare.unshare")(function* (sessionID: SessionID) {
-      yield* shareNext.remove(sessionID)
+      yield* shareNext.remove(sessionID).pipe(Effect.mapError(accountFailure))
       yield* sync.run(Session.Event.Updated, { sessionID, info: { share: { url: null } } })
     })
 
