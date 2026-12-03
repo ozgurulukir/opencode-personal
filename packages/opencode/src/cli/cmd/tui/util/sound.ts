@@ -1,7 +1,7 @@
 import { Player } from "cli-sound"
 import { mkdirSync } from "node:fs"
-import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
+import { Global } from "@opencode-ai/core/global"
 import { Process } from "@/util/process"
 import { which } from "@/util/which"
 import pulseA from "../asset/pulse-a.wav" with { type: "file" }
@@ -12,7 +12,10 @@ import charge from "../asset/charge.wav" with { type: "file" }
 const FILE = [pulseA, pulseB, pulseC]
 
 const HUM = charge
-const DIR = join(tmpdir(), "opencode-sfx")
+// Per-user cache dir, not the shared /tmp: a fixed world-writable directory
+// lets another local user pre-plant files that would be handed to the audio
+// player as-is.
+const DIR = join(Global.Path.cache, "sfx")
 
 const LIST = [
   "ffplay",
