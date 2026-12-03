@@ -13,6 +13,9 @@ const file = path.join(Global.Path.data, "auth.json")
 
 const fail = (message: string) => (cause: unknown) => new AuthError({ message, cause })
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value)
+
 export class Oauth extends Schema.Class<Oauth>("OAuth")({
   type: Schema.Literal("oauth"),
   refresh: Schema.String,
@@ -82,6 +85,17 @@ export const layer = Layer.effect(
       return (yield* all())[providerID]
     })
 
+    // Writes must use the raw on-disk store: all() applies the
+    // OPENCODE_AUTH_CONTENT override and drops schema-rejected entries, either
+    // of which would corrupt auth.json when written back. Only a missing file
+    // is equivalent to an empty store; every other read error fails the write.
+    const readDisk = Effect.fn("Auth.readDisk")(function* () {
+      const data = yield* fsys
+        .readJson(file)
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed({})))
+      return isRecord(data) ? data : {}
+    })
+
     // Write to a sibling temp file then rename so concurrent readers never
     // observe a truncated file and a crash cannot leave partial JSON.
     const writeAtomic = (target: string, data: unknown) =>
@@ -102,7 +116,7 @@ export const layer = Layer.effect(
       yield* Effect.scoped(
         Effect.gen(function* () {
           yield* Flock.effect(file)
-          const data = yield* all()
+          const data = yield* readDisk()
           if (norm !== key) delete data[key]
           delete data[norm + "/"]
           data[norm] = info
@@ -116,7 +130,7 @@ export const layer = Layer.effect(
       yield* Effect.scoped(
         Effect.gen(function* () {
           yield* Flock.effect(file)
-          const data = yield* all()
+          const data = yield* readDisk()
           delete data[key]
           delete data[norm]
           yield* writeAtomic(file, data)

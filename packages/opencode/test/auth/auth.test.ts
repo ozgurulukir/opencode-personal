@@ -1,13 +1,22 @@
-import { describe, expect } from "bun:test"
+import { beforeEach, describe, expect } from "bun:test"
+import fs from "fs/promises"
+import path from "path"
 import { Effect, Layer } from "effect"
 import { Auth } from "../../src/auth"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
+import { Global } from "@opencode-ai/core/global"
 import { provideTmpdirInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
 const node = CrossSpawnSpawner.defaultLayer
 
 const it = testEffect(Layer.mergeAll(Auth.defaultLayer, node))
+const file = path.join(Global.Path.data, "auth.json")
+
+beforeEach(async () => {
+  await fs.rm(file, { recursive: true, force: true })
+  await fs.rm(`${file}.tmp`, { recursive: true, force: true })
+})
 
 describe("Auth", () => {
   it.live("set normalizes trailing slashes in keys", () =>
@@ -141,6 +150,87 @@ describe("Auth", () => {
         }
         expect(data["gone-a"]).toBeUndefined()
         expect(data["gone-b"]).toBeUndefined()
+      }),
+    ),
+  )
+
+  it.live("set fails on a corrupt auth.json without overwriting it", () =>
+    provideTmpdirInstance(() =>
+      Effect.gen(function* () {
+        const auth = yield* Auth.Service
+        const corrupt = "{not json"
+        yield* Effect.promise(() => Bun.write(file, corrupt))
+
+        const error = yield* Effect.flip(auth.set("new", { type: "api", key: "sk-new" }))
+        expect(error._tag).toBe("AuthError")
+        expect(error.message).toContain("Failed to write auth data")
+        expect(yield* Effect.promise(() => Bun.file(file).text())).toBe(corrupt)
+      }),
+    ),
+  )
+
+  it.live("set fails when auth.json is not a readable file", () =>
+    provideTmpdirInstance(() =>
+      Effect.gen(function* () {
+        const auth = yield* Auth.Service
+        yield* Effect.promise(() => fs.mkdir(file))
+
+        const error = yield* Effect.flip(auth.set("new", { type: "api", key: "sk-new" }))
+        expect(error._tag).toBe("AuthError")
+        expect(error.message).toContain("Failed to write auth data")
+        expect(yield* Effect.promise(() => fs.stat(file).then((info) => info.isDirectory()))).toBe(true)
+      }),
+    ),
+  )
+
+  it.live("set preserves entries rejected by the Info schema", () =>
+    provideTmpdirInstance(() =>
+      Effect.gen(function* () {
+        const auth = yield* Auth.Service
+        const unknown = { type: "future-provider", key: "sk-preserve" }
+        yield* Effect.promise(() =>
+          Bun.write(file, JSON.stringify({ known: { type: "api", key: "sk-known" }, unknown })),
+        )
+
+        yield* auth.set("added", { type: "api", key: "sk-added" })
+
+        const raw = (yield* Effect.promise(() => Bun.file(file).json())) as Record<string, unknown>
+        expect(raw["unknown"]).toEqual(unknown)
+        expect(raw["known"]).toBeDefined()
+        expect(raw["added"]).toBeDefined()
+      }),
+    ),
+  )
+
+  it.live("set and remove never persist OPENCODE_AUTH_CONTENT entries", () =>
+    provideTmpdirInstance(() =>
+      Effect.gen(function* () {
+        const auth = yield* Auth.Service
+        yield* auth.set("disk-keep", { type: "api", key: "sk-keep" })
+        yield* auth.set("disk-drop", { type: "api", key: "sk-drop" })
+
+        const previous = process.env.OPENCODE_AUTH_CONTENT
+        process.env.OPENCODE_AUTH_CONTENT = JSON.stringify({
+          "env-secret": { type: "api", key: "sk-env" },
+        })
+        try {
+          yield* auth.set("disk-new", { type: "api", key: "sk-new" })
+          yield* auth.remove("disk-drop")
+        } finally {
+          if (previous === undefined) delete process.env.OPENCODE_AUTH_CONTENT
+          else process.env.OPENCODE_AUTH_CONTENT = previous
+        }
+
+        const data = yield* auth.all()
+        expect(data["env-secret"]).toBeUndefined()
+        expect(data["disk-keep"]).toBeDefined()
+        expect(data["disk-new"]).toBeDefined()
+        expect(data["disk-drop"]).toBeUndefined()
+
+        const raw = (yield* Effect.promise(() => Bun.file(file).json())) as Record<string, unknown>
+        expect(raw["env-secret"]).toBeUndefined()
+        expect(raw["disk-keep"]).toBeDefined()
+        expect(raw["disk-new"]).toBeDefined()
       }),
     ),
   )
