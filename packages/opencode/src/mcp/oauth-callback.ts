@@ -124,7 +124,7 @@ function handleRequest(req: import("http").IncomingMessage, res: import("http").
   if (!pendingAuths.has(state)) {
     const errorMsg = "Invalid or expired state parameter - potential CSRF attack"
     // States are CSRF tokens; never log their values, only aggregate counts.
-    log.error("oauth callback with invalid state", { hasState: !!state, pendingCount: pendingAuths.size })
+    log.error("oauth callback with invalid state", { pendingCount: pendingAuths.size })
     res.writeHead(400, { "Content-Type": "text/html" })
     res.end(HTML_ERROR(errorMsg))
     return
