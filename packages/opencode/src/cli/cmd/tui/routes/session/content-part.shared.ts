@@ -23,7 +23,7 @@ export function contentPartFromV2(
       sessionID: "",
       messageID: message.id,
       type: "reasoning",
-      text: item.text,
+      text: item.text ?? "",
       time: { start: message.time.created },
     }
   }

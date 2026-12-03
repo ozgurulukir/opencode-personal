@@ -539,6 +539,48 @@ describe("reduceMessageEvent", () => {
     expect(assistant.content).toEqual([{ type: "reasoning", id: "r1", text: "thinking" }])
   })
 
+  it("preserves streamed reasoning deltas when ended omits text", () => {
+    const messages: SessionMessage[] = []
+    reduceMessageEvent(
+      messages,
+      ev("evt_1", "session.next.step.started", {
+        sessionID: "ses_1",
+        timestamp: now,
+        agent: "build",
+        model: { id: "m", providerID: "p", variant: "default" },
+      }),
+    )
+    reduceMessageEvent(
+      messages,
+      ev("evt_2", "session.next.reasoning.started", {
+        sessionID: "ses_1",
+        timestamp: now + 1,
+        reasoningID: "r1",
+      }),
+    )
+    reduceMessageEvent(
+      messages,
+      ev("evt_3", "session.next.reasoning.delta", {
+        sessionID: "ses_1",
+        timestamp: now + 2,
+        reasoningID: "r1",
+        delta: "think",
+      }),
+    )
+    // A malformed/legacy ended event without `text` must not blank the streamed deltas.
+    reduceMessageEvent(
+      messages,
+      ev("evt_4", "session.next.reasoning.ended", {
+        sessionID: "ses_1",
+        timestamp: now + 3,
+        reasoningID: "r1",
+      }),
+    )
+    const assistant = messages[0]
+    if (assistant.type !== "assistant") throw new Error("expected assistant")
+    expect(assistant.content).toEqual([{ type: "reasoning", id: "r1", text: "think" }])
+  })
+
   it("shell records accumulate output by callID", () => {
     const messages: SessionMessage[] = []
     reduceMessageEvent(

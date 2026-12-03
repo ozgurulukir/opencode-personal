@@ -119,6 +119,19 @@ describe("sessionMessagesToV1", () => {
     })
   })
 
+  test("normalizes a reasoning part whose projected text is missing", () => {
+    const { part } = sessionMessagesToV1(
+      [
+        user("evt_1", "hello"),
+        // Deliberately malformed: older projected rows can omit `text`.
+        assistant("evt_2", [{ type: "reasoning", id: "rsn_1" } as SessionMessageAssistantReasoning]),
+      ],
+      sessionID,
+    )
+
+    expect(part["evt_2"]?.[0]).toMatchObject({ type: "reasoning", id: "evt_2:reasoning:rsn_1", text: "" })
+  })
+
   test("preserves subtask, reasoning identity/time, attachments and abort errors", () => {
     const { session, part } = sessionMessagesToV1(
       [

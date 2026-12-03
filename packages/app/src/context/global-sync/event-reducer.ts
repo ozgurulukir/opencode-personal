@@ -854,13 +854,13 @@ function handleReasoningDelta(input: MessageHandlerInput, event: MessageEvent) {
         (part) => part.type === "reasoning" && part.id === `${active.assistant.id}:reasoning:${props.reasoningID}`,
       )
       if (target?.type !== "reasoning") return
-      target.text += props.delta
+      target.text = (target.text ?? "") + props.delta
     }),
   )
 }
 
 function handleReasoningEnded(input: MessageHandlerInput, event: MessageEvent) {
-  const props = event.properties as { sessionID: string; timestamp?: number; reasoningID: string; text: string }
+  const props = event.properties as { sessionID: string; timestamp?: number; reasoningID: string; text?: string }
   const active = activeAssistantParts(input, props.sessionID)
   if (!active) return
   input.setStore(
@@ -871,7 +871,8 @@ function handleReasoningEnded(input: MessageHandlerInput, event: MessageEvent) {
         (part) => part.type === "reasoning" && part.id === `${active.assistant.id}:reasoning:${props.reasoningID}`,
       )
       if (target?.type !== "reasoning") return
-      target.text = props.text
+      // Older/corrupt payloads may omit `text`; keep the streamed deltas rather than blanking it.
+      if (typeof props.text === "string") target.text = props.text
       if (typeof props.timestamp === "number") target.time.end = props.timestamp
     }),
   )

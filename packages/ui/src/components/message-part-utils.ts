@@ -1,5 +1,9 @@
 import type { Part, TextPart, ToolPart } from "@opencode-ai/sdk/v2"
 
+export function partText(part: { text?: string }) {
+  return (part.text ?? "").trim()
+}
+
 export function contextToolSummary(parts: ToolPart[]) {
   // ⚡ Bolt Optimization: Replace multiple .filter().length with a single loop to reduce GC pressure
   let read = 0

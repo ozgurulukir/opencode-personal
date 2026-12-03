@@ -251,12 +251,13 @@ export function reduceMessageEvent(messages: SessionMessage[], event: MessageSyn
     }
     case "session.next.reasoning.delta": {
       const match = latestReasoning(activeAssistant(messages), event.properties.reasoningID)
-      if (match) match.text += event.properties.delta
+      if (match) match.text = (match.text ?? "") + event.properties.delta
       break
     }
     case "session.next.reasoning.ended": {
       const match = latestReasoning(activeAssistant(messages), event.properties.reasoningID)
-      if (match) match.text = event.properties.text
+      // Older/corrupt payloads may omit `text`; keep streamed deltas instead of blanking them.
+      if (match && typeof event.properties.text === "string") match.text = event.properties.text
       break
     }
     case "session.next.compaction.started": {
