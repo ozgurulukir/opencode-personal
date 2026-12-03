@@ -1,11 +1,12 @@
 import type { Session as SDKSession, Message, Part } from "@opencode-ai/sdk/v2"
 import { Session } from "@/session/session"
 import { MessageV2 } from "../../session/message-v2"
-import { CliError, effectCmd } from "../effect-cmd"
+import { CliError, effectCmd, fail } from "../effect-cmd"
 import { Database } from "@/storage/db"
 import { SessionTable, MessageTable, PartTable } from "../../session/session.sql"
 import { InstanceRef } from "@/effect/instance-ref"
 import { ShareNext } from "@/share/share-next"
+import { Account } from "@/account/account"
 import { EOL } from "os"
 import { Filesystem } from "@/util/filesystem"
 import { Effect, Schema } from "effect"
@@ -101,16 +102,29 @@ const runImport = Effect.fn("Cli.import.body")(function* (file: string, projectI
   const isUrl = file.startsWith("http://") || file.startsWith("https://")
 
   if (isUrl) {
+    // Surface account failures as a user-visible CLI error rather than a
+    // defect from Effect.orDie.
+    const resolve = <A>(effect: Effect.Effect<A, Account.AccountError | ShareNext.MissingTokenError>) =>
+      effect.pipe(
+        Effect.catch((error) =>
+          fail(
+            error instanceof ShareNext.MissingTokenError
+              ? error.message
+              : `Cannot resolve the active account: ${error.message}`,
+          ),
+        ),
+      )
+
     const slug = parseShareUrl(file)
     if (!slug) {
-      const baseUrl = yield* Effect.orDie(share.url())
+      const baseUrl = yield* resolve(share.url())
       process.stdout.write(`Invalid URL format. Expected: ${baseUrl}/share/<slug>`)
       process.stdout.write(EOL)
       return
     }
 
     const baseUrl = new URL(file).origin
-    const req = yield* Effect.orDie(share.request())
+    const req = yield* resolve(share.request())
     const headers = shouldAttachShareAuthHeaders(file, req.baseUrl) ? req.headers : {}
 
     const tryFetch = (url: string) =>

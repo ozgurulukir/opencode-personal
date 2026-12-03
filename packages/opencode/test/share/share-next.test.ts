@@ -12,7 +12,7 @@ import { Bus } from "../../src/bus"
 import { Config } from "@/config/config"
 import { Provider } from "@/provider/provider"
 import { Session } from "@/session/session"
-import { MessageID, type SessionID } from "../../src/session/schema"
+import { MessageID, SessionID } from "../../src/session/schema"
 import { SessionEvent } from "../../src/v2/session-event"
 import { RETRY_DELAYS_MS, RETRY_DELAYS_TOTAL_MS, ShareNext } from "@/share/share-next"
 import { SessionShareTable } from "../../src/share/share.sql"
@@ -68,6 +68,32 @@ function wired(client: HttpClient.HttpClient) {
     Layer.provide(Config.defaultLayer),
     Layer.provide(http),
     Layer.provide(Provider.defaultLayer),
+  )
+}
+
+function noToken(client: HttpClient.HttpClient) {
+  const http = Layer.succeed(HttpClient.HttpClient, client)
+  const account = Layer.mock(Account.Service, {
+    active: () =>
+      Effect.succeed(
+        Option.some(
+          new Account.Info({
+            id: AccountID.make("account-1"),
+            email: "user@example.com",
+            url: "https://control.example.com",
+            active_org_id: OrgID.make("org-1"),
+          }),
+        ),
+      ),
+    token: () => Effect.succeed(Option.none()),
+  })
+  return ShareNext.layer.pipe(
+    Layer.provide(Bus.layer),
+    Layer.provide(account),
+    Layer.provide(Config.defaultLayer),
+    Layer.provide(http),
+    Layer.provide(Provider.defaultLayer),
+    Layer.provide(Session.defaultLayer),
   )
 }
 
@@ -582,5 +608,45 @@ describe("ShareNext", () => {
         { config: { enterprise: { url: "https://legacy-share.example.com" } } },
       ),
     30_000,
+  )
+
+  const expectMissingToken = <A>(effect: Effect.Effect<A, unknown>) =>
+    Effect.flip(effect).pipe(
+      Effect.map((error) => {
+        expect(error).toBeInstanceOf(ShareNext.MissingTokenError)
+        if (error instanceof ShareNext.MissingTokenError) {
+          expect(error.message).toContain("No active account token")
+        }
+      }),
+    )
+
+  it.live("request fails with a typed MissingTokenError when the account has no token", () =>
+    provideTmpdirInstance(() =>
+      ShareNext.Service.use((svc) => expectMissingToken(svc.request())).pipe(Effect.provide(noToken(none))),
+    ),
+  )
+
+  it.live("url fails with a typed MissingTokenError when the account has no token", () =>
+    provideTmpdirInstance(() =>
+      ShareNext.Service.use((svc) => expectMissingToken(svc.url())).pipe(Effect.provide(noToken(none))),
+    ),
+  )
+
+  it.live("create fails with a typed MissingTokenError when the account has no token", () =>
+    provideTmpdirInstance(() =>
+      ShareNext.Service.use((svc) => expectMissingToken(svc.create(SessionID.make("ses_no_token_create")))).pipe(
+        Effect.provide(noToken(none)),
+      ),
+    ),
+  )
+
+  it.live("remove fails with a typed MissingTokenError when the account has no token", () =>
+    provideTmpdirInstance(() =>
+      Effect.gen(function* () {
+        const session = yield* Session.Service.use((svc) => svc.create({ title: "no-token remove" }))
+        yield* seedShare(session.id, "shr_no_token")
+        yield* ShareNext.Service.use((svc) => expectMissingToken(svc.remove(session.id)))
+      }).pipe(Effect.provide(noToken(none))),
+    ),
   )
 })
