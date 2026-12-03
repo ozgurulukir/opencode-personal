@@ -56,4 +56,10 @@ export function paths(): string[] {
   return []
 }
 
+/** Whether an absolute protected path is strictly contained in `dir`. */
+export function isContained(dir: string, item: string): boolean {
+  const rel = path.relative(dir, item)
+  return rel !== "" && rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel)
+}
+
 export * as Protected from "./protected"

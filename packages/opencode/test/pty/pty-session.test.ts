@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import * as Log from "@opencode-ai/core/util/log"
 import { AppRuntime } from "../../src/effect/app-runtime"
 import { Bus } from "../../src/bus"
 import { Effect } from "effect"
@@ -94,6 +95,46 @@ describe("pty", () => {
               expect(pick(log, id!)).toEqual(["created", "exited", "deleted"])
             } finally {
               off.forEach((x) => x())
+              if (id) yield* pty.remove(id)
+            }
+          }),
+        ),
+    })
+  })
+
+  test("create logs the argument count but not argument values", async () => {
+    if (process.platform === "win32") return
+
+    await using dir = await tmpdir({ git: true })
+
+    await WithInstance.provide({
+      directory: dir.path,
+      fn: () =>
+        AppRuntime.runPromise(
+          Effect.gen(function* () {
+            const pty = yield* Pty.Service
+            const infos: { message?: unknown; data?: Record<string, unknown> }[] = []
+            const logger = Log._internal.loggers.get("pty")
+            if (!logger) throw new Error("pty logger not found")
+            const original = logger.info
+            logger.info = (message, data) => {
+              infos.push({ message, data })
+            }
+
+            let id: PtyID | undefined
+            try {
+              const info = yield* pty.create({
+                command: "/bin/sh",
+                args: ["-c", "echo secret-arg-sentinel"],
+                title: "sh",
+              })
+              id = info.id
+
+              const serialized = JSON.stringify(infos)
+              expect(serialized).toContain("argCount")
+              expect(serialized).not.toContain("secret-arg-sentinel")
+            } finally {
+              logger.info = original
               if (id) yield* pty.remove(id)
             }
           }),

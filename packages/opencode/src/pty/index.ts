@@ -10,6 +10,7 @@ import type { Proc } from "#pty"
 import * as Log from "@opencode-ai/core/util/log"
 import { PtyID } from "./schema"
 import { replayChunkEnd, trimBuffer } from "./ring.shared"
+import { applyUpdate } from "./update.shared"
 import { Effect, Layer, Context, Schema, Types } from "effect"
 import { zod } from "@opencode-ai/core/effect-zod"
 import { NonNegativeInt, PositiveInt, withStatics } from "@opencode-ai/core/schema"
@@ -200,7 +201,7 @@ export const layer = Layer.effect(
         env.LC_CTYPE = "C.UTF-8"
         env.LANG = "C.UTF-8"
       }
-      log.info("creating session", { id, cmd: command, args, cwd })
+      log.info("creating session", { id, cmd: command, argCount: args.length, cwd })
 
       const { spawn } = yield* Effect.promise(() => pty())
       const proc = yield* Effect.sync(() =>
@@ -269,12 +270,7 @@ export const layer = Layer.effect(
       const s = yield* InstanceState.get(state)
       const session = s.sessions.get(id)
       if (!session) return
-      if (input.title) {
-        session.info.title = input.title
-      }
-      if (input.size) {
-        session.process.resize(input.size.cols, input.size.rows)
-      }
+      applyUpdate(session, input)
       yield* bus.publish(Event.Updated, { info: session.info })
       return session.info
     })
