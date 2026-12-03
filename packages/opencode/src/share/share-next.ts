@@ -38,7 +38,7 @@ export type Req = {
   baseUrl: string
 }
 
-export class MissingTokenError extends Schema.TaggedErrorClass<MissingTokenError>()("ShareNextMissingToken", {
+export class MissingTokenError extends Schema.TaggedErrorClass<MissingTokenError>()("ShareNextMissingTokenError", {
   message: Schema.String,
 }) {}
 
