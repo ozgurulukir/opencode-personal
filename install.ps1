@@ -59,9 +59,9 @@ if ($Binary) {
 
 Write-Host "Installing $Command $Version ($target)..."
 
-# Distinct tmp dir (never collides with an upstream installer's temp files)
-$tmp = Join-Path ([IO.Path]::GetTempPath()) "opencode-personal-install-$PID"
-if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+# Distinct tmp dir: random name (unpredictable) instead of a PID-suffixed
+# path another process could pre-create; never pre-delete an existing one.
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 

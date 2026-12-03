@@ -282,17 +282,19 @@ download_with_progress() {
         exec 4>/dev/null
     fi
 
-    local tmp_dir=${TMPDIR:-/tmp}
-    local basename="${tmp_dir}/opencode_personal_install_$$"
-    local tracefile="${basename}.trace"
+    # A 0700 mktemp directory instead of a PID-predictable /tmp path: another
+    # local user could otherwise pre-create the trace FIFO and feed fake
+    # content-length lines into the progress reader.
+    local trace_dir
+    trace_dir=$(mktemp -d "${TMPDIR:-/tmp}/opencode_personal_install_trace.XXXXXX") || return 1
+    local tracefile="${trace_dir}/trace.fifo"
 
-    rm -f "$tracefile"
     mkfifo "$tracefile"
 
     # Hide cursor
     printf "\033[?25l" >&4
 
-    trap "trap - RETURN; rm -f \"$tracefile\"; printf '\033[?25h' >&4; exec 4>&-" RETURN
+    trap "trap - RETURN; rm -rf \"$trace_dir\"; printf '\033[?25h' >&4; exec 4>&-" RETURN
 
     (
         curl --trace-ascii "$tracefile" -fsSL -o "$output" "$url"
@@ -334,8 +336,11 @@ download_with_progress() {
 
 download_and_install() {
     print_message info "\n${MUTED}Installing ${NC}opencode-personal ${MUTED}version: ${NC}$specific_version"
-    local tmp_dir="${TMPDIR:-/tmp}/opencode_personal_install_$$"
-    mkdir -p "$tmp_dir"
+    # mktemp -d creates a 0700 directory with an unpredictable name; the old
+    # PID-suffixed mkdir -p path was pre-creatable by any local user.
+    local tmp_dir
+    tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/opencode_personal_install.XXXXXX") || return 1
+    trap 'rm -rf "$tmp_dir"' RETURN
 
     if [[ "$os" == "windows" ]] || ! [ -t 2 ] || ! download_with_progress "$url" "$tmp_dir/$filename"; then
         # Fallback to standard curl on Windows, non-TTY environments, or if custom progress fails
