@@ -5,6 +5,7 @@ import { NonNegativeInt, withStatics } from "@opencode-ai/core/schema"
 import { Global } from "@opencode-ai/core/global"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import * as Log from "@opencode-ai/core/util/log"
+import { isRecord } from "@/util/record"
 
 const AccountID = Schema.String.pipe(
   Schema.brand("AccountID"),
@@ -56,7 +57,7 @@ interface Writable {
 }
 
 const decodeV1 = Schema.decodeUnknownOption(Schema.Record(Schema.String, Credential))
-const decodeCredential = Schema.decodeUnknownSync(Credential)
+const decodeCredential = Schema.decodeUnknownOption(Credential)
 
 function migrate(old: Record<string, unknown>): Writable {
   const accounts: Record<string, Account> = {}
@@ -147,18 +148,31 @@ export const layer = Layer.effect(
     // file is equivalent to an empty store; other read failures propagate.
     const readDisk = Effect.fnUntraced(function* () {
       const raw = yield* fsys.readJson(file).pipe(
-        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)),
         Effect.mapError((cause) => new AuthFileWriteError({ operation: "write", cause })),
       )
-      if (raw === null) return { version: 2, accounts: {}, active: {} } satisfies Writable
-      if (typeof raw !== "object" || Array.isArray(raw)) {
+      if (raw === undefined) return { version: 2, accounts: {}, active: {} } satisfies Writable
+      if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
         return yield* new AuthFileWriteError({
           operation: "write",
-          cause: new Error(`Cannot update credentials because ${file} does not contain a JSON object.`),
+          cause: new Error(
+            `Cannot update credentials because ${file} does not contain a JSON object. To fix, repair or delete it.`,
+          ),
         })
       }
-      if ("version" in raw && raw.version === 2) return raw as Writable
-      return migrate(raw as Record<string, unknown>)
+      const store = raw as Record<string, unknown>
+      if (store.version === 2) {
+        if (!isRecord(store.accounts) || !isRecord(store.active)) {
+          return yield* new AuthFileWriteError({
+            operation: "write",
+            cause: new Error(
+              `Cannot update credentials because ${file} has an invalid v2 store. To fix, repair or delete it.`,
+            ),
+          })
+        }
+        return raw as Writable
+      }
+      return migrate(store)
     })
 
     const state = SynchronizedRef.makeUnsafe(yield* load())
@@ -223,6 +237,20 @@ export const layer = Layer.effect(
             const existing = data.accounts[accountID]
             if (!existing) return [undefined, current] as const
 
+            // Accounts loaded from disk hold plain JSON, so decode before
+            // constructing the typed Account. A malformed credential is a
+            // typed write failure, not an uncaught defect.
+            const decoded = decodeCredential(existing.credential)
+            const credential = updates.credential ?? (Option.isSome(decoded) ? decoded.value : undefined)
+            if (!credential) {
+              return yield* new AuthFileWriteError({
+                operation: "write",
+                cause: new Error(
+                  `Cannot update account ${accountID} because its stored credential is invalid. To fix, repair or delete ${file}.`,
+                ),
+              })
+            }
+
             const next = {
               ...data,
               accounts: {
@@ -231,9 +259,7 @@ export const layer = Layer.effect(
                   id: accountID,
                   serviceID: existing.serviceID,
                   description: updates.description ?? existing.description,
-                  // v2 accounts read from disk are plain JSON, so their
-                  // credential is not yet a decoded tagged class instance.
-                  credential: updates.credential ?? decodeCredential(existing.credential),
+                  credential,
                 }),
               },
             }

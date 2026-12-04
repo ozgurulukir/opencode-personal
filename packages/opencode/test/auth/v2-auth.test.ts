@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import path from "path"
 import fs from "fs/promises"
-import { Effect, Layer } from "effect"
+import { Effect, Exit, Layer } from "effect"
 import { Global } from "@opencode-ai/core/global"
 import { AuthV2, ServiceID, ApiKeyCredential, type AccountID } from "../../src/v2/auth"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
@@ -155,14 +155,21 @@ describe("AuthV2", () => {
     expect(raw.accounts.acc_env).toBeUndefined()
     expect(raw.accounts.acc_disk.description).toBe("renamed")
     expect(raw.active["service-a"]).toBe("acc_disk")
-    expect(Object.values(raw.accounts).some((account: any) => account.credential.key === "sk-new")).toBe(true)
+    const accounts = Object.values(raw.accounts) as Array<{ credential: { key?: string } }>
+    expect(accounts.some((account) => account.credential.key === "sk-new")).toBe(true)
   })
 
   test("remove and activate never persist OPENCODE_AUTH_CONTENT entries", async () => {
     const seeded = {
-      ...diskStore,
+      version: 2,
       accounts: {
         ...diskStore.accounts,
+        acc_alt: {
+          id: "acc_alt",
+          serviceID: "service-a",
+          description: "alt",
+          credential: { type: "api", key: "sk-alt" },
+        },
         acc_drop: {
           id: "acc_drop",
           serviceID: "service-b",
@@ -170,6 +177,7 @@ describe("AuthV2", () => {
           credential: { type: "api", key: "sk-drop" },
         },
       },
+      active: { "service-a": "acc_alt" },
     }
     await fs.writeFile(file, JSON.stringify(seeded))
 
@@ -186,6 +194,25 @@ describe("AuthV2", () => {
     expect(raw.accounts.acc_env).toBeUndefined()
     expect(raw.accounts.acc_drop).toBeUndefined()
     expect(raw.accounts.acc_disk).toBeDefined()
+    expect(raw.accounts.acc_alt).toBeDefined()
     expect(raw.active["service-a"]).toBe("acc_disk")
+  })
+
+  test("writes fail instead of clobbering a malformed auth store", async () => {
+    for (const content of ["null", '{"version":2}', "{not json"]) {
+      await fs.writeFile(file, content)
+
+      const exit = await withService((auth) =>
+        auth
+          .create({
+            serviceID: ServiceID.make("service-x"),
+            credential: new ApiKeyCredential({ type: "api", key: "sk-x" }),
+          })
+          .pipe(Effect.exit),
+      )
+
+      expect(Exit.isFailure(exit)).toBe(true)
+      expect(await fs.readFile(file, "utf-8")).toBe(content)
+    }
   })
 })
