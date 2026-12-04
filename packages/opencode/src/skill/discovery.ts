@@ -2,7 +2,7 @@ import { NodePath } from "@effect/platform-node"
 import { Effect, Layer, Path, Schema, Context, Schedule } from "effect"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { Global } from "@opencode-ai/core/global"
-import { strictlyContains } from "@opencode-ai/core/util/path"
+import { strictlyContains } from "@opencode-ai/core/util/path-node"
 import * as Log from "@opencode-ai/core/util/log"
 import { guardedFetch } from "@/util/network"
 

@@ -155,7 +155,7 @@ export function windowsPath(p: string): string {
       .replace(/^\/mnt\/([a-zA-Z])(?:\/|$)/, (_, drive) => `${drive.toUpperCase()}:/`)
   )
 }
-export { contains, overlaps, strictlyContains } from "@opencode-ai/core/util/path"
+export { contains, overlaps, strictlyContains } from "@opencode-ai/core/util/path-node"
 
 export async function findUp(
   target: string,

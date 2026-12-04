@@ -1,28 +1,3 @@
-import { isAbsolute, relative, sep } from "path"
-
-/**
- * Whether `child` is `parent` or lives beneath it. A relative path starting
- * with `..` is outside, but `..foo` is an ordinary contained name — hence the
- * separator check instead of a bare `startsWith("..")`.
- */
-export function contains(parent: string, child: string) {
-  if (!parent || !child) return false
-  const rel = relative(parent, child)
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
-}
-
-/** Like `contains`, but excludes `parent` itself. */
-export function strictlyContains(parent: string, child: string) {
-  if (!parent || !child) return false
-  const rel = relative(parent, child)
-  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
-}
-
-/** Whether either path contains the other (a path overlaps itself). */
-export function overlaps(a: string, b: string) {
-  return contains(a, b) || contains(b, a)
-}
-
 export function getFilename(path: string | undefined) {
   if (!path) return ""
   const trimmed = path.replace(/[/\\]+$/, "")

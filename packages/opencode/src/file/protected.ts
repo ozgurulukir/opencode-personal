@@ -1,6 +1,6 @@
 import path from "path"
 import os from "os"
-import { strictlyContains } from "@opencode-ai/core/util/path"
+import { strictlyContains } from "@opencode-ai/core/util/path-node"
 
 const home = os.homedir()
 

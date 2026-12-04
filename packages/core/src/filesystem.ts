@@ -6,7 +6,7 @@ import { lookup } from "mime-types"
 import { Effect, FileSystem, Layer, Schema, Context } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { Glob } from "./util/glob"
-import * as UtilPath from "./util/path"
+import * as UtilPathNode from "./util/path-node"
 
 export namespace AppFileSystem {
   export class FileSystemError extends Schema.TaggedErrorClass<FileSystemError>()("FileSystemError", {
@@ -234,7 +234,7 @@ export namespace AppFileSystem {
       .replace(/^\/mnt\/([a-zA-Z])(?:\/|$)/, (_, drive) => `${drive.toUpperCase()}:/`)
   }
 
-  export const overlaps = UtilPath.overlaps
-  export const contains = UtilPath.contains
-  export const strictlyContains = UtilPath.strictlyContains
+  export const overlaps = UtilPathNode.overlaps
+  export const contains = UtilPathNode.contains
+  export const strictlyContains = UtilPathNode.strictlyContains
 }
