@@ -1,4 +1,5 @@
 import path from "path"
+import { contains } from "@opencode-ai/core/util/path-node"
 import { createContext, useContext, type ParentProps } from "solid-js"
 import { Global } from "@opencode-ai/core/global"
 
@@ -31,7 +32,7 @@ function formatPath(input: string | undefined, base: string | undefined) {
   const relative = path.relative(root, absolute)
 
   if (!relative) return "."
-  if (relative !== ".." && !relative.startsWith(".." + path.sep)) return relative
+  if (contains(root, absolute)) return relative
   if (Global.Path.home && (absolute === Global.Path.home || absolute.startsWith(Global.Path.home + path.sep))) {
     return absolute.replace(Global.Path.home, "~")
   }

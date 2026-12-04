@@ -104,13 +104,13 @@ export const layer: Layer.Layer<
         const stop = path.resolve(yield* projectStop())
         return yield* fs
           .globUp(instruction, ctx.directory, stop)
-          .pipe(Effect.map((matches) => matches.filter((item) => AppFileSystem.contains(stop, path.resolve(item)))))
+          .pipe(Effect.map((matches) => matches.filter((item) => AppFileSystem.containsResolved(stop, path.resolve(item)))))
           .pipe(Effect.catch(() => Effect.succeed([] as string[])))
       }
       const stop = path.resolve(global.config)
       return yield* fs
         .globUp(instruction, stop, stop)
-        .pipe(Effect.map((matches) => matches.filter((item) => AppFileSystem.contains(stop, path.resolve(item)))))
+        .pipe(Effect.map((matches) => matches.filter((item) => AppFileSystem.containsResolved(stop, path.resolve(item)))))
         .pipe(Effect.catch(() => Effect.succeed([] as string[])))
     })
 
@@ -386,10 +386,10 @@ export const layer: Layer.Layer<
       let current = path.dirname(target)
 
       // Walk upward from the file being read and attach nearby instruction files once per message.
-      // contains() instead of a raw startsWith: a prefix-sharing sibling (e.g.
+      // containsResolved() instead of a raw startsWith: a prefix-sharing sibling (e.g.
       // /home/u/proj2 when root is /home/u/proj) must not pass the bound and
       // attach its own instruction guides to the model context.
-      while (AppFileSystem.contains(root, current) && current !== root) {
+      while (AppFileSystem.containsResolved(root, current) && current !== root) {
         const found = yield* find(current)
         if (!found || found === target || sys.has(found) || already.has(found)) {
           current = path.dirname(current)

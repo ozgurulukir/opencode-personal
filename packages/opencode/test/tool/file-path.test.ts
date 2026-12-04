@@ -76,4 +76,19 @@ describe("file-path.projectContainmentError", () => {
     const outside = path.join(dir, "..", "secret")
     expect(projectContainmentError(outside, dir)).toContain("Path escapes project directory")
   })
+
+  test("accepts ..-prefixed names that stay inside the directory", () => {
+    const dir = path.join(os.tmpdir(), "opencode-project")
+    expect(projectContainmentError(path.join(dir, "..foo"), dir)).toBeUndefined()
+    expect(projectContainmentError(path.join(dir, "a", "..foo"), dir)).toBeUndefined()
+  })
+
+  test("accepts a real file under a symlinked project root", async () => {
+    await using outside = await tmpdir()
+    await using fixture = await tmpdir()
+    await fs.writeFile(path.join(outside.path, "file.ts"), "x")
+    await fs.symlink(outside.path, path.join(fixture.path, "link"), process.platform === "win32" ? "junction" : "dir")
+    const realDir = await fs.realpath(outside.path)
+    expect(projectContainmentError(path.join(realDir, "file.ts"), path.join(fixture.path, "link"))).toBeUndefined()
+  })
 })
