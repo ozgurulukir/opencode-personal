@@ -152,6 +152,36 @@ describe("skill.discovery.pull security", () => {
 })
 
 describe("skill.discovery.pull normal operation", () => {
+  it.live("downloads a skill whose name starts with ..", () =>
+    Effect.gen(function* () {
+      const server = serveSkills([{ name: "..foo", files: ["SKILL.md"] }])
+      yield* Effect.addFinalizer(() => Effect.sync(() => server.stop()))
+      yield* Effect.addFinalizer(() => cleanup(path.join(cacheRoot, "..foo")))
+      const restore = installNetworkMock(server.port!)
+      yield* Effect.addFinalizer(() => Effect.sync(restore))
+
+      const discovery = yield* Discovery.Service
+      const dirs = yield* discovery.pull(SKILL_BASE)
+
+      expect(dirs.length).toBe(1)
+      expect(dirs[0]).toContain("..foo")
+    }),
+  )
+
+  it.live("rejects a skill name that resolves to the cache root", () =>
+    Effect.gen(function* () {
+      const server = serveSkills([{ name: ".", files: ["SKILL.md"] }])
+      yield* Effect.addFinalizer(() => Effect.sync(() => server.stop()))
+      const restore = installNetworkMock(server.port!)
+      yield* Effect.addFinalizer(() => Effect.sync(restore))
+
+      const discovery = yield* Discovery.Service
+      const dirs = yield* discovery.pull(SKILL_BASE)
+
+      expect(dirs).toEqual([])
+    }),
+  )
+
   it.live("downloads valid skills without traversal", () =>
     Effect.gen(function* () {
       const server = serveSkills([{ name: "valid-skill", files: ["SKILL.md"] }])

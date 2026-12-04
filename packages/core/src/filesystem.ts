@@ -1,11 +1,12 @@
 import { NodeFileSystem } from "@effect/platform-node"
-import { dirname, join, relative, resolve as pathResolve, isAbsolute } from "path"
+import { dirname, join, resolve as pathResolve } from "path"
 import { realpathSync } from "fs"
 import * as NFS from "fs/promises"
 import { lookup } from "mime-types"
 import { Effect, FileSystem, Layer, Schema, Context } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { Glob } from "./util/glob"
+import * as UtilPath from "./util/path"
 
 export namespace AppFileSystem {
   export class FileSystemError extends Schema.TaggedErrorClass<FileSystemError>()("FileSystemError", {
@@ -233,16 +234,7 @@ export namespace AppFileSystem {
       .replace(/^\/mnt\/([a-zA-Z])(?:\/|$)/, (_, drive) => `${drive.toUpperCase()}:/`)
   }
 
-  export function overlaps(a: string, b: string) {
-    const relA = relative(a, b)
-    const relB = relative(b, a)
-    const containsA = !isAbsolute(relA) && (!relA || !relA.startsWith(".."))
-    const containsB = !isAbsolute(relB) && (!relB || !relB.startsWith(".."))
-    return containsA || containsB
-  }
-
-  export function contains(parent: string, child: string) {
-    const rel = relative(parent, child)
-    return !isAbsolute(rel) && !rel.startsWith("..")
-  }
+  export const overlaps = UtilPath.overlaps
+  export const contains = UtilPath.contains
+  export const strictlyContains = UtilPath.strictlyContains
 }

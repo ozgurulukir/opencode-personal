@@ -2,6 +2,7 @@ import { NodePath } from "@effect/platform-node"
 import { Effect, Layer, Path, Schema, Context, Schedule } from "effect"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { Global } from "@opencode-ai/core/global"
+import { strictlyContains } from "@opencode-ai/core/util/path"
 import * as Log from "@opencode-ai/core/util/log"
 import { guardedFetch } from "@/util/network"
 
@@ -108,9 +109,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Path.Pat
 
     const safePath = (base: string, target: string): string | null => {
       const dest = path.resolve(base, target)
-      const rel = path.relative(base, dest)
-      if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null
-      return dest
+      return strictlyContains(base, dest) ? dest : null
     }
 
     const download = Effect.fn("Discovery.download")(function* (url: string, dest: string) {

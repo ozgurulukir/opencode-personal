@@ -1,5 +1,6 @@
 import path from "path"
 import os from "os"
+import { strictlyContains } from "@opencode-ai/core/util/path"
 
 const home = os.homedir()
 
@@ -58,8 +59,7 @@ export function paths(): string[] {
 
 /** Whether an absolute protected path is strictly contained in `dir`. */
 export function isContained(dir: string, item: string): boolean {
-  const rel = path.relative(dir, item)
-  return rel !== "" && rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel)
+  return strictlyContains(dir, item)
 }
 
 export * as Protected from "./protected"

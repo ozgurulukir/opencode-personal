@@ -37,6 +37,18 @@ describe("Filesystem.contains", () => {
     expect(Filesystem.contains("/project", "/project-other/file")).toBe(false)
     expect(Filesystem.contains("/project", "/projectfile")).toBe(false)
   })
+
+  test("keeps contained names that start with ..", () => {
+    expect(Filesystem.contains("/project", "/project/..foo")).toBe(true)
+    expect(Filesystem.contains("/project", "/project/a/..foo")).toBe(true)
+    expect(Filesystem.strictlyContains("/project", "/project/..foo")).toBe(true)
+  })
+
+  test("strictlyContains excludes the directory itself but tolerates trailing separators", () => {
+    expect(Filesystem.strictlyContains("/project", "/project")).toBe(false)
+    expect(Filesystem.strictlyContains("/project", "/project/")).toBe(false)
+    expect(Filesystem.contains("/project", "/project/")).toBe(true)
+  })
 })
 
 /*
