@@ -101,7 +101,7 @@ export const layer = Layer.effect(
       if (!pkg || path.isAbsolute(pkg) || /(^|[\\/])\.\.([\\/]|$)/.test(pkg)) return
       const base = baseDir()
       const resolved = path.resolve(base, sanitize(pkg))
-      if (resolved === base || !resolved.startsWith(base + path.sep)) return
+      if (!AppFileSystem.strictlyContains(base, resolved)) return
       return resolved
     }
     const reify = (input: { dir: string; add?: string[] }) =>

@@ -10,6 +10,7 @@ import path from "path"
 import os from "os"
 import { Config } from "@/config/config"
 import { Global } from "@opencode-ai/core/global"
+import { contains } from "@opencode-ai/core/util/path-node"
 import { Plugin } from "../../plugin"
 import type { AuthOAuthResult, Hooks } from "@opencode-ai/plugin"
 import { Process } from "@/util/process"
@@ -272,7 +273,7 @@ export const ProvidersListCommand = effectCmd({
     UI.empty()
     const authPath = path.join(Global.Path.data, "auth.json")
     const homedir = os.homedir()
-    const displayPath = authPath.startsWith(homedir) ? authPath.replace(homedir, "~") : authPath
+    const displayPath = contains(homedir, authPath) ? authPath.replace(homedir, "~") : authPath
     yield* Prompt.intro(`Credentials ${UI.Style.TEXT_DIM}${displayPath}`)
     const results = Object.entries(yield* Effect.orDie(authSvc.all()))
     const database = yield* modelsDev.get()
