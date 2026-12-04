@@ -159,15 +159,38 @@ export const layer = Layer.effect(
         }),
       )
 
-    const load: () => Effect.Effect<Writable, AuthError> = Effect.fnUntraced(function* () {
-      if (process.env.OPENCODE_AUTH_CONTENT) {
-        try {
-          const parsed = JSON.parse(process.env.OPENCODE_AUTH_CONTENT)
-          envOverride = true
-          return parsed
-        } catch (err) {
-          Log.Default.warn("failed to parse OPENCODE_AUTH_CONTENT, falling back to auth-v2.json", { error: err })
+    // OPENCODE_AUTH_CONTENT is produced from the v1 store
+    // (`Record<serviceID, Info>`) but callers may also hand us a v2 store.
+    // Accept both, and reject anything else so the read view is always a
+    // well-formed Writable (the env-only write guards index into it).
+    const parseEnv = (): Writable | undefined => {
+      if (!process.env.OPENCODE_AUTH_CONTENT) return undefined
+      try {
+        const parsed: unknown = JSON.parse(process.env.OPENCODE_AUTH_CONTENT)
+        if (!isRecord(parsed)) {
+          Log.Default.warn("ignoring OPENCODE_AUTH_CONTENT because it is not a JSON object")
+          return undefined
         }
+        if (parsed.version === 2) {
+          if (!isRecord(parsed.accounts) || !isRecord(parsed.active)) {
+            Log.Default.warn("ignoring OPENCODE_AUTH_CONTENT because it is not a valid v2 store")
+            return undefined
+          }
+          // Shape checked above; entries are decoded lazily like disk accounts.
+          return parsed as unknown as Writable
+        }
+        return migrate(parsed)
+      } catch (err) {
+        Log.Default.warn("failed to parse OPENCODE_AUTH_CONTENT, falling back to auth-v2.json", { error: err })
+        return undefined
+      }
+    }
+
+    const load: () => Effect.Effect<Writable, AuthError> = Effect.fnUntraced(function* () {
+      const fromEnv = parseEnv()
+      if (fromEnv) {
+        envOverride = true
+        return fromEnv
       }
 
       const raw = yield* fsys.readJson(file).pipe(Effect.orElseSucceed(() => null))
@@ -176,9 +199,19 @@ export const layer = Layer.effect(
 
       if ("version" in raw && raw.version === 2) return raw as Writable
 
-      const migrated = migrate(raw as Record<string, unknown>)
-      yield* locked(writeFile("migrate", migrated))
-      return migrated
+      return yield* locked(
+        Effect.gen(function* () {
+          // Re-read under the lock: a concurrent process may have migrated the
+          // same v1 store already, and we must adopt its account IDs instead of
+          // overwriting them with a second migration.
+          const current = yield* fsys.readJson(file).pipe(Effect.orElseSucceed(() => null))
+          if (current && typeof current === "object" && "version" in current && current.version === 2)
+            return current as Writable
+          const migrated = migrate((current ?? raw) as Record<string, unknown>)
+          yield* writeFile("migrate", migrated)
+          return migrated
+        }),
+      )
     })
 
     // Reads-effect writes must never use the OPENCODE_AUTH_CONTENT view: the

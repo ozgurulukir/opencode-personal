@@ -252,6 +252,57 @@ describe("AuthV2", () => {
     expect(persisted).toBe(false)
   })
 
+  test("env-only detection works with the v1-shaped OPENCODE_AUTH_CONTENT producer", async () => {
+    // workspace.ts serializes the v1 Auth.all() record, not a v2 store.
+    await withEnv(JSON.stringify({ "service-a": { type: "api", key: "sk-env" } }), () =>
+      withService((auth) =>
+        Effect.gen(function* () {
+          const accounts = yield* auth.all()
+          expect(accounts).toHaveLength(1)
+          const tag = yield* auth
+            .update(accounts[0]!.id, { description: "renamed" })
+            .pipe(Effect.match({ onFailure: (error) => error._tag, onSuccess: () => "success" }))
+          expect(tag).toBe("AuthV2.EnvOnlyWriteError")
+        }),
+      ),
+    )
+  })
+
+  test("an invalid OPENCODE_AUTH_CONTENT falls back to the disk store", async () => {
+    await fs.writeFile(file, JSON.stringify(diskStore))
+    await withEnv("[]", () =>
+      withService((auth) =>
+        Effect.gen(function* () {
+          const accounts = yield* auth.all()
+          expect(accounts.map((account) => String(account.id))).toEqual(["acc_disk"])
+        }),
+      ),
+    )
+  })
+
+  test("concurrent writers on separate layer instances do not lose accounts", async () => {
+    await fs.writeFile(file, JSON.stringify({ version: 2, accounts: {}, active: {} }))
+    const services = Array.from({ length: 8 }, (_, i) => `service-${i}`)
+
+    const create = (service: string) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const auth = yield* AuthV2.Service
+          yield* auth.create({
+            serviceID: ServiceID.make(service),
+            credential: new ApiKeyCredential({ type: "api", key: `sk-${service}` }),
+          })
+        }).pipe(Effect.provide(AuthV2.defaultLayer)),
+      ).pipe(Effect.runPromise)
+
+    await Promise.all(services.map(create))
+
+    const persisted = JSON.parse(await fs.readFile(file, "utf-8")) as {
+      accounts: Record<string, unknown>
+    }
+    expect(Object.keys(persisted.accounts)).toHaveLength(services.length)
+  })
+
   test("a failed atomic write leaves the existing store intact", async () => {
     await fs.writeFile(file, JSON.stringify(diskStore))
     // Make the temp path unwritable so the write fails before rename.
