@@ -231,7 +231,11 @@ export namespace AppFileSystem {
    * This lets symlinked roots compare correctly against not-yet-created files.
    */
   export function resolveNearestExisting(p: string): string {
-    const resolved = resolve(p)
+    // Start from a purely lexical path. `resolve()` rethrows non-ENOENT
+    // realpath failures (EACCES, ENOTDIR, ELOOP); a boolean containment
+    // predicate must not throw, so the walk below treats every failure as
+    // "not resolvable here" and climbs to the parent.
+    const resolved = pathResolve(windowsPath(p))
     const tail: string[] = []
     let current = resolved
     while (true) {

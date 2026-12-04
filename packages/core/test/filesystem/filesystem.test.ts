@@ -460,5 +460,31 @@ describe("AppFileSystem", () => {
         expect(AppFileSystem.containsResolved(root, path.join(sibling, "file.ts"))).toBe(false)
         expect(AppFileSystem.containsResolved(root, path.join(root, "..", "app2", "file.ts"))).toBe(false)
       }))
+
+    test("containsResolved does not throw on non-ENOENT realpath failures", () =>
+      withTmp(async (dir) => {
+        const root = path.join(dir, "project")
+        await fs.mkdir(root)
+        // Treat a regular file as a directory: realpath raises ENOTDIR.
+        const file = path.join(root, "file.ts")
+        await fs.writeFile(file, "x")
+        expect(() => AppFileSystem.containsResolved(root, path.join(file, "child"))).not.toThrow()
+        expect(AppFileSystem.containsResolved(root, path.join(file, "child"))).toBe(true)
+
+        if (process.platform !== "win32") {
+          // A self-referential symlink raises ELOOP.
+          const loop = path.join(root, "loop")
+          await fs.symlink(loop, loop)
+          expect(() => AppFileSystem.containsResolved(root, path.join(loop, "child"))).not.toThrow()
+        }
+      }))
+
+    test("strictlyContainsResolved excludes the parent itself", () =>
+      withTmp(async (dir) => {
+        const root = path.join(dir, "project")
+        await fs.mkdir(root)
+        expect(AppFileSystem.strictlyContainsResolved(root, root)).toBe(false)
+        expect(AppFileSystem.strictlyContainsResolved(root, path.join(root, "file.ts"))).toBe(true)
+      }))
   })
 })

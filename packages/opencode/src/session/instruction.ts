@@ -104,13 +104,17 @@ export const layer: Layer.Layer<
         const stop = path.resolve(yield* projectStop())
         return yield* fs
           .globUp(instruction, ctx.directory, stop)
-          .pipe(Effect.map((matches) => matches.filter((item) => AppFileSystem.containsResolved(stop, path.resolve(item)))))
+          .pipe(
+            Effect.map((matches) => matches.filter((item) => AppFileSystem.containsResolved(stop, path.resolve(item)))),
+          )
           .pipe(Effect.catch(() => Effect.succeed([] as string[])))
       }
       const stop = path.resolve(global.config)
       return yield* fs
         .globUp(instruction, stop, stop)
-        .pipe(Effect.map((matches) => matches.filter((item) => AppFileSystem.containsResolved(stop, path.resolve(item)))))
+        .pipe(
+          Effect.map((matches) => matches.filter((item) => AppFileSystem.containsResolved(stop, path.resolve(item)))),
+        )
         .pipe(Effect.catch(() => Effect.succeed([] as string[])))
     })
 
