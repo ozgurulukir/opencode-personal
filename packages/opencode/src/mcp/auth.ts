@@ -65,14 +65,11 @@ export const layer = Layer.effect(
     // error channel would ripple through every update* flow; the defect is the
     // raw fs error, so the HTTP errorLayer renders it as an internal-error
     // response rather than a structured NamedError one. The write goes through
-    // a sibling temp file + rename so concurrent readers never observe a
-    // truncated file and a crash cannot leave partial JSON.
+    // a unique sibling temp file created with mode 0600 + rename so concurrent
+    // readers never observe truncated JSON and the tokens are never briefly
+    // readable by other local users.
     const writeOrDie = (mcpName: string, data: Record<string, Entry>) =>
-      Effect.gen(function* () {
-        const tmp = `${filepath}.tmp`
-        yield* fs.writeJson(tmp, data, 0o600)
-        yield* fs.rename(tmp, filepath)
-      }).pipe(
+      fs.writeJsonAtomic(filepath, data, 0o600).pipe(
         Effect.tapError((error) =>
           Effect.sync(() => log.error("failed to write mcp-auth.json", { mcpName, error: String(error) })),
         ),

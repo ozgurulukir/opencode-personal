@@ -2,6 +2,7 @@ import { NodeFileSystem } from "@effect/platform-node"
 import { basename, dirname, join, resolve as pathResolve } from "path"
 import { realpathSync } from "fs"
 import * as NFS from "fs/promises"
+import { randomUUID } from "crypto"
 import { lookup } from "mime-types"
 import { Effect, FileSystem, Layer, Schema, Context } from "effect"
 import type { PlatformError } from "effect/PlatformError"
@@ -28,6 +29,7 @@ export namespace AppFileSystem {
     readonly readFileStringSafe: (path: string) => Effect.Effect<string | undefined, Error>
     readonly readJson: (path: string) => Effect.Effect<unknown, Error>
     readonly writeJson: (path: string, data: unknown, mode?: number) => Effect.Effect<void, Error>
+    readonly writeJsonAtomic: (path: string, data: unknown, mode?: number) => Effect.Effect<void, Error>
     readonly ensureDir: (path: string) => Effect.Effect<void, Error>
     readonly writeWithDirs: (path: string, content: string | Uint8Array, mode?: number) => Effect.Effect<void, Error>
     readonly readDirectoryEntries: (path: string) => Effect.Effect<DirEntry[], Error>
@@ -88,8 +90,31 @@ export namespace AppFileSystem {
 
       const writeJson = Effect.fn("FileSystem.writeJson")(function* (path: string, data: unknown, mode?: number) {
         const content = JSON.stringify(data, null, 2)
-        yield* fs.writeFileString(path, content)
+        // Pass the mode at creation so a new secrets file is never briefly
+        // world-readable. `chmod` still runs for pre-existing files, where the
+        // create-time mode has no effect.
+        yield* fs.writeFileString(path, content, mode ? { mode } : undefined)
         if (mode) yield* fs.chmod(path, mode)
+      })
+
+      // Write JSON through a unique sibling temp file then rename. This keeps
+      // readers on the old or new file (never a truncated one) and, because the
+      // temp is created with O_EXCL and its final mode, a pre-planted temp
+      // symlink cannot redirect the write and the secret is never group/world
+      // readable. The temp file is removed if any step fails.
+      const writeJsonAtomic = Effect.fn("FileSystem.writeJsonAtomic")(function* (
+        path: string,
+        data: unknown,
+        mode?: number,
+      ) {
+        const content = JSON.stringify(data, null, 2)
+        const tmp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`)
+        yield* fs
+          .writeFileString(tmp, content, { flag: "wx", ...(mode ? { mode } : undefined) })
+          .pipe(
+            Effect.andThen(fs.rename(tmp, path)),
+            Effect.onError(() => fs.remove(tmp).pipe(Effect.ignore)),
+          )
       })
 
       const ensureDir = Effect.fn("FileSystem.ensureDir")(function* (path: string) {
@@ -178,6 +203,7 @@ export namespace AppFileSystem {
         readDirectoryEntries,
         readJson,
         writeJson,
+        writeJsonAtomic,
         ensureDir,
         writeWithDirs,
         findUp,
