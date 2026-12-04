@@ -216,19 +216,16 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "session", 
     })
 
     // share/unshare errors aren't all client-induced — storage and network
-    // failures from SessionShare are real possibilities. Map to a typed 500
-    // (matches the legacy Hono path which routed any failure through
-    // ErrorMiddleware → NamedError.Unknown 500) instead of blanket-mapping
-    // every failure to a 400 BadRequest.
+    // failures from SessionShare are real possibilities. A missing account
+    // token surfaces the actionable sign-in message as a 401; everything else
+    // stays a typed 500 (matching the legacy Hono ErrorMiddleware path).
     const share = Effect.fn("SessionHttpApi.share")(function* (ctx: { params: { sessionID: SessionID } }) {
-      yield* shareSvc.share(ctx.params.sessionID).pipe(Effect.mapError(() => new HttpApiError.InternalServerError({})))
+      yield* shareSvc.share(ctx.params.sessionID).pipe(Effect.mapError(SessionError.mapShareFailure))
       return yield* SessionError.mapStorageNotFound(session.get(ctx.params.sessionID))
     })
 
     const unshare = Effect.fn("SessionHttpApi.unshare")(function* (ctx: { params: { sessionID: SessionID } }) {
-      yield* shareSvc
-        .unshare(ctx.params.sessionID)
-        .pipe(Effect.mapError(() => new HttpApiError.InternalServerError({})))
+      yield* shareSvc.unshare(ctx.params.sessionID).pipe(Effect.mapError(SessionError.mapShareFailure))
       return yield* SessionError.mapStorageNotFound(session.get(ctx.params.sessionID))
     })
 

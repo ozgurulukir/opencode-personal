@@ -19,7 +19,7 @@ import {
   WorkspaceRoutingQuery,
   WorkspaceRoutingQueryFields,
 } from "../../middleware/workspace-routing"
-import { ApiNotFoundError } from "../../errors"
+import { ApiNotFoundError, ApiUnauthorizedError } from "../../errors"
 import {
   CommandPayload,
   DiffQuery,
@@ -269,7 +269,7 @@ export const SessionGroup = HttpApiGroup.make("v2.session")
       params: { sessionID: SessionID },
       query: WorkspaceRoutingQuery,
       success: SessionV2.Info,
-      error: [HttpApiError.InternalServerError, ApiNotFoundError],
+      error: [ApiUnauthorizedError, HttpApiError.InternalServerError, ApiNotFoundError],
     }).annotateMerge(
       OpenApi.annotations({
         identifier: "v2.session.share",
@@ -283,7 +283,7 @@ export const SessionGroup = HttpApiGroup.make("v2.session")
       params: { sessionID: SessionID },
       query: WorkspaceRoutingQuery,
       success: SessionV2.Info,
-      error: [HttpApiError.InternalServerError, ApiNotFoundError],
+      error: [ApiUnauthorizedError, HttpApiError.InternalServerError, ApiNotFoundError],
     }).annotateMerge(
       OpenApi.annotations({
         identifier: "v2.session.unshare",

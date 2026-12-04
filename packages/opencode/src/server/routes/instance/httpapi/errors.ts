@@ -38,3 +38,20 @@ export function badRequest(message: string) {
     data: { message },
   })
 }
+
+export class ApiUnauthorizedError extends Schema.ErrorClass<ApiUnauthorizedError>("Unauthorized")(
+  {
+    name: Schema.Literal("Unauthorized"),
+    data: Schema.Struct({
+      message: Schema.String,
+    }),
+  },
+  { httpApiStatus: 401 },
+) {}
+
+export function unauthorized(message: string) {
+  return new ApiUnauthorizedError({
+    name: "Unauthorized",
+    data: { message },
+  })
+}

@@ -18,6 +18,7 @@ import { Cause, DateTime, Effect, Schema } from "effect"
 import { HttpApiBuilder, HttpApiError, HttpApiSchema } from "effect/unstable/httpapi"
 import { InstanceHttpApi } from "../../api"
 import { notFound } from "../../errors"
+import { mapShareFailure } from "../session-errors"
 
 // V1 error-shape parity: the V2 service's typed NotFoundError serializes as
 // `{_tag, sessionID}` (no `message`), which the SDK's error wrapper cannot
@@ -271,18 +272,14 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "v2.session
       .handle(
         "share",
         Effect.fn(function* (ctx) {
-          yield* shareSvc
-            .share(ctx.params.sessionID)
-            .pipe(Effect.mapError(() => new HttpApiError.InternalServerError({})))
+          yield* shareSvc.share(ctx.params.sessionID).pipe(Effect.mapError(mapShareFailure))
           return yield* withNotFound(session.get(ctx.params.sessionID))
         }),
       )
       .handle(
         "unshare",
         Effect.fn(function* (ctx) {
-          yield* shareSvc
-            .unshare(ctx.params.sessionID)
-            .pipe(Effect.mapError(() => new HttpApiError.InternalServerError({})))
+          yield* shareSvc.unshare(ctx.params.sessionID).pipe(Effect.mapError(mapShareFailure))
           return yield* withNotFound(session.get(ctx.params.sessionID))
         }),
       )
