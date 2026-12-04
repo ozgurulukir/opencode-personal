@@ -194,6 +194,26 @@ describe("AppFileSystem", () => {
     )
 
     it(
+      "tightens an existing world-readable file to the requested mode",
+      Effect.gen(function* () {
+        const fs = yield* AppFileSystem.Service
+        const filesys = yield* FileSystem.FileSystem
+        const tmp = yield* filesys.makeTempDirectoryScoped()
+        const file = path.join(tmp, "existing.json")
+        yield* filesys.writeFileString(file, "{}")
+        yield* filesys.chmod(file, 0o644)
+
+        yield* fs.writeJsonAtomic(file, { secret: "value" }, 0o600)
+
+        expect(yield* fs.readJson(file)).toEqual({ secret: "value" })
+        if (process.platform !== "win32") {
+          const stat = yield* filesys.stat(file)
+          expect(stat.mode & 0o777).toBe(0o600)
+        }
+      }),
+    )
+
+    it(
       "removes the temp file when the rename fails",
       Effect.gen(function* () {
         const fs = yield* AppFileSystem.Service

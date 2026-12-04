@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import path from "path"
 import fs from "fs/promises"
-import { Effect, Exit, FileSystem, Layer } from "effect"
+import { Cause, Effect, Exit, FileSystem, Layer } from "effect"
 import { NodeFileSystem } from "@effect/platform-node"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { Global } from "@opencode-ai/core/global"
@@ -337,6 +337,7 @@ describe("AuthV2", () => {
     ).pipe(Effect.provide(layer), Effect.runPromise)
 
     expect(Exit.isFailure(exit)).toBe(true)
+    expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "").toContain("simulated rename failure")
     expect(JSON.parse(await fs.readFile(file, "utf-8"))).toEqual(diskStore)
     const leftovers = (await fs.readdir(Global.Path.data)).filter(
       (name) => name.includes("auth-v2.json") && name.endsWith(".tmp"),

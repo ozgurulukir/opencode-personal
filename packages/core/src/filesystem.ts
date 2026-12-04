@@ -110,10 +110,15 @@ export namespace AppFileSystem {
         const content = JSON.stringify(data, null, 2)
         const tmp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`)
         yield* fs
-          .writeFileString(tmp, content, { flag: "wx", ...(mode ? { mode } : undefined) })
+          .writeFileString(tmp, content, { flag: "wx", mode })
           .pipe(
+            // `mode` above is masked by umask; chmod restores the exact mode
+            // (e.g. 0600) before the rename publishes the file.
+            Effect.andThen(mode ? fs.chmod(tmp, mode) : Effect.void),
             Effect.andThen(fs.rename(tmp, path)),
-            Effect.onError(() => fs.remove(tmp).pipe(Effect.ignore)),
+            // ignoreCause keeps a cleanup defect from masking the original
+            // write/rename failure.
+            Effect.onError(() => fs.remove(tmp).pipe(Effect.ignoreCause)),
           )
       })
 
