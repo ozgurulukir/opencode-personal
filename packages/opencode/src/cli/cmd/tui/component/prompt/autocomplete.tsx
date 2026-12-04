@@ -15,6 +15,7 @@ import { SplitBorder } from "@tui/component/border"
 import { useCommandPalette } from "../../context/command-palette"
 import { useTerminalDimensions } from "@opentui/solid"
 import { Locale } from "@/util/locale"
+import { contains } from "@opencode-ai/core/util/path-node"
 import type { PromptInfo } from "./history"
 import { useFrecency } from "./frecency"
 import { useBindings } from "../../keymap"
@@ -265,7 +266,7 @@ export function Autocomplete(props: {
     const absolute = path.resolve(filePath)
     const relative = path.relative(baseDir, absolute)
 
-    if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) {
+    if (relative && contains(baseDir, absolute)) {
       return relative.split(path.sep).join("/")
     }
 

@@ -1,5 +1,5 @@
 import { NodeFileSystem } from "@effect/platform-node"
-import { dirname, join, resolve as pathResolve } from "path"
+import { basename, dirname, join, resolve as pathResolve } from "path"
 import { realpathSync } from "fs"
 import * as NFS from "fs/promises"
 import { lookup } from "mime-types"
@@ -225,6 +225,32 @@ export namespace AppFileSystem {
     }
   }
 
+  /**
+   * Resolve `p` to a canonical real path even when it does not exist yet: the
+   * nearest existing ancestor is resolved and the missing tail is re-appended.
+   * This lets symlinked roots compare correctly against not-yet-created files.
+   */
+  export function resolveNearestExisting(p: string): string {
+    // Start from a purely lexical path. `resolve()` rethrows non-ENOENT
+    // realpath failures (EACCES, ENOTDIR, ELOOP); a boolean containment
+    // predicate must not throw, so the walk below treats every failure as
+    // "not resolvable here" and climbs to the parent.
+    const resolved = pathResolve(windowsPath(p))
+    const tail: string[] = []
+    let current = resolved
+    while (true) {
+      try {
+        const real = realpathSync(current)
+        return tail.length ? join(real, ...tail.reverse()) : real
+      } catch {
+        const parent = dirname(current)
+        if (parent === current) return resolved
+        tail.push(basename(current))
+        current = parent
+      }
+    }
+  }
+
   export function windowsPath(p: string): string {
     if (process.platform !== "win32") return p
     return p
@@ -237,4 +263,19 @@ export namespace AppFileSystem {
   export const overlaps = UtilPathNode.overlaps
   export const contains = UtilPathNode.contains
   export const strictlyContains = UtilPathNode.strictlyContains
+
+  /**
+   * Symlink-aware `contains`: resolve both paths (including the nearest
+   * existing ancestor of a missing tail) before the lexical check.
+   */
+  export function containsResolved(parent: string, child: string): boolean {
+    if (!parent || !child) return false
+    return UtilPathNode.contains(resolveNearestExisting(parent), resolveNearestExisting(child))
+  }
+
+  /** Like `containsResolved`, but excludes `parent` itself. */
+  export function strictlyContainsResolved(parent: string, child: string): boolean {
+    if (!parent || !child) return false
+    return UtilPathNode.strictlyContains(resolveNearestExisting(parent), resolveNearestExisting(child))
+  }
 }

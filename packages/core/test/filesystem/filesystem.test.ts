@@ -3,6 +3,8 @@ import { Effect, Layer, FileSystem } from "effect"
 import { NodeFileSystem } from "@effect/platform-node"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { testEffect } from "../lib/effect"
+import * as fs from "fs/promises"
+import os from "os"
 import path from "path"
 
 const live = AppFileSystem.layer.pipe(Layer.provideMerge(NodeFileSystem.layer))
@@ -396,5 +398,93 @@ describe("AppFileSystem", () => {
         expect(AppFileSystem.overlaps("D:\\a\\b\\c", "C:\\a\\b")).toBe(false)
       }
     })
+  })
+
+  describe("symlink-aware containment", () => {
+    async function withTmp(fn: (dir: string) => Promise<void>) {
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(), "opencode-paths-"))
+      try {
+        return await fn(dir)
+      } finally {
+        await fs.rm(dir, { recursive: true, force: true })
+      }
+    }
+
+    test("containsResolved accepts files under a symlinked root", () =>
+      withTmp(async (dir) => {
+        const root = path.join(dir, "project")
+        const link = path.join(dir, "project-link")
+        await fs.mkdir(root)
+        await fs.writeFile(path.join(root, "file.ts"), "x")
+        await fs.symlink(root, link, process.platform === "win32" ? "junction" : "dir")
+
+        expect(AppFileSystem.containsResolved(link, path.join(root, "file.ts"))).toBe(true)
+        expect(AppFileSystem.containsResolved(link, path.join(link, "file.ts"))).toBe(true)
+        expect(AppFileSystem.containsResolved(root, path.join(link, "file.ts"))).toBe(true)
+      }))
+
+    test("containsResolved resolves the nearest existing ancestor for missing tails", () =>
+      withTmp(async (dir) => {
+        const root = path.join(dir, "project")
+        const link = path.join(dir, "project-link")
+        await fs.mkdir(root)
+        await fs.symlink(root, link, process.platform === "win32" ? "junction" : "dir")
+
+        const future = path.join(link, "nested", "deep", "file.ts")
+        expect(AppFileSystem.containsResolved(link, future)).toBe(true)
+        expect(AppFileSystem.resolveNearestExisting(future)).toBe(
+          path.join(await fs.realpath(root), "nested", "deep", "file.ts"),
+        )
+      }))
+
+    test("containsResolved rejects a symlink that escapes the project", () =>
+      withTmp(async (dir) => {
+        const root = path.join(dir, "project")
+        const outside = path.join(dir, "outside")
+        await fs.mkdir(root)
+        await fs.mkdir(outside)
+        await fs.writeFile(path.join(outside, "secret.txt"), "s")
+        await fs.symlink(outside, path.join(root, "evil"), process.platform === "win32" ? "junction" : "dir")
+
+        expect(AppFileSystem.containsResolved(root, path.join(root, "evil", "secret.txt"))).toBe(false)
+      }))
+
+    test("containsResolved keeps ..-prefixed names inside and rejects sibling prefixes", () =>
+      withTmp(async (dir) => {
+        const root = path.join(dir, "app")
+        const sibling = path.join(dir, "app2")
+        await fs.mkdir(root)
+        await fs.mkdir(sibling)
+
+        expect(AppFileSystem.containsResolved(root, path.join(root, "..foo"))).toBe(true)
+        expect(AppFileSystem.containsResolved(root, path.join(sibling, "file.ts"))).toBe(false)
+        expect(AppFileSystem.containsResolved(root, path.join(root, "..", "app2", "file.ts"))).toBe(false)
+      }))
+
+    test("containsResolved does not throw on non-ENOENT realpath failures", () =>
+      withTmp(async (dir) => {
+        const root = path.join(dir, "project")
+        await fs.mkdir(root)
+        // Treat a regular file as a directory: realpath raises ENOTDIR.
+        const file = path.join(root, "file.ts")
+        await fs.writeFile(file, "x")
+        expect(() => AppFileSystem.containsResolved(root, path.join(file, "child"))).not.toThrow()
+        expect(AppFileSystem.containsResolved(root, path.join(file, "child"))).toBe(true)
+
+        if (process.platform !== "win32") {
+          // A self-referential symlink raises ELOOP.
+          const loop = path.join(root, "loop")
+          await fs.symlink(loop, loop)
+          expect(() => AppFileSystem.containsResolved(root, path.join(loop, "child"))).not.toThrow()
+        }
+      }))
+
+    test("strictlyContainsResolved excludes the parent itself", () =>
+      withTmp(async (dir) => {
+        const root = path.join(dir, "project")
+        await fs.mkdir(root)
+        expect(AppFileSystem.strictlyContainsResolved(root, root)).toBe(false)
+        expect(AppFileSystem.strictlyContainsResolved(root, path.join(root, "file.ts"))).toBe(true)
+      }))
   })
 })

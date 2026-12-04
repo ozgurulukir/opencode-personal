@@ -11,7 +11,6 @@ import ignore from "ignore"
 import path from "path"
 import { Global } from "@opencode-ai/core/global"
 import { containsPath, type InstanceContext } from "../project/instance-context"
-import { resolvePath } from "@/tool/file-path"
 import * as Log from "@opencode-ai/core/util/log"
 import { Protected } from "./protected"
 import { Ripgrep } from "./ripgrep"
@@ -290,13 +289,8 @@ const isImage = (mimeType: string) => mimeType.startsWith("image/")
 const getImageMimeType = (file: string) => mime[ext(file)] || "image/" + ext(file)
 
 function containsResolvedPath(filepath: string, ctx: InstanceContext): boolean {
-  if (!containsPath(filepath, ctx)) return false
-  const resolvedCtx: InstanceContext = {
-    ...ctx,
-    directory: resolvePath(ctx.directory),
-    worktree: ctx.worktree === "/" ? "/" : resolvePath(ctx.worktree),
-  }
-  return containsPath(resolvePath(filepath), resolvedCtx)
+  // containsPath already resolves symlinks on both sides.
+  return containsPath(filepath, ctx)
 }
 
 function shouldEncode(mimeType: string) {

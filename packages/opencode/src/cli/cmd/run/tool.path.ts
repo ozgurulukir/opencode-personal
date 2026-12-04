@@ -1,5 +1,6 @@
 import os from "os"
 import path from "path"
+import { contains } from "@opencode-ai/core/util/path-node"
 
 export function toolPath(input?: string, opts: { home?: boolean } = {}): string {
   if (!input) {
@@ -15,7 +16,7 @@ export function toolPath(input?: string, opts: { home?: boolean } = {}): string 
     return "."
   }
 
-  if (!rel.startsWith("..")) {
+  if (contains(cwd, abs)) {
     return rel.replaceAll("\\", "/")
   }
 

@@ -270,8 +270,7 @@ function position(line: number, lineStart: number, offset: number) {
 }
 
 function pathContains(parent: string, child: string) {
-  const relative = path.relative(path.resolve(parent), path.resolve(child))
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative))
+  return Filesystem.contains(path.resolve(parent), path.resolve(child))
 }
 
 function parseJson(value: string) {

@@ -17,6 +17,7 @@ import { isDeniedErrorMessage } from "../../util/denied-error.shared"
 import { formatSkillLabel } from "./skill-label.shared"
 import { LANGUAGE_EXTENSIONS } from "@/lsp/language"
 import { webSearchProviderLabel } from "@/tool/websearch"
+import { contains } from "@opencode-ai/core/util/path-node"
 import path from "path"
 import stripAnsi from "strip-ansi"
 import type {
@@ -1120,7 +1121,7 @@ function normalizePath(input?: string) {
   const absolute = path.isAbsolute(input) ? input : path.resolve(process.cwd(), input)
   const relative = path.relative(process.cwd(), absolute)
   if (!relative) return "."
-  if (!relative.startsWith("..")) return relative
+  if (contains(process.cwd(), absolute)) return relative
   return absolute
 }
 

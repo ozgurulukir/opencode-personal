@@ -87,7 +87,7 @@ function normalizedTarget(target?: string) {
 }
 
 function containsReferencePath(referencePath: string, target: string) {
-  return AppFileSystem.contains(normalizedTarget(referencePath) ?? referencePath, target)
+  return AppFileSystem.containsResolved(normalizedTarget(referencePath) ?? referencePath, target)
 }
 
 export function resolve(input: {

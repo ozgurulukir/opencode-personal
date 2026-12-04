@@ -1,33 +1,17 @@
 // Symlink-safe path resolution and project-boundary checks shared by the
-// file-mutating tools (write, edit, apply_patch). `path.resolve` normalizes
-// `..` segments but does NOT resolve symlinks, so a symlink inside the project
-// pointing outside (e.g. `project/link -> /etc`) could escape the
-// `startsWith(directory)` boundary check. `resolvePath` canonicalizes the
-// real path (or its nearest existing ancestor for not-yet-created files)
-// before the containment check runs.
+// file-mutating tools (write, edit, apply_patch). The containment predicate is
+// realpath-aware: a symlink inside the project pointing outside (e.g.
+// `project/link -> /etc`) must not pass the boundary, and a symlinked project
+// root must not reject its own files.
 
-import path from "path"
-import fs from "fs"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 
+/** Canonical real path, resolving the nearest existing ancestor for missing tails. */
 export function resolvePath(filePath: string): string {
-  const resolved = AppFileSystem.resolve(path.resolve(filePath))
-  let current = resolved
-  const tail: string[] = []
-  while (true) {
-    try {
-      const real = fs.realpathSync(current)
-      return tail.length ? path.join(real, ...tail.reverse()) : real
-    } catch {
-      const parent = path.dirname(current)
-      if (parent === current) return resolved
-      tail.push(path.basename(current))
-      current = parent
-    }
-  }
+  return AppFileSystem.resolveNearestExisting(filePath)
 }
 
 export function projectContainmentError(filepath: string, directory: string): string | undefined {
-  if (filepath.startsWith(directory + path.sep) || filepath === directory) return undefined
+  if (AppFileSystem.containsResolved(directory, filepath)) return undefined
   return `Path escapes project directory: ${filepath}`
 }

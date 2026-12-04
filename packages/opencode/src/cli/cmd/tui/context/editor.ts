@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { contains } from "@opencode-ai/core/util/path-node"
 import { onCleanup, onMount } from "solid-js"
 import { createStore } from "solid-js/store"
 import z from "zod"
@@ -385,8 +386,7 @@ export function editorSelectionKey(selection: EditorSelection | undefined) {
 
 function pathContainsLength(parent: string, child: string) {
   const resolved = path.resolve(parent)
-  const relative = path.relative(resolved, path.resolve(child))
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative)) ? resolved.length : 0
+  return contains(resolved, path.resolve(child)) ? resolved.length : 0
 }
 
 function openEditorSocket(connection: EditorConnection, WebSocketImpl: typeof WebSocket) {
