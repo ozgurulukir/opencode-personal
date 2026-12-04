@@ -1,12 +1,71 @@
-import { describe, expect } from "bun:test"
+import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import path from "path"
+import fs from "fs/promises"
 import { Effect, Layer } from "effect"
-import { AuthV2, ServiceID, ApiKeyCredential } from "../../src/v2/auth"
+import { Global } from "@opencode-ai/core/global"
+import { AuthV2, ServiceID, ApiKeyCredential, type AccountID } from "../../src/v2/auth"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { provideTmpdirInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
 const node = CrossSpawnSpawner.defaultLayer
 const it = testEffect(Layer.mergeAll(AuthV2.defaultLayer, node))
+const file = path.join(Global.Path.data, "auth-v2.json")
+
+const diskStore = {
+  version: 2,
+  accounts: {
+    acc_disk: {
+      id: "acc_disk",
+      serviceID: "service-a",
+      description: "disk",
+      credential: { type: "api", key: "sk-disk" },
+    },
+  },
+  active: { "service-a": "acc_disk" },
+}
+
+const envStore = {
+  version: 2,
+  accounts: {
+    acc_env: {
+      id: "acc_env",
+      serviceID: "service-a",
+      description: "env",
+      credential: { type: "api", key: "sk-env" },
+    },
+  },
+  active: { "service-a": "acc_env" },
+}
+
+async function withEnv<T>(content: string, fn: () => Promise<T>) {
+  const previous = process.env.OPENCODE_AUTH_CONTENT
+  process.env.OPENCODE_AUTH_CONTENT = content
+  try {
+    return await fn()
+  } finally {
+    if (previous === undefined) delete process.env.OPENCODE_AUTH_CONTENT
+    else process.env.OPENCODE_AUTH_CONTENT = previous
+  }
+}
+
+const withService = <A>(fn: (auth: AuthV2.Interface) => Effect.Effect<A, AuthV2.AuthError>) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const auth = yield* AuthV2.Service
+      return yield* fn(auth)
+    }).pipe(Effect.provide(AuthV2.defaultLayer)),
+  ).pipe(Effect.runPromise)
+
+beforeEach(async () => {
+  delete process.env.OPENCODE_AUTH_CONTENT
+  await fs.rm(file, { force: true })
+})
+
+afterEach(async () => {
+  delete process.env.OPENCODE_AUTH_CONTENT
+  await fs.rm(file, { force: true })
+})
 
 describe("AuthV2", () => {
   it.live("active finds active account when specified", () =>
@@ -72,4 +131,61 @@ describe("AuthV2", () => {
       }),
     ),
   )
+
+  test("create and update never persist OPENCODE_AUTH_CONTENT entries", async () => {
+    await fs.writeFile(file, JSON.stringify(diskStore))
+
+    await withEnv(JSON.stringify(envStore), () =>
+      withService((auth) =>
+        Effect.gen(function* () {
+          yield* auth.create({
+            serviceID: ServiceID.make("service-b"),
+            credential: new ApiKeyCredential({ type: "api", key: "sk-new" }),
+          })
+          yield* auth.update("acc_disk" as AccountID, { description: "renamed" })
+
+          // Reads keep the env override; writes only touch the disk store.
+          const visible = yield* auth.all()
+          expect(visible.map((account) => String(account.id))).toEqual(["acc_env"])
+        }),
+      ),
+    )
+
+    const raw = JSON.parse(await fs.readFile(file, "utf-8"))
+    expect(raw.accounts.acc_env).toBeUndefined()
+    expect(raw.accounts.acc_disk.description).toBe("renamed")
+    expect(raw.active["service-a"]).toBe("acc_disk")
+    expect(Object.values(raw.accounts).some((account: any) => account.credential.key === "sk-new")).toBe(true)
+  })
+
+  test("remove and activate never persist OPENCODE_AUTH_CONTENT entries", async () => {
+    const seeded = {
+      ...diskStore,
+      accounts: {
+        ...diskStore.accounts,
+        acc_drop: {
+          id: "acc_drop",
+          serviceID: "service-b",
+          description: "drop",
+          credential: { type: "api", key: "sk-drop" },
+        },
+      },
+    }
+    await fs.writeFile(file, JSON.stringify(seeded))
+
+    await withEnv(JSON.stringify(envStore), () =>
+      withService((auth) =>
+        Effect.gen(function* () {
+          yield* auth.remove("acc_drop" as AccountID)
+          yield* auth.activate("acc_disk" as AccountID)
+        }),
+      ),
+    )
+
+    const raw = JSON.parse(await fs.readFile(file, "utf-8"))
+    expect(raw.accounts.acc_env).toBeUndefined()
+    expect(raw.accounts.acc_drop).toBeUndefined()
+    expect(raw.accounts.acc_disk).toBeDefined()
+    expect(raw.active["service-a"]).toBe("acc_disk")
+  })
 })
