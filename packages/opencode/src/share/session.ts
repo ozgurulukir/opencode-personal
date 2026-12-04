@@ -1,7 +1,7 @@
 import { Session } from "@/session/session"
 import { SessionID } from "@/session/schema"
 import { SyncEvent } from "@/sync"
-import { Effect, Layer, Scope, Context } from "effect"
+import { Effect, Layer, Scope, Context, Schema } from "effect"
 import { Config } from "@/config/config"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import * as ShareNext from "./share-next"
@@ -11,6 +11,11 @@ export interface Interface {
   readonly share: (sessionID: SessionID) => Effect.Effect<{ url: string }, unknown>
   readonly unshare: (sessionID: SessionID) => Effect.Effect<void, unknown>
 }
+
+/** Typed share failure for a missing account token; the handler maps it to 401. */
+export class ShareAccountError extends Schema.TaggedErrorClass<ShareAccountError>()("SessionShare.AccountError", {
+  message: Schema.String,
+}) {}
 
 export class Service extends Context.Service<Service, Interface>()("@opencode/SessionShare") {}
 
@@ -25,7 +30,9 @@ export const layer = Layer.effect(
 
     const accountFailure = (error: unknown) =>
       error instanceof ShareNext.MissingTokenError
-        ? new Error("Cannot share without an active account token. Sign in to an account first.")
+        ? new ShareAccountError({
+            message: "Cannot share without an active account token. Sign in to an account first.",
+          })
         : error
 
     const share = Effect.fn("SessionShare.share")(function* (sessionID: SessionID) {
