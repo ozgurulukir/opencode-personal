@@ -215,6 +215,8 @@ describe("AppFileSystem", () => {
     it(
       "ignores a pre-planted legacy temp symlink",
       Effect.gen(function* () {
+        // Creating file symlinks on Windows requires elevated privileges.
+        if (process.platform === "win32") return
         const fs = yield* AppFileSystem.Service
         const filesys = yield* FileSystem.FileSystem
         const tmp = yield* filesys.makeTempDirectoryScoped()
