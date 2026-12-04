@@ -5,6 +5,7 @@ import { NonNegativeInt, withStatics } from "@opencode-ai/core/schema"
 import { Global } from "@opencode-ai/core/global"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import * as Log from "@opencode-ai/core/util/log"
+import { isRecord } from "@/util/record"
 
 const AccountID = Schema.String.pipe(
   Schema.brand("AccountID"),
@@ -56,6 +57,7 @@ interface Writable {
 }
 
 const decodeV1 = Schema.decodeUnknownOption(Schema.Record(Schema.String, Credential))
+const decodeCredential = Schema.decodeUnknownOption(Credential)
 
 function migrate(old: Record<string, unknown>): Writable {
   const accounts: Record<string, Account> = {}
@@ -106,10 +108,17 @@ export const layer = Layer.effect(
     const global = yield* Global.Service
     const file = path.join(global.data, "auth-v2.json")
 
+    // Whether reads are currently served from OPENCODE_AUTH_CONTENT. Writes
+    // always target the disk store; this flag only controls whether the
+    // in-memory read view is updated after a write.
+    let envOverride = false
+
     const load: () => Effect.Effect<Writable, AuthError> = Effect.fnUntraced(function* () {
       if (process.env.OPENCODE_AUTH_CONTENT) {
         try {
-          return JSON.parse(process.env.OPENCODE_AUTH_CONTENT)
+          const parsed = JSON.parse(process.env.OPENCODE_AUTH_CONTENT)
+          envOverride = true
+          return parsed
         } catch (err) {
           Log.Default.warn("failed to parse OPENCODE_AUTH_CONTENT, falling back to auth-v2.json", { error: err })
         }
@@ -132,6 +141,39 @@ export const layer = Layer.effect(
       fsys
         .writeJson(file, data, 0o600)
         .pipe(Effect.mapError((cause) => new AuthFileWriteError({ operation: "write", cause })))
+
+    // Reads-effect writes must never use the OPENCODE_AUTH_CONTENT view: the
+    // env override is ephemeral, so persisting it would copy secrets to disk
+    // and shadow/overwrite accounts that only exist on disk. Only a missing
+    // file is equivalent to an empty store; other read failures propagate.
+    const readDisk = Effect.fnUntraced(function* () {
+      const raw = yield* fsys.readJson(file).pipe(
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(undefined)),
+        Effect.mapError((cause) => new AuthFileWriteError({ operation: "write", cause })),
+      )
+      if (raw === undefined) return { version: 2, accounts: {}, active: {} } satisfies Writable
+      if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+        return yield* new AuthFileWriteError({
+          operation: "write",
+          cause: new Error(
+            `Cannot update credentials because ${file} does not contain a JSON object. To fix, repair or delete it.`,
+          ),
+        })
+      }
+      const store = raw as Record<string, unknown>
+      if (store.version === 2) {
+        if (!isRecord(store.accounts) || !isRecord(store.active)) {
+          return yield* new AuthFileWriteError({
+            operation: "write",
+            cause: new Error(
+              `Cannot update credentials because ${file} has an invalid v2 store. To fix, repair or delete it.`,
+            ),
+          })
+        }
+        return raw as Writable
+      }
+      return migrate(store)
+    })
 
     const state = SynchronizedRef.makeUnsafe(yield* load())
 
@@ -164,7 +206,8 @@ export const layer = Layer.effect(
       create: Effect.fn("AuthV2.add")(function* (input) {
         return yield* SynchronizedRef.modifyEffect(
           state,
-          Effect.fnUntraced(function* (data) {
+          Effect.fnUntraced(function* (current) {
+            const data = yield* readDisk()
             const account = new Account({
               id: AccountID.make(Identifier.ascending()),
               serviceID: input.serviceID,
@@ -181,7 +224,7 @@ export const layer = Layer.effect(
             }
 
             yield* write(next)
-            return [account, next] as const
+            return [account, envOverride ? current : next] as const
           }),
         )
       }),
@@ -189,9 +232,24 @@ export const layer = Layer.effect(
       update: Effect.fn("AuthV2.update")(function* (accountID, updates) {
         yield* SynchronizedRef.modifyEffect(
           state,
-          Effect.fnUntraced(function* (data) {
+          Effect.fnUntraced(function* (current) {
+            const data = yield* readDisk()
             const existing = data.accounts[accountID]
-            if (!existing) return [undefined, data] as const
+            if (!existing) return [undefined, current] as const
+
+            // Accounts loaded from disk hold plain JSON, so decode before
+            // constructing the typed Account. A malformed credential is a
+            // typed write failure, not an uncaught defect.
+            const decoded = decodeCredential(existing.credential)
+            const credential = updates.credential ?? (Option.isSome(decoded) ? decoded.value : undefined)
+            if (!credential) {
+              return yield* new AuthFileWriteError({
+                operation: "write",
+                cause: new Error(
+                  `Cannot update account ${accountID} because its stored credential is invalid. To fix, repair or delete ${file}.`,
+                ),
+              })
+            }
 
             const next = {
               ...data,
@@ -201,13 +259,13 @@ export const layer = Layer.effect(
                   id: accountID,
                   serviceID: existing.serviceID,
                   description: updates.description ?? existing.description,
-                  credential: updates.credential ?? existing.credential,
+                  credential,
                 }),
               },
             }
 
             yield* write(next)
-            return [undefined, next] as const
+            return [undefined, envOverride ? current : next] as const
           }),
         )
       }),
@@ -215,7 +273,8 @@ export const layer = Layer.effect(
       remove: Effect.fn("AuthV2.remove")(function* (accountID) {
         yield* SynchronizedRef.modifyEffect(
           state,
-          Effect.fnUntraced(function* (data) {
+          Effect.fnUntraced(function* (current) {
+            const data = yield* readDisk()
             const accounts = { ...data.accounts }
             const active = { ...data.active }
             if (accounts[accountID] && active[accounts[accountID].serviceID] === accountID)
@@ -224,7 +283,7 @@ export const layer = Layer.effect(
 
             const next = { ...data, accounts, active }
             yield* write(next)
-            return [undefined, next] as const
+            return [undefined, envOverride ? current : next] as const
           }),
         )
       }),
@@ -232,13 +291,14 @@ export const layer = Layer.effect(
       activate: Effect.fn("AuthV2.activate")(function* (accountID) {
         yield* SynchronizedRef.modifyEffect(
           state,
-          Effect.fnUntraced(function* (data) {
+          Effect.fnUntraced(function* (current) {
+            const data = yield* readDisk()
             const account = data.accounts[accountID]
-            if (!account) return [undefined, data] as const
+            if (!account) return [undefined, current] as const
 
             const next = { ...data, active: { ...data.active, [account.serviceID]: accountID } }
             yield* write(next)
-            return [undefined, next] as const
+            return [undefined, envOverride ? current : next] as const
           }),
         )
       }),
