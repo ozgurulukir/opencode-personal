@@ -33,7 +33,11 @@ function formatPath(input: string | undefined, base: string | undefined) {
 
   if (!relative) return "."
   if (contains(root, absolute)) return relative
-  if (Global.Path.home && contains(Global.Path.home, absolute)) {
+  if (
+    Global.Path.home &&
+    Global.Path.home !== path.parse(Global.Path.home).root &&
+    contains(Global.Path.home, absolute)
+  ) {
     return absolute.replace(Global.Path.home, "~")
   }
   return absolute

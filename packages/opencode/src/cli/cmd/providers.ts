@@ -273,7 +273,8 @@ export const ProvidersListCommand = effectCmd({
     UI.empty()
     const authPath = path.join(Global.Path.data, "auth.json")
     const homedir = os.homedir()
-    const displayPath = contains(homedir, authPath) ? authPath.replace(homedir, "~") : authPath
+    const displayPath =
+      homedir !== path.parse(homedir).root && contains(homedir, authPath) ? authPath.replace(homedir, "~") : authPath
     yield* Prompt.intro(`Credentials ${UI.Style.TEXT_DIM}${displayPath}`)
     const results = Object.entries(yield* Effect.orDie(authSvc.all()))
     const database = yield* modelsDev.get()

@@ -8,7 +8,6 @@ import path from "path"
 import fs from "fs/promises"
 import { Filesystem } from "@/util/filesystem"
 import matter from "gray-matter"
-import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { InstanceRef } from "@/effect/instance-ref"
 import { EOL } from "os"
 import type { Argv } from "yargs"
@@ -208,7 +207,7 @@ const AgentCreateCommand = effectCmd({
       const filePath = path.join(targetPath, `${generated.identifier}.md`)
       // Defense in depth for the slug schema above: the LLM-emitted identifier
       // must never escape the agents/ directory (arbitrary .md write).
-      if (!AppFileSystem.contains(path.resolve(targetPath), path.resolve(filePath))) {
+      if (!Filesystem.strictlyContains(path.resolve(targetPath), path.resolve(filePath))) {
         const message = `Refusing to write agent file outside the target directory: ${filePath}`
         if (isFullyNonInteractive) {
           console.error(`Error: ${message}`)

@@ -20,7 +20,7 @@ export function toolPath(input?: string, opts: { home?: boolean } = {}): string 
     return rel.replaceAll("\\", "/")
   }
 
-  if (opts.home && home && contains(home, abs)) {
+  if (opts.home && home && home !== path.parse(home).root && contains(home, abs)) {
     return abs.replace(home, "~").replaceAll("\\", "/")
   }
 

@@ -359,7 +359,7 @@ function formatSize(bytes: number): string {
 
 function shortenPath(p: string): string {
   const home = os.homedir()
-  if (contains(home, p)) {
+  if (home !== path.parse(home).root && contains(home, p)) {
     return p.replace(home, "~")
   }
   return p
