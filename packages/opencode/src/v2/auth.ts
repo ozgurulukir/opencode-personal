@@ -4,6 +4,7 @@ import { Identifier } from "@opencode-ai/core/util/identifier"
 import { NonNegativeInt, withStatics } from "@opencode-ai/core/schema"
 import { Global } from "@opencode-ai/core/global"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
+import { Flock } from "@opencode-ai/core/util/flock"
 import * as Log from "@opencode-ai/core/util/log"
 import { isRecord } from "@/util/record"
 
@@ -48,7 +49,22 @@ export class AuthFileWriteError extends Schema.TaggedErrorClass<AuthFileWriteErr
   cause: Schema.Defect,
 }) {}
 
-export type AuthError = AuthFileWriteError
+/**
+ * Env-supplied credentials (`OPENCODE_AUTH_CONTENT`) are intentionally
+ * read-only: persisting them would copy secrets to disk and shadow accounts
+ * that only exist on disk. Writes that target an env-only account fail loudly
+ * instead of reporting success while changing nothing.
+ */
+export class AuthEnvOnlyWriteError extends Schema.TaggedErrorClass<AuthEnvOnlyWriteError>()(
+  "AuthV2.EnvOnlyWriteError",
+  {
+    operation: Schema.Union([Schema.Literal("update"), Schema.Literal("activate"), Schema.Literal("remove")]),
+    accountID: Schema.String,
+    message: Schema.String,
+  },
+) {}
+
+export type AuthError = AuthFileWriteError | AuthEnvOnlyWriteError
 
 interface Writable {
   version: 2
@@ -113,15 +129,68 @@ export const layer = Layer.effect(
     // in-memory read view is updated after a write.
     let envOverride = false
 
-    const load: () => Effect.Effect<Writable, AuthError> = Effect.fnUntraced(function* () {
-      if (process.env.OPENCODE_AUTH_CONTENT) {
-        try {
-          const parsed = JSON.parse(process.env.OPENCODE_AUTH_CONTENT)
-          envOverride = true
-          return parsed
-        } catch (err) {
-          Log.Default.warn("failed to parse OPENCODE_AUTH_CONTENT, falling back to auth-v2.json", { error: err })
+    // Write to a sibling temp file then rename so concurrent readers never
+    // observe a truncated store and a crash cannot leave partial JSON. Mirrors
+    // the v1 auth store so both formats share the same safety guarantees.
+    const writeFile = (operation: "migrate" | "write", data: Writable) =>
+      Effect.gen(function* () {
+        const tmp = `${file}.tmp`
+        yield* fsys.writeJson(tmp, data, 0o600)
+        yield* fsys.rename(tmp, file)
+      }).pipe(Effect.mapError((cause) => new AuthFileWriteError({ operation, cause })))
+
+    const envOnly = (operation: "update" | "activate" | "remove", accountID: AccountID) =>
+      new AuthEnvOnlyWriteError({
+        operation,
+        accountID,
+        message:
+          `Cannot ${operation} account ${accountID} because it comes from OPENCODE_AUTH_CONTENT. ` +
+          `To fix, unset OPENCODE_AUTH_CONTENT or change the account in that variable.`,
+      })
+
+    // Serialize whole-file read-modify-write across concurrent writers (CLI
+    // login vs server-side OAuth refresh): unlocked writers interleave and the
+    // last write silently drops the other writer's change.
+    const locked = <A, E>(effect: Effect.Effect<A, E>) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* Flock.effect(file)
+          return yield* effect
+        }),
+      )
+
+    // OPENCODE_AUTH_CONTENT is produced from the v1 store
+    // (`Record<serviceID, Info>`) but callers may also hand us a v2 store.
+    // Accept both, and reject anything else so the read view is always a
+    // well-formed Writable (the env-only write guards index into it).
+    const parseEnv = (): Writable | undefined => {
+      if (!process.env.OPENCODE_AUTH_CONTENT) return undefined
+      try {
+        const parsed: unknown = JSON.parse(process.env.OPENCODE_AUTH_CONTENT)
+        if (!isRecord(parsed)) {
+          Log.Default.warn("ignoring OPENCODE_AUTH_CONTENT because it is not a JSON object")
+          return undefined
         }
+        if (parsed.version === 2) {
+          if (!isRecord(parsed.accounts) || !isRecord(parsed.active)) {
+            Log.Default.warn("ignoring OPENCODE_AUTH_CONTENT because it is not a valid v2 store")
+            return undefined
+          }
+          // Shape checked above; entries are decoded lazily like disk accounts.
+          return parsed as unknown as Writable
+        }
+        return migrate(parsed)
+      } catch (err) {
+        Log.Default.warn("failed to parse OPENCODE_AUTH_CONTENT, falling back to auth-v2.json", { error: err })
+        return undefined
+      }
+    }
+
+    const load: () => Effect.Effect<Writable, AuthError> = Effect.fnUntraced(function* () {
+      const fromEnv = parseEnv()
+      if (fromEnv) {
+        envOverride = true
+        return fromEnv
       }
 
       const raw = yield* fsys.readJson(file).pipe(Effect.orElseSucceed(() => null))
@@ -130,17 +199,20 @@ export const layer = Layer.effect(
 
       if ("version" in raw && raw.version === 2) return raw as Writable
 
-      const migrated = migrate(raw as Record<string, unknown>)
-      yield* fsys
-        .writeJson(file, migrated, 0o600)
-        .pipe(Effect.mapError((cause) => new AuthFileWriteError({ operation: "migrate", cause })))
-      return migrated
+      return yield* locked(
+        Effect.gen(function* () {
+          // Re-read under the lock: a concurrent process may have migrated the
+          // same v1 store already, and we must adopt its account IDs instead of
+          // overwriting them with a second migration.
+          const current = yield* fsys.readJson(file).pipe(Effect.orElseSucceed(() => null))
+          if (current && typeof current === "object" && "version" in current && current.version === 2)
+            return current as Writable
+          const migrated = migrate((current ?? raw) as Record<string, unknown>)
+          yield* writeFile("migrate", migrated)
+          return migrated
+        }),
+      )
     })
-
-    const write = (data: Writable) =>
-      fsys
-        .writeJson(file, data, 0o600)
-        .pipe(Effect.mapError((cause) => new AuthFileWriteError({ operation: "write", cause })))
 
     // Reads-effect writes must never use the OPENCODE_AUTH_CONTENT view: the
     // env override is ephemeral, so persisting it would copy secrets to disk
@@ -207,24 +279,28 @@ export const layer = Layer.effect(
         return yield* SynchronizedRef.modifyEffect(
           state,
           Effect.fnUntraced(function* (current) {
-            const data = yield* readDisk()
-            const account = new Account({
-              id: AccountID.make(Identifier.ascending()),
-              serviceID: input.serviceID,
-              description: input.description ?? "default",
-              credential: input.credential,
-            })
-            const next = {
-              ...data,
-              accounts: { ...data.accounts, [account.id]: account },
-              active:
-                (input.active ?? Object.values(data.accounts).every((a) => a.serviceID !== input.serviceID))
-                  ? { ...data.active, [input.serviceID]: account.id }
-                  : data.active,
-            }
+            return yield* locked(
+              Effect.gen(function* () {
+                const data = yield* readDisk()
+                const account = new Account({
+                  id: AccountID.make(Identifier.ascending()),
+                  serviceID: input.serviceID,
+                  description: input.description ?? "default",
+                  credential: input.credential,
+                })
+                const next = {
+                  ...data,
+                  accounts: { ...data.accounts, [account.id]: account },
+                  active:
+                    (input.active ?? Object.values(data.accounts).every((a) => a.serviceID !== input.serviceID))
+                      ? { ...data.active, [input.serviceID]: account.id }
+                      : data.active,
+                }
 
-            yield* write(next)
-            return [account, envOverride ? current : next] as const
+                yield* writeFile("write", next)
+                return [account, envOverride ? current : next] as const
+              }),
+            )
           }),
         )
       }),
@@ -233,39 +309,46 @@ export const layer = Layer.effect(
         yield* SynchronizedRef.modifyEffect(
           state,
           Effect.fnUntraced(function* (current) {
-            const data = yield* readDisk()
-            const existing = data.accounts[accountID]
-            if (!existing) return [undefined, current] as const
+            return yield* locked(
+              Effect.gen(function* () {
+                const data = yield* readDisk()
+                const existing = data.accounts[accountID]
+                if (!existing) {
+                  if (envOverride && current.accounts[accountID]) return yield* envOnly("update", accountID)
+                  return [undefined, current] as const
+                }
 
-            // Accounts loaded from disk hold plain JSON, so decode before
-            // constructing the typed Account. A malformed credential is a
-            // typed write failure, not an uncaught defect.
-            const decoded = decodeCredential(existing.credential)
-            const credential = updates.credential ?? (Option.isSome(decoded) ? decoded.value : undefined)
-            if (!credential) {
-              return yield* new AuthFileWriteError({
-                operation: "write",
-                cause: new Error(
-                  `Cannot update account ${accountID} because its stored credential is invalid. To fix, repair or delete ${file}.`,
-                ),
-              })
-            }
+                // Accounts loaded from disk hold plain JSON, so decode before
+                // constructing the typed Account. A malformed credential is a
+                // typed write failure, not an uncaught defect.
+                const decoded = decodeCredential(existing.credential)
+                const credential = updates.credential ?? (Option.isSome(decoded) ? decoded.value : undefined)
+                if (!credential) {
+                  return yield* new AuthFileWriteError({
+                    operation: "write",
+                    cause: new Error(
+                      `Cannot update account ${accountID} because its stored credential is invalid. To fix, repair or delete ${file}.`,
+                    ),
+                  })
+                }
 
-            const next = {
-              ...data,
-              accounts: {
-                ...data.accounts,
-                [accountID]: new Account({
-                  id: accountID,
-                  serviceID: existing.serviceID,
-                  description: updates.description ?? existing.description,
-                  credential,
-                }),
-              },
-            }
+                const next = {
+                  ...data,
+                  accounts: {
+                    ...data.accounts,
+                    [accountID]: new Account({
+                      id: accountID,
+                      serviceID: existing.serviceID,
+                      description: updates.description ?? existing.description,
+                      credential,
+                    }),
+                  },
+                }
 
-            yield* write(next)
-            return [undefined, envOverride ? current : next] as const
+                yield* writeFile("write", next)
+                return [undefined, envOverride ? current : next] as const
+              }),
+            )
           }),
         )
       }),
@@ -274,16 +357,25 @@ export const layer = Layer.effect(
         yield* SynchronizedRef.modifyEffect(
           state,
           Effect.fnUntraced(function* (current) {
-            const data = yield* readDisk()
-            const accounts = { ...data.accounts }
-            const active = { ...data.active }
-            if (accounts[accountID] && active[accounts[accountID].serviceID] === accountID)
-              delete active[accounts[accountID].serviceID]
-            delete accounts[accountID]
+            return yield* locked(
+              Effect.gen(function* () {
+                const data = yield* readDisk()
+                const existing = data.accounts[accountID]
+                if (!existing) {
+                  if (envOverride && current.accounts[accountID]) return yield* envOnly("remove", accountID)
+                  return [undefined, current] as const
+                }
 
-            const next = { ...data, accounts, active }
-            yield* write(next)
-            return [undefined, envOverride ? current : next] as const
+                const accounts = { ...data.accounts }
+                const active = { ...data.active }
+                if (active[existing.serviceID] === accountID) delete active[existing.serviceID]
+                delete accounts[accountID]
+
+                const next = { ...data, accounts, active }
+                yield* writeFile("write", next)
+                return [undefined, envOverride ? current : next] as const
+              }),
+            )
           }),
         )
       }),
@@ -292,13 +384,20 @@ export const layer = Layer.effect(
         yield* SynchronizedRef.modifyEffect(
           state,
           Effect.fnUntraced(function* (current) {
-            const data = yield* readDisk()
-            const account = data.accounts[accountID]
-            if (!account) return [undefined, current] as const
+            return yield* locked(
+              Effect.gen(function* () {
+                const data = yield* readDisk()
+                const account = data.accounts[accountID]
+                if (!account) {
+                  if (envOverride && current.accounts[accountID]) return yield* envOnly("activate", accountID)
+                  return [undefined, current] as const
+                }
 
-            const next = { ...data, active: { ...data.active, [account.serviceID]: accountID } }
-            yield* write(next)
-            return [undefined, envOverride ? current : next] as const
+                const next = { ...data, active: { ...data.active, [account.serviceID]: accountID } }
+                yield* writeFile("write", next)
+                return [undefined, envOverride ? current : next] as const
+              }),
+            )
           }),
         )
       }),
