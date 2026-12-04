@@ -60,11 +60,13 @@ const withService = <A>(fn: (auth: AuthV2.Interface) => Effect.Effect<A, AuthV2.
 beforeEach(async () => {
   delete process.env.OPENCODE_AUTH_CONTENT
   await fs.rm(file, { force: true })
+  await fs.rm(`${file}.tmp`, { recursive: true, force: true })
 })
 
 afterEach(async () => {
   delete process.env.OPENCODE_AUTH_CONTENT
   await fs.rm(file, { force: true })
+  await fs.rm(`${file}.tmp`, { recursive: true, force: true })
 })
 
 describe("AuthV2", () => {
@@ -214,5 +216,61 @@ describe("AuthV2", () => {
       expect(Exit.isFailure(exit)).toBe(true)
       expect(await fs.readFile(file, "utf-8")).toBe(content)
     }
+  })
+
+  test("update, activate, and remove fail for env-only accounts without touching disk", async () => {
+    await withEnv(JSON.stringify(envStore), () =>
+      withService((auth) =>
+        Effect.gen(function* () {
+          const operations = [
+            () => auth.update("acc_env" as AccountID, { description: "renamed" }),
+            () => auth.activate("acc_env" as AccountID),
+            () => auth.remove("acc_env" as AccountID),
+          ]
+
+          for (const operation of operations) {
+            const tag = yield* operation().pipe(
+              Effect.match({
+                onFailure: (error) => error._tag,
+                onSuccess: () => "success",
+              }),
+            )
+            expect(tag).toBe("AuthV2.EnvOnlyWriteError")
+          }
+
+          // The env view is unchanged and nothing was persisted.
+          const visible = yield* auth.all()
+          expect(visible.map((account) => String(account.id))).toEqual(["acc_env"])
+        }),
+      ),
+    )
+
+    const persisted = await fs.access(file).then(
+      () => true,
+      () => false,
+    )
+    expect(persisted).toBe(false)
+  })
+
+  test("a failed atomic write leaves the existing store intact", async () => {
+    await fs.writeFile(file, JSON.stringify(diskStore))
+    // Make the temp path unwritable so the write fails before rename.
+    await fs.mkdir(`${file}.tmp`)
+
+    try {
+      const exit = await withService((auth) =>
+        auth
+          .create({
+            serviceID: ServiceID.make("service-b"),
+            credential: new ApiKeyCredential({ type: "api", key: "sk-new" }),
+          })
+          .pipe(Effect.exit),
+      )
+      expect(Exit.isFailure(exit)).toBe(true)
+    } finally {
+      await fs.rm(`${file}.tmp`, { recursive: true, force: true })
+    }
+
+    expect(JSON.parse(await fs.readFile(file, "utf-8"))).toEqual(diskStore)
   })
 })
