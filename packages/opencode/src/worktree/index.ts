@@ -412,7 +412,7 @@ export const layer: Layer.Layer<
         // unauthenticated `rm -rf` primitive, so only clean up directories this
         // service manages (leftovers under the project's worktree root).
         const managedRoot = yield* canonical(pathSvc.join(Global.Path.data, "worktree", ctx.project.id))
-        if (directory !== managedRoot && !directory.startsWith(managedRoot + pathSvc.sep)) {
+        if (!AppFileSystem.contains(managedRoot, directory)) {
           throw new RemoveFailedError({
             message: `Refusing to remove "${input.directory}": not a registered git worktree and outside the managed worktree root`,
           })
@@ -516,8 +516,7 @@ export const layer: Layer.Layer<
         (entry) =>
           Effect.gen(function* () {
             const target = yield* canonical(pathSvc.resolve(root, entry))
-            if (target === base) return
-            if (!target.startsWith(`${base}${pathSvc.sep}`)) return
+            if (!AppFileSystem.strictlyContains(base, target)) return
             yield* fs.remove(target, { recursive: true }).pipe(Effect.ignore)
           }),
         { concurrency: "unbounded" },

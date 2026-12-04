@@ -7,6 +7,7 @@ import fs from "fs/promises"
 import path from "path"
 import os from "os"
 import { Filesystem } from "@/util/filesystem"
+import { contains } from "@opencode-ai/core/util/path-node"
 import { Process } from "@/util/process"
 
 interface UninstallArgs {
@@ -358,7 +359,7 @@ function formatSize(bytes: number): string {
 
 function shortenPath(p: string): string {
   const home = os.homedir()
-  if (p.startsWith(home)) {
+  if (home !== path.parse(home).root && contains(home, p)) {
     return p.replace(home, "~")
   }
   return p

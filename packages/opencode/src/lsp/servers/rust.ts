@@ -1,3 +1,4 @@
+import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { type Info, NearestRoot, spawn, which, path, log, Filesystem } from "./shared"
 
 export const RustAnalyzer: Info = {
@@ -25,8 +26,10 @@ export const RustAnalyzer: Info = {
       if (parentDir === currentDir) break // Reached filesystem root
       currentDir = parentDir
 
-      // Stop if we've gone above the app root
-      if (!currentDir.startsWith(ctx.worktree)) break
+      // Stop if we've gone outside the app root. `containsResolved` also
+      // rejects prefix-sharing siblings such as `/repo-other` for `/repo`,
+      // which a bare `startsWith` accepted.
+      if (!AppFileSystem.containsResolved(ctx.worktree, currentDir)) break
     }
 
     return crateRoot
