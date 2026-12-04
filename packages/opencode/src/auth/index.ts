@@ -103,14 +103,10 @@ export const layer = Layer.effect(
       return data
     })
 
-    // Write to a sibling temp file then rename so concurrent readers never
-    // observe a truncated file and a crash cannot leave partial JSON.
-    const writeAtomic = (target: string, data: unknown) =>
-      Effect.gen(function* () {
-        const tmp = `${target}.tmp`
-        yield* fsys.writeJson(tmp, data, 0o600)
-        yield* fsys.rename(tmp, target)
-      })
+    // Atomic write through a unique sibling temp file created with mode 0600,
+    // so concurrent readers never observe truncated JSON and the secret is
+    // never briefly readable by other local users.
+    const writeAtomic = (target: string, data: unknown) => fsys.writeJsonAtomic(target, data, 0o600)
 
     // Serialize the whole-file read-modify-write across concurrent writers
     // (CLI login vs server-side OAuth refresh): unlocked writers interleave

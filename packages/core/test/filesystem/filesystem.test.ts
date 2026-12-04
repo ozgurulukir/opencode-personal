@@ -133,6 +133,124 @@ describe("AppFileSystem", () => {
         expect(recovered).toBe("fallback")
       }),
     )
+
+    it(
+      "creates a new file with the requested mode at creation time",
+      Effect.gen(function* () {
+        const fs = yield* AppFileSystem.Service
+        const filesys = yield* FileSystem.FileSystem
+        const tmp = yield* filesys.makeTempDirectoryScoped()
+        const file = path.join(tmp, "secret.json")
+
+        yield* fs.writeJson(file, { secret: "value" }, 0o600)
+
+        if (process.platform !== "win32") {
+          const stat = yield* filesys.stat(file)
+          expect(stat.mode & 0o777).toBe(0o600)
+        }
+      }),
+    )
+
+    it(
+      "applies the requested mode to an existing file",
+      Effect.gen(function* () {
+        const fs = yield* AppFileSystem.Service
+        const filesys = yield* FileSystem.FileSystem
+        const tmp = yield* filesys.makeTempDirectoryScoped()
+        const file = path.join(tmp, "existing.json")
+        yield* filesys.writeFileString(file, "{}")
+        yield* filesys.chmod(file, 0o644)
+
+        yield* fs.writeJson(file, { secret: "value" }, 0o600)
+
+        if (process.platform !== "win32") {
+          const stat = yield* filesys.stat(file)
+          expect(stat.mode & 0o777).toBe(0o600)
+        }
+      }),
+    )
+  })
+
+  describe("writeJsonAtomic", () => {
+    it(
+      "writes the file and leaves no temp file behind",
+      Effect.gen(function* () {
+        const fs = yield* AppFileSystem.Service
+        const filesys = yield* FileSystem.FileSystem
+        const tmp = yield* filesys.makeTempDirectoryScoped()
+        const file = path.join(tmp, "data.json")
+        const data = { name: "test", count: 42 }
+
+        yield* fs.writeJsonAtomic(file, data, 0o600)
+
+        expect(yield* fs.readJson(file)).toEqual(data)
+        const entries = yield* filesys.readDirectory(tmp)
+        expect(entries.filter((name) => name.endsWith(".tmp"))).toEqual([])
+        if (process.platform !== "win32") {
+          const stat = yield* filesys.stat(file)
+          expect(stat.mode & 0o777).toBe(0o600)
+        }
+      }),
+    )
+
+    it(
+      "tightens an existing world-readable file to the requested mode",
+      Effect.gen(function* () {
+        const fs = yield* AppFileSystem.Service
+        const filesys = yield* FileSystem.FileSystem
+        const tmp = yield* filesys.makeTempDirectoryScoped()
+        const file = path.join(tmp, "existing.json")
+        yield* filesys.writeFileString(file, "{}")
+        yield* filesys.chmod(file, 0o644)
+
+        yield* fs.writeJsonAtomic(file, { secret: "value" }, 0o600)
+
+        expect(yield* fs.readJson(file)).toEqual({ secret: "value" })
+        if (process.platform !== "win32") {
+          const stat = yield* filesys.stat(file)
+          expect(stat.mode & 0o777).toBe(0o600)
+        }
+      }),
+    )
+
+    it(
+      "removes the temp file when the rename fails",
+      Effect.gen(function* () {
+        const fs = yield* AppFileSystem.Service
+        const filesys = yield* FileSystem.FileSystem
+        const tmp = yield* filesys.makeTempDirectoryScoped()
+        // Renaming a file over an existing directory fails after the temp file
+        // has been written.
+        const target = path.join(tmp, "target.json")
+        yield* filesys.makeDirectory(target)
+
+        const failure = yield* fs.writeJsonAtomic(target, { secret: "value" }, 0o600).pipe(Effect.flip)
+        expect(failure).toBeDefined()
+
+        const entries = yield* filesys.readDirectory(tmp)
+        expect(entries).toEqual(["target.json"])
+      }),
+    )
+
+    it(
+      "ignores a pre-planted legacy temp symlink",
+      Effect.gen(function* () {
+        // Creating file symlinks on Windows requires elevated privileges.
+        if (process.platform === "win32") return
+        const fs = yield* AppFileSystem.Service
+        const filesys = yield* FileSystem.FileSystem
+        const tmp = yield* filesys.makeTempDirectoryScoped()
+        const file = path.join(tmp, "data.json")
+        const victim = path.join(tmp, "victim.json")
+        yield* filesys.writeFileString(victim, "untouched")
+        yield* filesys.symlink(victim, `${file}.tmp`)
+
+        yield* fs.writeJsonAtomic(file, { name: "test" })
+
+        expect(yield* fs.readJson(file)).toEqual({ name: "test" })
+        expect(yield* filesys.readFileString(victim)).toBe("untouched")
+      }),
+    )
   })
 
   describe("ensureDir", () => {

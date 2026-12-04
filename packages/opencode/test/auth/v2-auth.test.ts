@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import path from "path"
 import fs from "fs/promises"
-import { Effect, Exit, Layer } from "effect"
+import { Cause, Effect, Exit, FileSystem, Layer } from "effect"
+import { NodeFileSystem } from "@effect/platform-node"
+import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { Global } from "@opencode-ai/core/global"
 import { AuthV2, ServiceID, ApiKeyCredential, type AccountID } from "../../src/v2/auth"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
@@ -303,25 +305,43 @@ describe("AuthV2", () => {
     expect(Object.keys(persisted.accounts)).toHaveLength(services.length)
   })
 
-  test("a failed atomic write leaves the existing store intact", async () => {
+  test("a failed atomic write leaves the existing store intact and no temp file", async () => {
     await fs.writeFile(file, JSON.stringify(diskStore))
-    // Make the temp path unwritable so the write fails before rename.
-    await fs.mkdir(`${file}.tmp`)
 
-    try {
-      const exit = await withService((auth) =>
-        auth
+    // Fail only the rename so the temp file has already been written; this
+    // exercises cleanup after a partial atomic write. The override goes on the
+    // underlying FileSystem service because writeJsonAtomic closes over it.
+    const failingRenameFs = Layer.effect(
+      FileSystem.FileSystem,
+      Effect.gen(function* () {
+        const base = yield* FileSystem.FileSystem
+        return FileSystem.FileSystem.of({
+          ...base,
+          rename: () => Effect.die(new Error("simulated rename failure")),
+        })
+      }),
+    ).pipe(Layer.provide(NodeFileSystem.layer))
+    const appFs = AppFileSystem.layer.pipe(Layer.provide(failingRenameFs))
+    const layer = AuthV2.layer.pipe(Layer.provide(appFs), Layer.provide(Global.defaultLayer))
+
+    const exit = await Effect.scoped(
+      Effect.gen(function* () {
+        const auth = yield* AuthV2.Service
+        return yield* auth
           .create({
             serviceID: ServiceID.make("service-b"),
             credential: new ApiKeyCredential({ type: "api", key: "sk-new" }),
           })
-          .pipe(Effect.exit),
-      )
-      expect(Exit.isFailure(exit)).toBe(true)
-    } finally {
-      await fs.rm(`${file}.tmp`, { recursive: true, force: true })
-    }
+          .pipe(Effect.exit)
+      }),
+    ).pipe(Effect.provide(layer), Effect.runPromise)
 
+    expect(Exit.isFailure(exit)).toBe(true)
+    expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "").toContain("simulated rename failure")
     expect(JSON.parse(await fs.readFile(file, "utf-8"))).toEqual(diskStore)
+    const leftovers = (await fs.readdir(Global.Path.data)).filter(
+      (name) => name.includes("auth-v2.json") && name.endsWith(".tmp"),
+    )
+    expect(leftovers).toEqual([])
   })
 })

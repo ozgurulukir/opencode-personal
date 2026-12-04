@@ -129,15 +129,13 @@ export const layer = Layer.effect(
     // in-memory read view is updated after a write.
     let envOverride = false
 
-    // Write to a sibling temp file then rename so concurrent readers never
-    // observe a truncated store and a crash cannot leave partial JSON. Mirrors
-    // the v1 auth store so both formats share the same safety guarantees.
+    // Atomic write through a unique sibling temp file created with mode 0600,
+    // so concurrent readers never observe truncated JSON and the secret is
+    // never briefly readable by other local users.
     const writeFile = (operation: "migrate" | "write", data: Writable) =>
-      Effect.gen(function* () {
-        const tmp = `${file}.tmp`
-        yield* fsys.writeJson(tmp, data, 0o600)
-        yield* fsys.rename(tmp, file)
-      }).pipe(Effect.mapError((cause) => new AuthFileWriteError({ operation, cause })))
+      fsys.writeJsonAtomic(file, data, 0o600).pipe(
+        Effect.mapError((cause) => new AuthFileWriteError({ operation, cause })),
+      )
 
     const envOnly = (operation: "update" | "activate" | "remove", accountID: AccountID) =>
       new AuthEnvOnlyWriteError({
