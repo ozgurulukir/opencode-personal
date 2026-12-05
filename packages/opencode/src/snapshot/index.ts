@@ -129,28 +129,27 @@ export const layer: Layer.Layer<
 
         const ignore = Effect.fnUntraced(function* (files: string[]) {
           if (!files.length) return new Set<string>()
-          const multiline = files.filter((file) => file.includes("\n"))
-          const singleline = files.filter((file) => !file.includes("\n"))
-          const ignored = new Set<string>()
-          for (let i = 0; i < singleline.length; i += 1000) {
-            const check = yield* git([...quote, "check-ignore", "--no-index", "--", ...singleline.slice(i, i + 1000)], {
-              cwd: state.worktree,
+          // Paths ride stdin (-z keeps both directions NUL-separated) so large
+          // worktrees stay under the OS argv limit — Windows caps a command
+          // line at 32,767 chars, which a 1000-path argv batch can exceed.
+          const check = yield* git([...quote, "check-ignore", "--no-index", "--stdin", "-z"], {
+            cwd: state.worktree,
+            stdin: feed(files),
+          })
+          if (check.code !== 0 && check.code !== 1) {
+            // Anything other than the ignored/none contract means git itself
+            // failed; staging everything would sweep gitignored files into the
+            // snapshot repo, so bail — but leave a trail like stage()/add() do.
+            log.warn("check-ignore failed, treating all files as not ignored", {
+              exitCode: check.code,
+              stderr: check.stderr,
+              files: files.length,
             })
-            if (check.code !== 0 && check.code !== 1) return new Set<string>()
-            for (const file of check.text.split("\n").filter((file) => file.length > 0)) {
-              ignored.add(file)
-            }
+            return new Set<string>()
           }
-          const multilineResults = yield* Effect.all(
-            multiline.map((file) =>
-              git([...quote, "check-ignore", "--no-index", "--", file], { cwd: state.worktree }).pipe(
-                Effect.map((result) => (result.code === 0 ? file : undefined)),
-              ),
-            ),
-            { concurrency: 4 },
-          )
-          for (const file of multilineResults) if (file) ignored.add(file)
-          return ignored
+          // -z output is verbatim pathnames, so Set members match the inputs
+          // exactly even for names git would otherwise quote.
+          return new Set(check.text.split("\0").filter(Boolean))
         })
 
         const drop = Effect.fnUntraced(function* (files: string[]) {

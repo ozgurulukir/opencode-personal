@@ -649,6 +649,46 @@ test("source project gitignore is respected - ignored files are not snapshotted"
   })
 })
 
+test(
+  "tracks worktrees with more paths than fit in a Windows command line",
+  async () => {
+    await using tmp = await bootstrap()
+    await WithInstance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        // check-ignore once took these paths on argv; 800 × ~60-char names put
+        // a single argv batch around 50k chars, over the 32,767-char
+        // CreateProcess limit (ENAMETOOLONG on Windows), which is why they now
+        // ride stdin. The one ignored file proves the stdin transport itself:
+        // if the paths were silently dropped, it would be staged and later
+        // show up in the patch.
+        await Filesystem.write(`${tmp.path}/.gitignore`, "*excluded-among-many*\n")
+        await Promise.all(
+          Array.from({ length: 800 }, (_, i) =>
+            Filesystem.write(
+              `${tmp.path}/long-untracked-${String(i).padStart(4, "0")}-padding-padding-padding.txt`,
+              `content-${i}`,
+            ),
+          ),
+        )
+        await Filesystem.write(`${tmp.path}/excluded-among-many.txt`, "ignored content")
+
+        const before = await run(tmp.path, (snapshot) => snapshot.track())
+        expect(before).toBeTruthy()
+
+        await Filesystem.write(`${tmp.path}/a.txt`, "modified")
+        await Filesystem.write(`${tmp.path}/excluded-among-many.txt`, "modified ignored")
+        const patch = await run(tmp.path, (snapshot) => snapshot.patch(before!))
+        expect(patch.files).toContain(fwd(tmp.path, "a.txt"))
+        expect(patch.files).not.toContain(fwd(tmp.path, "excluded-among-many.txt"))
+      },
+    })
+  },
+  // 1500 files through git add --all + write-tree clears the default 5s
+  // budget on slower Windows machines.
+  120_000,
+)
+
 test("gitignore changes", async () => {
   await using tmp = await bootstrap()
   await WithInstance.provide({
