@@ -704,7 +704,7 @@ export const layer = Layer.effect(
           // never seen by that loop and gets re-drained here.
           yield* runDeferred(input.sessionID).pipe(
             Effect.catchCause((cause) =>
-              Effect.logError("deferred prompt drain failed", { sessionID: input.sessionID, cause }),
+              Effect.logError("deferred prompt drain failed", input.sessionID, Cause.pretty(cause)),
             ),
             Effect.forkIn(scope),
           )
