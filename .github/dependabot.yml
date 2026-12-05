@@ -22,10 +22,6 @@ updates:
     directory: "/.nova"
     schedule:
       interval: "weekly"
-  - package-ecosystem: "pip"
-    directory: "/packages/opencode/.nova"
-    schedule:
-      interval: "weekly"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
