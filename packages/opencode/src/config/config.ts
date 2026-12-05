@@ -1016,17 +1016,11 @@ export const layer = Layer.effect(
       yield* InstanceState.invalidate(state)
     })
 
-    // Write via tmp+rename so a crash mid-write cannot leave a truncated config
-    // file behind (same shape as the legacy TOML migration's write path). A
-    // failed rename is best-effort cleaned up so no .tmp residue remains.
+    // Write via a unique O_EXCL temp + rename so a crash cannot leave a truncated
+    // config and concurrent writers never share a temp name. Failed writes clean
+    // up their temp file; stale ones from hard crashes are swept on later writes.
     const writeFileAtomic = Effect.fn("Config.writeFileAtomic")(function* (file: string, content: string) {
-      const tmp = `${file}.tmp`
-      yield* fs.writeFileString(tmp, content).pipe(Effect.orDie)
-      const renamed = yield* Effect.exit(fs.rename(tmp, file))
-      if (Exit.isFailure(renamed)) {
-        yield* Effect.exit(fs.remove(tmp))
-        return yield* Effect.die(Cause.squash(renamed.cause))
-      }
+      yield* fs.writeFileStringAtomic(file, content).pipe(Effect.orDie)
     })
 
     // Shared write path for update/updateGlobal: read → normalize empty file → merge → serialize → changed-detect → write → invalidate.

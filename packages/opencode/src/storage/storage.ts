@@ -256,10 +256,9 @@ export const layer = Layer.effect(
       body.pipe(Effect.catchIf(missing, () => fail(target)))
 
     const writeJson = Effect.fnUntraced(function* (target: string, content: unknown) {
-      // Write to a sibling temp file then rename so a crash cannot leave truncated JSON.
-      const tmp = `${target}.tmp`
-      yield* fs.writeWithDirs(tmp, JSON.stringify(content, null, 2))
-      yield* fs.rename(tmp, target)
+      // Unique sibling temp + rename so a crash cannot leave truncated JSON.
+      yield* fs.ensureDir(path.dirname(target))
+      yield* fs.writeFileStringAtomic(target, JSON.stringify(content, null, 2))
     })
 
     const withResolved = <A, E>(

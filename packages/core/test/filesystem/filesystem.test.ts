@@ -171,6 +171,31 @@ describe("AppFileSystem", () => {
     )
   })
 
+  describe("writeFileStringAtomic", () => {
+    it(
+      "writes raw string content and sweeps only stale matching temp files",
+      Effect.gen(function* () {
+        const fs = yield* AppFileSystem.Service
+        const filesys = yield* FileSystem.FileSystem
+        const dir = yield* filesys.makeTempDirectoryScoped()
+        const file = path.join(dir, "config.jsonc")
+        const stale = path.join(dir, ".config.jsonc.old.tmp")
+        const fresh = path.join(dir, ".config.jsonc.new.tmp")
+        const other = path.join(dir, ".other.jsonc.old.tmp")
+        for (const f of [stale, fresh, other]) yield* filesys.writeFileString(f, "x")
+        const old = new Date(Date.now() - 2 * 60 * 60 * 1000)
+        yield* filesys.utimes(stale, old, old)
+        yield* filesys.utimes(other, old, old)
+
+        yield* fs.writeFileStringAtomic(file, "// jsonc\n{}", 0o600)
+
+        expect(yield* filesys.readFileString(file)).toBe("// jsonc\n{}")
+        const entries = (yield* filesys.readDirectory(dir)).sort()
+        expect(entries).toEqual([".config.jsonc.new.tmp", ".other.jsonc.old.tmp", "config.jsonc"])
+      }),
+    )
+  })
+
   describe("writeJsonAtomic", () => {
     it(
       "writes the file and leaves no temp file behind",

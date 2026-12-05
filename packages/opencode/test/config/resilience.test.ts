@@ -68,7 +68,7 @@ const crashRenameLayer = Layer.effect(
       const base = Context.get(ctx, AppFileSystem.Service)
       return new Proxy(base, {
         get(target, prop, receiver) {
-          if (prop === "rename") return () => Effect.die(new Error("simulated crash before rename"))
+          if (prop === "writeFileStringAtomic") return () => Effect.die(new Error("simulated crash before rename"))
           return Reflect.get(target, prop, receiver)
         },
       })
