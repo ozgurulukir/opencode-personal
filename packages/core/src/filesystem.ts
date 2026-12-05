@@ -4,7 +4,7 @@ import { realpathSync } from "fs"
 import * as NFS from "fs/promises"
 import { randomUUID } from "crypto"
 import { lookup } from "mime-types"
-import { Effect, FileSystem, Layer, Schema, Context } from "effect"
+import { Effect, FileSystem, Layer, Option, Schema, Context } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { Glob } from "./util/glob"
 import * as UtilPathNode from "./util/path-node"
@@ -30,6 +30,7 @@ export namespace AppFileSystem {
     readonly readJson: (path: string) => Effect.Effect<unknown, Error>
     readonly writeJson: (path: string, data: unknown, mode?: number) => Effect.Effect<void, Error>
     readonly writeJsonAtomic: (path: string, data: unknown, mode?: number) => Effect.Effect<void, Error>
+    readonly writeFileStringAtomic: (path: string, content: string, mode?: number) => Effect.Effect<void, Error>
     readonly ensureDir: (path: string) => Effect.Effect<void, Error>
     readonly writeWithDirs: (path: string, content: string | Uint8Array, mode?: number) => Effect.Effect<void, Error>
     readonly readDirectoryEntries: (path: string) => Effect.Effect<DirEntry[], Error>
@@ -102,13 +103,34 @@ export namespace AppFileSystem {
       // temp is created with O_EXCL and its final mode, a pre-planted temp
       // symlink cannot redirect the write and the secret is never group/world
       // readable. The temp file is removed if any step fails.
-      const writeJsonAtomic = Effect.fn("FileSystem.writeJsonAtomic")(function* (
+      const staleTempMs = 60 * 60 * 1000
+
+      // A hard crash (SIGKILL/power loss) can leave `.<basename>.<uuid>.tmp`
+      // behind, possibly holding secrets. Opportunistically drop stale ones.
+      const sweepStaleTemps = Effect.fn("FileSystem.sweepStaleTemps")(function* (path: string) {
+        const dir = dirname(path)
+        const prefix = `.${basename(path)}.`
+        const names = yield* fs.readDirectory(dir)
+        yield* Effect.forEach(
+          names.filter((name) => name.startsWith(prefix) && name.endsWith(".tmp")),
+          (name) =>
+            Effect.gen(function* () {
+              const full = join(dir, name)
+              const info = yield* fs.stat(full)
+              const mtime = Option.getOrUndefined(info.mtime)
+              if (mtime && Date.now() - mtime.getTime() > staleTempMs) yield* fs.remove(full)
+            }).pipe(Effect.ignoreCause),
+          { discard: true },
+        )
+      })
+
+      const writeFileStringAtomic = Effect.fn("FileSystem.writeFileStringAtomic")(function* (
         path: string,
-        data: unknown,
+        content: string,
         mode?: number,
       ) {
-        const content = JSON.stringify(data, null, 2)
         const tmp = join(dirname(path), `.${basename(path)}.${randomUUID()}.tmp`)
+        yield* sweepStaleTemps(path).pipe(Effect.ignoreCause)
         yield* fs
           .writeFileString(tmp, content, { flag: "wx", mode })
           .pipe(
@@ -120,6 +142,14 @@ export namespace AppFileSystem {
             // write/rename failure.
             Effect.onError(() => fs.remove(tmp).pipe(Effect.ignoreCause)),
           )
+      })
+
+      const writeJsonAtomic = Effect.fn("FileSystem.writeJsonAtomic")(function* (
+        path: string,
+        data: unknown,
+        mode?: number,
+      ) {
+        yield* writeFileStringAtomic(path, JSON.stringify(data, null, 2), mode)
       })
 
       const ensureDir = Effect.fn("FileSystem.ensureDir")(function* (path: string) {
@@ -209,6 +239,7 @@ export namespace AppFileSystem {
         readJson,
         writeJson,
         writeJsonAtomic,
+        writeFileStringAtomic,
         ensureDir,
         writeWithDirs,
         findUp,
