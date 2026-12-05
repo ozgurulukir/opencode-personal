@@ -72,7 +72,7 @@
     "@typescript/native-preview": "catalog:",
     "drizzle-kit": "catalog:",
     "drizzle-orm": "catalog:",
-    "prettier": "3.9.9",
+    "prettier": "3.10.1",
     "typescript": "catalog:",
     "vscode-languageserver-types": "3.18.3"
   },
