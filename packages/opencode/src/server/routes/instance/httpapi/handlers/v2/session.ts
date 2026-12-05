@@ -457,10 +457,7 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "v2.session
             .pipe(
               Effect.catchCause((cause) =>
                 Effect.gen(function* () {
-                  yield* Effect.logError("prompt_async staging failed", {
-                    sessionID: ctx.params.sessionID,
-                    cause,
-                  })
+                  yield* Effect.logError("prompt_async staging failed", ctx.params.sessionID, Cause.pretty(cause))
                   yield* bus.publish(SessionV1.Event.Error, {
                     sessionID: ctx.params.sessionID,
                     error: new NamedError.Unknown({ message: Cause.pretty(cause) }).toObject(),

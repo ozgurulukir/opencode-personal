@@ -1,6 +1,6 @@
 import { Global } from "@opencode-ai/core/global"
 import path from "path"
-import { Context, Duration, Effect, Layer, Option, Schedule, Schema } from "effect"
+import { Cause, Context, Duration, Effect, Layer, Option, Schedule, Schema } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/unstable/http"
 import { Installation } from "../installation"
 import { Flag } from "@opencode-ai/core/flag/flag"
@@ -244,7 +244,7 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | HttpClie
           if (catalog) yield* invalidate
         }),
       ).pipe(
-        Effect.tapCause((cause) => Effect.logError("Failed to fetch models.dev", { cause })),
+        Effect.tapCause((cause) => Effect.logError("Failed to fetch models.dev", Cause.pretty(cause))),
         Effect.ignore,
       )
     })

@@ -1,5 +1,5 @@
 import path from "path"
-import { Effect, Context, Layer, Scope } from "effect"
+import { Cause, Effect, Context, Layer, Scope } from "effect"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { Global } from "@opencode-ai/core/global"
@@ -169,7 +169,7 @@ export const layer = Layer.effect(
               ).pipe(
                 Effect.asVoid,
                 Effect.catchCause((cause) =>
-                  Effect.logWarning("failed to materialize reference repository", { name: reference.name, cause }),
+                  Effect.logWarning("failed to materialize reference repository", reference.name, Cause.pretty(cause)),
                 ),
               ),
             )
