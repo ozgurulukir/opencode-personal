@@ -194,8 +194,9 @@ describe("startOAuthServer", () => {
     expect(second.port).toBe(first.port)
     expect(second.redirectUri).toBe(first.redirectUri)
 
-    // The server is actually listening.
-    const probe = await fetch(`http://localhost:${first.port}/nonexistent`)
+    // The server is actually listening (loopback-only since the redirect URI
+    // pins 127.0.0.1 — probing via localhost would resolve to ::1 and miss).
+    const probe = await fetch(`http://127.0.0.1:${first.port}/nonexistent`)
     expect(probe.status).toBe(404)
 
     // stopOAuthServer must actually stop it (the clobber bug made it a no-op).
@@ -203,7 +204,7 @@ describe("startOAuthServer", () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
     let stopped = false
     try {
-      await fetch(`http://localhost:${first.port}/nonexistent`)
+      await fetch(`http://127.0.0.1:${first.port}/nonexistent`)
     } catch {
       stopped = true
     }
