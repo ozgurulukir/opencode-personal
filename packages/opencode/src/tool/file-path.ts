@@ -5,6 +5,9 @@
 // root must not reject its own files.
 
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
+import { Effect } from "effect"
+import type * as Tool from "./tool"
+import { assertExternalDirectoryEffect } from "./external-directory"
 
 /** Canonical real path, resolving the nearest existing ancestor for missing tails. */
 export function resolvePath(filePath: string): string {
@@ -15,3 +18,22 @@ export function projectContainmentError(filepath: string, directory: string): st
   if (AppFileSystem.containsResolved(directory, filepath)) return undefined
   return `Path escapes project directory: ${filepath}`
 }
+
+/**
+ * The shared validation trio of the file-mutating tools: resolve, reject paths
+ * escaping the project, and ask for external-directory permission. Fails with
+ * the containment error instead of returning it, so callers can `yield*`.
+ */
+export const assertMutablePath = Effect.fn("Tool.assertMutablePath")(function* (
+  ctx: Tool.Context,
+  filePath: string,
+  directory: string,
+) {
+  const resolved = resolvePath(filePath)
+  const containmentError = projectContainmentError(resolved, directory)
+  if (containmentError) {
+    return yield* Effect.fail(new Error(containmentError))
+  }
+  yield* assertExternalDirectoryEffect(ctx, resolved)
+  return resolved
+})

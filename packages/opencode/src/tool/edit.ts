@@ -2,7 +2,6 @@ import * as path from "path"
 import { Effect, Schema } from "effect"
 import * as Tool from "./tool"
 import { LSP } from "@/lsp/lsp"
-import { createTwoFilesPatch, diffLines } from "@opencode-ai/diff-wasm"
 import DESCRIPTION from "./edit.txt"
 import { File } from "../file"
 import { FileWatcher } from "../file/watcher"
@@ -10,12 +9,12 @@ import { Bus } from "../bus"
 import { Format } from "../format"
 import { InstanceState } from "@/effect/instance-state"
 import { Snapshot } from "@/snapshot"
-import { assertExternalDirectoryEffect } from "./external-directory"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import * as Bom from "@/util/bom"
-import { replace, trimDiff } from "./edit.replacer"
+import { replace } from "./edit.replacer"
 import { Todo } from "../session/todo"
-import { resolvePath, projectContainmentError } from "./file-path"
+import { assertMutablePath } from "./file-path"
+import { countDiffLines, safeTwoFilesPatch } from "./file-diff"
 import { fileLocks } from "./lock"
 
 function normalizeLineEndings(text: string): string {
@@ -75,12 +74,7 @@ export const EditTool = Tool.define<
           const filePath = path.isAbsolute(params.filePath)
             ? params.filePath
             : path.join(instance.directory, params.filePath)
-          const resolvedFilePath = resolvePath(filePath)
-          const containmentError = projectContainmentError(resolvedFilePath, instance.directory)
-          if (containmentError) {
-            return yield* Effect.fail(new Error(containmentError))
-          }
-          yield* assertExternalDirectoryEffect(ctx, resolvedFilePath)
+          const resolvedFilePath = yield* assertMutablePath(ctx, filePath, instance.directory)
 
           let diff = ""
           let contentOld = ""
@@ -95,15 +89,7 @@ export const EditTool = Tool.define<
                 const desiredBom = source.bom || next.bom
                 contentOld = source.text
                 contentNew = next.text
-                diff = trimDiff(
-                  (yield* Effect.tryPromise({
-                    try: () => createTwoFilesPatch(resolvedFilePath, resolvedFilePath, contentOld, contentNew),
-                    catch: (error) =>
-                      new Error(
-                        `createTwoFilesPatch failed for ${resolvedFilePath}: ${error instanceof Error ? error.message : String(error)}`,
-                      ),
-                  })) as string,
-                )
+                diff = yield* safeTwoFilesPatch(resolvedFilePath, contentOld, contentNew)
                 const relPath = path.relative(instance.worktree, resolvedFilePath)
                 yield* ctx.ask({
                   permission: "edit",
@@ -150,20 +136,10 @@ export const EditTool = Tool.define<
               const desiredBom = source.bom || next.bom
               contentNew = next.text
 
-              diff = trimDiff(
-                (yield* Effect.tryPromise({
-                  try: () =>
-                    createTwoFilesPatch(
-                      resolvedFilePath,
-                      resolvedFilePath,
-                      normalizeLineEndings(contentOld),
-                      normalizeLineEndings(contentNew),
-                    ),
-                  catch: (error) =>
-                    new Error(
-                      `createTwoFilesPatch failed for ${resolvedFilePath}: ${error instanceof Error ? error.message : String(error)}`,
-                    ),
-                })) as string,
+              diff = yield* safeTwoFilesPatch(
+                resolvedFilePath,
+                normalizeLineEndings(contentOld),
+                normalizeLineEndings(contentNew),
               )
               const relPath = path.relative(instance.worktree, resolvedFilePath)
               yield* ctx.ask({
@@ -188,18 +164,7 @@ export const EditTool = Tool.define<
             }).pipe(Effect.orDie),
           )
 
-          let additions = 0
-          let deletions = 0
-          for (const change of yield* Effect.tryPromise({
-            try: () => diffLines(contentOld, contentNew),
-            catch: (error) =>
-              new Error(
-                `diffLines failed for ${resolvedFilePath}: ${error instanceof Error ? error.message : String(error)}`,
-              ),
-          })) {
-            if (change.added) additions += change.count || 0
-            if (change.removed) deletions += change.count || 0
-          }
+          const { additions, deletions } = yield* countDiffLines(resolvedFilePath, contentOld, contentNew)
           const filediff: Snapshot.FileDiff = {
             file: resolvedFilePath,
             patch: diff,

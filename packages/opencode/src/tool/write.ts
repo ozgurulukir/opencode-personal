@@ -3,7 +3,6 @@ import * as path from "path"
 import { Effect } from "effect"
 import * as Tool from "./tool"
 import { LSP } from "@/lsp/lsp"
-import { createTwoFilesPatch } from "@opencode-ai/diff-wasm"
 import DESCRIPTION from "./write.txt"
 import { Bus } from "../bus"
 import { File } from "../file"
@@ -11,11 +10,10 @@ import { FileWatcher } from "../file/watcher"
 import { Format } from "../format"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { InstanceState } from "@/effect/instance-state"
-import { trimDiff } from "./edit.replacer"
-import { assertExternalDirectoryEffect } from "./external-directory"
 import * as Bom from "@/util/bom"
 import { Todo } from "../session/todo"
-import { resolvePath, projectContainmentError } from "./file-path"
+import { assertMutablePath } from "./file-path"
+import { safeTwoFilesPatch } from "./file-diff"
 import { fileLocks } from "./lock"
 
 const MAX_PROJECT_DIAGNOSTICS_FILES = 5
@@ -49,12 +47,7 @@ export const WriteTool = Tool.define<
           const filepath = path.isAbsolute(params.filePath)
             ? params.filePath
             : path.join(instance.directory, params.filePath)
-          const resolvedFilepath = resolvePath(filepath)
-          const containmentError = projectContainmentError(resolvedFilepath, instance.directory)
-          if (containmentError) {
-            return yield* Effect.fail(new Error(containmentError))
-          }
-          yield* assertExternalDirectoryEffect(ctx, resolvedFilepath)
+          const resolvedFilepath = yield* assertMutablePath(ctx, filepath, instance.directory)
 
           // Serialize the whole read→ask→write span like edit does: the AI SDK
           // runs one step's tool calls concurrently and subagents run in
@@ -71,15 +64,7 @@ export const WriteTool = Tool.define<
               const contentOld = source.text
               const contentNew = next.text
 
-              const diff = trimDiff(
-                (yield* Effect.tryPromise({
-                  try: () => createTwoFilesPatch(resolvedFilepath, resolvedFilepath, contentOld, contentNew),
-                  catch: (error) =>
-                    new Error(
-                      `createTwoFilesPatch failed for ${resolvedFilepath}: ${error instanceof Error ? error.message : String(error)}`,
-                    ),
-                })) as string,
-              )
+              const diff = yield* safeTwoFilesPatch(resolvedFilepath, contentOld, contentNew)
               const relPath = path.relative(instance.worktree, resolvedFilepath)
               yield* ctx.ask({
                 permission: "edit",

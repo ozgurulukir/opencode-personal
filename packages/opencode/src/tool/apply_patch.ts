@@ -5,9 +5,8 @@ import { Bus } from "../bus"
 import { FileWatcher } from "../file/watcher"
 import { InstanceState } from "@/effect/instance-state"
 import { Patch } from "../patch"
-import { createTwoFilesPatch, diffLines } from "@opencode-ai/diff-wasm"
 import { assertExternalDirectoryEffect } from "./external-directory"
-import { trimDiff } from "./edit.replacer"
+import { countDiffLines, safeTwoFilesPatch } from "./file-diff"
 import { LSP } from "@/lsp/lsp"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import DESCRIPTION from "./apply_patch.txt"
@@ -163,28 +162,9 @@ export const ApplyPatchTool = Tool.define<
               const newContent =
                 hunk.contents.length === 0 || hunk.contents.endsWith("\n") ? hunk.contents : `${hunk.contents}\n`
               const next = Bom.split(newContent)
-              const diff = trimDiff(
-                (yield* Effect.tryPromise({
-                  try: () => createTwoFilesPatch(filePath, filePath, oldContent, next.text),
-                  catch: (error) =>
-                    new Error(
-                      `createTwoFilesPatch failed for ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
-                    ),
-                })) as string,
-              )
+              const diff = yield* safeTwoFilesPatch(filePath, oldContent, next.text)
 
-              let additions = 0
-              let deletions = 0
-              for (const change of yield* Effect.tryPromise({
-                try: () => diffLines(oldContent, next.text),
-                catch: (error) =>
-                  new Error(
-                    `diffLines failed for ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
-                  ),
-              })) {
-                if (change.added) additions += change.count || 0
-                if (change.removed) deletions += change.count || 0
-              }
+              const { additions, deletions } = yield* countDiffLines(filePath, oldContent, next.text)
 
               fileChanges.push({
                 filePath,
@@ -239,28 +219,9 @@ export const ApplyPatchTool = Tool.define<
                 break
               }
 
-              const diff = trimDiff(
-                (yield* Effect.tryPromise({
-                  try: () => createTwoFilesPatch(filePath, filePath, oldContent, newContent),
-                  catch: (error) =>
-                    new Error(
-                      `createTwoFilesPatch failed for ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
-                    ),
-                })) as string,
-              )
+              const diff = yield* safeTwoFilesPatch(filePath, oldContent, newContent)
 
-              let additions = 0
-              let deletions = 0
-              for (const change of yield* Effect.tryPromise({
-                try: () => diffLines(oldContent, newContent),
-                catch: (error) =>
-                  new Error(
-                    `diffLines failed for ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
-                  ),
-              })) {
-                if (change.added) additions += change.count || 0
-                if (change.removed) deletions += change.count || 0
-              }
+              const { additions, deletions } = yield* countDiffLines(filePath, oldContent, newContent)
 
               const movePath = hunk.move_path
                 ? resolvePath(path.resolve(instance.directory, hunk.move_path))
@@ -326,15 +287,7 @@ export const ApplyPatchTool = Tool.define<
               )
               if (!source) break
               const contentToDelete = source.text
-              const deleteDiff = trimDiff(
-                (yield* Effect.tryPromise({
-                  try: () => createTwoFilesPatch(filePath, filePath, contentToDelete, ""),
-                  catch: (error) =>
-                    new Error(
-                      `createTwoFilesPatch failed for ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
-                    ),
-                })) as string,
-              )
+              const deleteDiff = yield* safeTwoFilesPatch(filePath, contentToDelete, "")
 
               const deletions = contentToDelete.split("\n").length
 
