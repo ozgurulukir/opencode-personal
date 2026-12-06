@@ -120,56 +120,6 @@ export interface SafeUrlOptions {
   allowLocalhost?: boolean
 }
 
-export async function assertSafeRemoteUrl(url: string, what: string, options?: SafeUrlOptions): Promise<URL> {
-  let parsed: URL
-  try {
-    parsed = new URL(url)
-  } catch {
-    throw new Error(`invalid ${what}: ${url}`)
-  }
-
-  const loopback = isLoopbackHostname(parsed.hostname)
-  if (options?.allowLocalhost && loopback) {
-    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-      throw new Error(`${what} must use https:// or http:// for localhost: ${url}`)
-    }
-    return parsed
-  }
-
-  if (parsed.protocol !== "https:") {
-    throw new Error(`${what} must use https://: ${url}`)
-  }
-
-  const bareHost = normalizeHostname(parsed.hostname)
-
-  // Only classify the hostname itself when it is a literal IP — non-IP
-  // hostnames (including "localhost") are judged by what DNS resolves them to.
-  if (isLiteralIPHost(bareHost) && isPrivateIP(bareHost)) {
-    throw new Error(`Refusing to fetch ${what} from private/internal network target (${bareHost}): ${url}`)
-  }
-
-  let addresses: dns.LookupAddress[]
-  try {
-    addresses = await dns.promises.lookup(bareHost, { all: true })
-  } catch (error) {
-    throw new Error(
-      `DNS lookup failed for ${what} host (${parsed.hostname}): ${error instanceof Error ? error.message : String(error)}`,
-    )
-  }
-
-  if (addresses.length === 0) {
-    throw new Error(`DNS lookup returned no addresses for ${what} host (${parsed.hostname}): ${url}`)
-  }
-
-  for (const record of addresses) {
-    if (isPrivateIP(record.address)) {
-      throw new Error(`Refusing to fetch ${what} from private/internal network target (${record.address}): ${url}`)
-    }
-  }
-
-  return parsed
-}
-
 /**
  * Reads a response body into bytes, cancelling the stream once the cap is
  * crossed. Chunked responses have no content-length, so the header check alone

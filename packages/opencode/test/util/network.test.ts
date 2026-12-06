@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import dns from "node:dns"
 import { Effect, Stream } from "effect"
-import { assertSafeRemoteUrl, guardedFetch, isLoopbackHostname, isPrivateIP, safeFetchJson } from "@/util/network"
+import { guardedFetch, isLoopbackHostname, isPrivateIP, safeFetchJson, validateFetchTarget } from "@/util/network"
 
 describe("network safety", () => {
   describe("isLoopbackHostname", () => {
@@ -22,44 +22,46 @@ describe("network safety", () => {
     })
   })
 
-  describe("assertSafeRemoteUrl", () => {
+  describe("validateFetchTarget", () => {
     test("rejects invalid URLs", async () => {
-      await expect(assertSafeRemoteUrl("not-a-url", "test")).rejects.toThrow("invalid test")
+      await expect(validateFetchTarget("not-a-url", "test")).rejects.toThrow("invalid test")
     })
 
     test("rejects non-https URLs when localhost is not allowed", async () => {
-      await expect(assertSafeRemoteUrl("http://example.com", "test")).rejects.toThrow("must use https://")
-      await expect(assertSafeRemoteUrl("http://localhost", "test")).rejects.toThrow("must use https://")
+      await expect(validateFetchTarget("http://example.com", "test")).rejects.toThrow("must use https://")
+      await expect(validateFetchTarget("http://localhost", "test")).rejects.toThrow("must use https://")
     })
 
     test("allows localhost with http when allowLocalhost is true", async () => {
-      const url = await assertSafeRemoteUrl("http://localhost:3000/config", "test", { allowLocalhost: true })
-      expect(url.hostname).toBe("localhost")
+      const target = await validateFetchTarget("http://localhost:3000/config", "test", { allowLocalhost: true })
+      expect(target.url.protocol).toBe("http:")
+      expect(target.host).toBe("localhost:3000")
 
-      const urlIp = await assertSafeRemoteUrl("http://127.0.0.1:8080/config", "test", { allowLocalhost: true })
-      expect(urlIp.hostname).toBe("127.0.0.1")
+      const targetIp = await validateFetchTarget("http://127.0.0.1:8080/config", "test", { allowLocalhost: true })
+      expect(targetIp.url.hostname).toBe("127.0.0.1")
+      expect(targetIp.host).toBe("127.0.0.1:8080")
     })
 
     test("rejects private IPv4 addresses even with https", async () => {
-      await expect(assertSafeRemoteUrl("https://10.0.0.1/config", "test")).rejects.toThrow(
+      await expect(validateFetchTarget("https://10.0.0.1/config", "test")).rejects.toThrow(
         "private/internal network target",
       )
-      await expect(assertSafeRemoteUrl("https://192.168.1.1/config", "test")).rejects.toThrow(
+      await expect(validateFetchTarget("https://192.168.1.1/config", "test")).rejects.toThrow(
         "private/internal network target",
       )
-      await expect(assertSafeRemoteUrl("https://172.16.0.1/config", "test")).rejects.toThrow(
+      await expect(validateFetchTarget("https://172.16.0.1/config", "test")).rejects.toThrow(
         "private/internal network target",
       )
-      await expect(assertSafeRemoteUrl("https://169.254.169.254/latest", "test")).rejects.toThrow(
+      await expect(validateFetchTarget("https://169.254.169.254/latest", "test")).rejects.toThrow(
         "private/internal network target",
       )
     })
 
     test("rejects loopback when allowLocalhost is false", async () => {
-      await expect(assertSafeRemoteUrl("https://127.0.0.1/config", "test")).rejects.toThrow(
+      await expect(validateFetchTarget("https://127.0.0.1/config", "test")).rejects.toThrow(
         "private/internal network target",
       )
-      await expect(assertSafeRemoteUrl("https://localhost/config", "test")).rejects.toThrow(
+      await expect(validateFetchTarget("https://localhost/config", "test")).rejects.toThrow(
         "private/internal network target",
       )
     })
@@ -76,8 +78,8 @@ describe("network safety", () => {
         { address: "93.184.216.34", family: 4 },
       ]) as unknown as typeof dns.promises.lookup
       try {
-        const url = await assertSafeRemoteUrl("https://example.com/config", "test")
-        expect(url.hostname).toBe("example.com")
+        const target = await validateFetchTarget("https://example.com/config", "test")
+        expect(target.url.hostname).toBe("example.com")
       } finally {
         dns.promises.lookup = originalLookup
       }
@@ -87,7 +89,7 @@ describe("network safety", () => {
       const originalLookup = dns.promises.lookup
       dns.promises.lookup = (async () => [{ address: "10.0.0.5", family: 4 }]) as unknown as typeof dns.promises.lookup
       try {
-        await expect(assertSafeRemoteUrl("https://example.com/config", "test")).rejects.toThrow(
+        await expect(validateFetchTarget("https://example.com/config", "test")).rejects.toThrow(
           "private/internal network target",
         )
       } finally {
