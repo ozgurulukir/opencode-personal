@@ -14,6 +14,13 @@ const CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 const ISSUER = "https://auth.openai.com"
 const CODEX_API_ENDPOINT = "https://chatgpt.com/backend-api/codex/responses"
 export const OAUTH_PORT = 1455
+
+// Loopback-only and in the IP-literal form: the provider's redirect allow-list
+// contains the 127.0.0.1 form (the reference client codex-rs binds 127.0.0.1
+// and sends this exact URI), and clients without Happy Eyeballs fallback —
+// plain resolvers, some fetch implementations — would fail to reach an
+// IPv4-only bind via a name that resolves to ::1.
+const REDIRECT_URI = `http://127.0.0.1:${OAUTH_PORT}/auth/callback`
 const OAUTH_POLLING_SAFETY_MARGIN_MS = 3000
 const ALLOWED_MODELS = new Set([
   "gpt-5.5",
@@ -270,7 +277,7 @@ let oauthServerStart: Promise<void> | undefined
 
 export async function startOAuthServer(): Promise<{ port: number; redirectUri: string }> {
   if (oauthServer) {
-    return { port: OAUTH_PORT, redirectUri: `http://localhost:${OAUTH_PORT}/auth/callback` }
+    return { port: OAUTH_PORT, redirectUri: REDIRECT_URI }
   }
   if (!oauthServerStart) {
     oauthServerStart = createAndListen().catch((error) => {
@@ -282,12 +289,12 @@ export async function startOAuthServer(): Promise<{ port: number; redirectUri: s
     })
   }
   await oauthServerStart
-  return { port: OAUTH_PORT, redirectUri: `http://localhost:${OAUTH_PORT}/auth/callback` }
+  return { port: OAUTH_PORT, redirectUri: REDIRECT_URI }
 }
 
 async function createAndListen(): Promise<void> {
   const server = createServer((req, res) => {
-    const url = new URL(req.url || "/", `http://localhost:${OAUTH_PORT}`)
+    const url = new URL(req.url || "/", REDIRECT_URI)
 
     if (url.pathname === "/auth/callback") {
       const code = url.searchParams.get("code")
@@ -323,7 +330,7 @@ async function createAndListen(): Promise<void> {
       const current = pendingOAuth
       pendingOAuth = undefined
 
-      exchangeCodeForTokens(code, `http://localhost:${OAUTH_PORT}/auth/callback`, current.pkce)
+      exchangeCodeForTokens(code, REDIRECT_URI, current.pkce)
         .then((tokens) => current.resolve(tokens))
         .catch((err) => current.reject(err))
 
@@ -345,7 +352,10 @@ async function createAndListen(): Promise<void> {
   })
 
   await new Promise<void>((resolve, reject) => {
-    server.listen(OAUTH_PORT, () => {
+    // The redirect URI is loopback-only (http://127.0.0.1:<port>...). Binding
+    // without a host listens on all interfaces, exposing the callback endpoint
+    // to the network. Pin it to loopback (mirrors mcp/oauth-callback.ts).
+    server.listen(OAUTH_PORT, "127.0.0.1", () => {
       log.info("codex oauth server started", { port: OAUTH_PORT })
       resolve()
     })
