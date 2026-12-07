@@ -9,14 +9,10 @@ import { Effect } from "effect"
 import { trimDiff } from "./edit.replacer"
 
 /** createTwoFilesPatch + canonical failure + trimDiff. */
-export const safeTwoFilesPatch = (
-  filePath: string,
-  oldText: string,
-  newText: string,
-): Effect.Effect<string, Error> =>
+export const safeTwoFilesPatch = (filePath: string, oldText: string, newText: string): Effect.Effect<string, Error> =>
   Effect.map(
     Effect.tryPromise({
-      try: async () => await createTwoFilesPatch(filePath, filePath, oldText, newText),
+      try: () => createTwoFilesPatch(filePath, filePath, oldText, newText),
       catch: (error) =>
         new Error(
           `createTwoFilesPatch failed for ${filePath}: ${error instanceof Error ? error.message : String(error)}`,
@@ -33,7 +29,7 @@ export const countDiffLines = (
 ): Effect.Effect<{ additions: number; deletions: number }, Error> =>
   Effect.map(
     Effect.tryPromise({
-      try: async () => await diffLines(oldText, newText),
+      try: () => diffLines(oldText, newText),
       catch: (error) =>
         new Error(`diffLines failed for ${filePath}: ${error instanceof Error ? error.message : String(error)}`),
     }),
