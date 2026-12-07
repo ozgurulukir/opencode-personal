@@ -15,7 +15,7 @@ import { Plugin } from "../../plugin"
 import type { AuthOAuthResult, Hooks } from "@opencode-ai/plugin"
 import { Process } from "@/util/process"
 import { errorMessage } from "@/util/error"
-import { assertSafeRemoteUrl, safeFetchJson } from "@/util/network"
+import { safeFetchJson } from "@/util/network"
 import { text } from "node:stream/consumers"
 import { Effect, Option } from "effect"
 
@@ -338,19 +338,9 @@ export const ProvidersLoginCommand = effectCmd({
     yield* Prompt.intro("Add credential")
     if (args.url) {
       const url = args.url.replace(/\/+$/, "")
-      const check = yield* Effect.promise(async () => {
-        try {
-          await assertSafeRemoteUrl(url, "auth provider URL", { allowLocalhost: true })
-          return null
-        } catch (error) {
-          return error instanceof Error ? error : new Error(String(error))
-        }
-      })
-      if (check instanceof Error) {
-        yield* Prompt.log.error(`Refusing to fetch auth provider metadata: ${errorMessage(check)}`)
-        yield* Prompt.outro("Done")
-        return
-      }
+      // guardedFetch validates the target (and every redirect hop) itself, so
+      // a separate pre-check would just duplicate the guard and double the DNS
+      // lookups. cliTry surfaces validation failures with the same context.
       const wellknown = (yield* cliTry(`Failed to load auth provider metadata from ${url}: `, () =>
         safeFetchJson(`${url}/.well-known/opencode`, "auth provider metadata", { allowLocalhost: true }),
       )) as {

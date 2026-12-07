@@ -25,7 +25,7 @@ import { containsPath } from "../project/instance-context"
 import { zod } from "@opencode-ai/core/effect-zod"
 import { NonNegativeInt, PositiveInt, withStatics, type DeepMutable } from "@opencode-ai/core/schema"
 import { ConfigAgent } from "./agent"
-import { assertSafeRemoteUrl, safeFetchJson } from "@/util/network"
+import { safeFetchJson, validateFetchTarget } from "@/util/network"
 import { toolsToPermissions } from "@/permission/tools"
 import { ConfigAttachment } from "./attachment"
 import { ConfigCommand } from "./command"
@@ -721,8 +721,12 @@ export const layer = Layer.effect(
             const exit = yield* Effect.exit(
               Effect.gen(function* () {
                 const url = key.replace(/\/+$/, "")
+                // Validate before the env token below is set: an unsafe URL
+                // must not leave the token in process.env when this entry is
+                // skipped. guardedFetch would re-validate, but by then the
+                // mutation has already happened.
                 yield* Effect.promise(() =>
-                  assertSafeRemoteUrl(url, "well-known auth provider URL", { allowLocalhost: true }),
+                  validateFetchTarget(url, "well-known auth provider URL", { allowLocalhost: true }),
                 )
                 if (/^[A-Z_][A-Z0-9_]*$/.test(value.key) && !UNSAFE_ENV_KEYS.has(value.key)) {
                   process.env[value.key] = value.token
