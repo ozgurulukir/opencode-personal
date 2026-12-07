@@ -171,6 +171,38 @@ test("a well-known provider serving malformed JSON is skipped and config stays u
   }
 })
 
+test("an unsafe well-known URL is rejected before its token reaches process.env", async () => {
+  const key = "OPENCODE_WELLKNOWN_UNSAFE_TOKEN_TEST"
+  delete process.env[key]
+  try {
+    await using tmp = await tmpdir({ git: true })
+    await WithInstance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const config = await Effect.runPromise(
+          Config.Service.use((svc) => svc.get()).pipe(
+            Effect.scoped,
+            Effect.provide(
+              authLayer({
+                // Literal private IP: rejected by the SSRF pre-check without a
+                // DNS lookup, so this exercises the validate-before-write order.
+                "https://10.0.0.1": new Auth.WellKnown({ type: "wellknown", key, token: "must-not-leak" }),
+              }),
+            ),
+          ),
+        )
+        // The pre-check must run before `process.env[key] = token`, otherwise a
+        // rejected provider URL would leave its token set for later fetches.
+        expect(process.env[key]).toBeUndefined()
+        expect(config.username).toBeDefined()
+      },
+    })
+  } finally {
+    delete process.env[key]
+    await dispose()
+  }
+})
+
 test("a schema-invalid agent file is skipped and valid agents still load", async () => {
   await using tmp = await tmpdir({
     init: async (dir) => {
