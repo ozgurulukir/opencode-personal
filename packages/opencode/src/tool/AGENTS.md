@@ -69,6 +69,14 @@ and prevent HTML element injection into prompt contexts.
 
 **Diff reuse**: existing diff variable is reused (no recalculation). `edit.ts` has two paths (create via `oldString === ""` and edit existing) — both call autoclose. Shell tool excluded (non-deterministic, diff unknown).
 
+## Shared file-diff & path-validation helpers
+
+`tool/file-diff.ts` owns the diff plumbing used by `edit`, `write`, and `apply_patch`: `safeTwoFilesPatch` (wasm patch + canonical error template + `trimDiff`) and `countDiffLines` (additions/deletions count). Do not re-inline `createTwoFilesPatch`/`diffLines` loops.
+
+`tool/file-path.ts` owns `assertMutablePath` — the resolve → containment → external-directory-permission trio used by `edit` and `write`. `apply_patch` keeps its trio inline on purpose: it threads `failedHunks` through the same step, which differs from a plain `Effect.fail`.
+
+The surrounding pipelines (lock span, ask placement, event batching, diagnostics strategy) intentionally stay per-tool: each tool's suite pins those orders as behavior.
+
 ## Built-in tool output truncation is handled by `Tool.define`
 
 `Tool.define` wraps built-in tool output with `truncate.output()` automatically. Do NOT yield `Truncate.Service` or `Agent.Service` explicitly in built-in tool implementations — it causes test timeouts without changing runtime behavior.
