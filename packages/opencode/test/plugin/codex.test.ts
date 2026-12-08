@@ -225,8 +225,10 @@ describe("startOAuthServer", () => {
     await Promise.all(
       blockers.map(
         (blocker, index) =>
-          new Promise<void>((resolve) => {
-            blocker.on("error", () => {})
+          new Promise<void>((resolve, reject) => {
+            // Reject on error so a port already taken by the environment fails
+            // the test immediately instead of waiting on Bun's timeout.
+            blocker.once("error", reject)
             blocker.listen(ports[index], "127.0.0.1", resolve)
           }),
       ),
@@ -247,8 +249,12 @@ describe("startOAuthServer", () => {
     stopOAuthServer()
     const { createServer } = await import("node:http")
     const blocker = createServer(() => {})
-    blocker.on("error", () => {})
-    await new Promise<void>((resolve) => blocker.listen(OAUTH_PORT, "127.0.0.1", resolve))
+    await new Promise<void>((resolve, reject) => {
+      // Reject on error so a port already taken by the environment fails the
+      // test immediately instead of waiting on Bun's timeout.
+      blocker.once("error", reject)
+      blocker.listen(OAUTH_PORT, "127.0.0.1", resolve)
+    })
 
     try {
       const { port, redirectUri } = await startOAuthServer()
@@ -274,8 +280,12 @@ describe("startOAuthServer", () => {
     stopOAuthServer()
     const { createServer } = await import("node:http")
     const blocker = createServer(() => {})
-    blocker.on("error", () => {})
-    await new Promise<void>((resolve) => blocker.listen(OAUTH_PORT, "127.0.0.1", resolve))
+    await new Promise<void>((resolve, reject) => {
+      // Reject on error so a port already taken by the environment fails the
+      // test immediately instead of waiting on Bun's timeout.
+      blocker.once("error", reject)
+      blocker.listen(OAUTH_PORT, "127.0.0.1", resolve)
+    })
 
     const originalFetch = globalThis.fetch
     let exchangedRedirectUri: string | undefined

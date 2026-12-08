@@ -388,6 +388,18 @@ async function createAndListen(): Promise<void> {
       continue
     }
 
+    // A rare post-listen server error must not leave a dead listener
+    // referenced by oauthServer (startOAuthServer would early-return it until
+    // the flow timeout) — clear the state so the next start re-creates it.
+    server.removeAllListeners("error")
+    server.on("error", (error) => {
+      log.error("codex oauth server error", { error: String(error) })
+      if (oauthServer === server) {
+        oauthServer = undefined
+        oauthServerStart = undefined
+      }
+    })
+
     oauthServer = server
     oauthPort = port
     oauthRedirectUri = `http://127.0.0.1:${port}/auth/callback`
