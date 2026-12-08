@@ -7,6 +7,7 @@ import {
   startOAuthServer,
   stopOAuthServer,
   OAUTH_PORT,
+  OAUTH_FALLBACK_PORT,
   type IdTokenClaims,
 } from "../../src/plugin/codex"
 
@@ -133,7 +134,7 @@ describe("waitForOAuthCallback", () => {
 
   test("times out the current flow when no callback arrives", async () => {
     jest.useFakeTimers()
-    const pending = waitForOAuthCallback({ verifier: "v", challenge: "c" }, "state-solo")
+    const pending = waitForOAuthCallback({ verifier: "v", challenge: "c" }, "state-solo", "http://127.0.0.1:1455/auth/callback")
     const outcome = pending.then(
       () => "resolved",
       (error: Error) => error.message,
@@ -147,14 +148,14 @@ describe("waitForOAuthCallback", () => {
   test("a stale timeout from a superseded flow does not kill the current flow", async () => {
     jest.useFakeTimers()
 
-    const first = waitForOAuthCallback({ verifier: "v1", challenge: "c1" }, "state-1")
+    const first = waitForOAuthCallback({ verifier: "v1", challenge: "c1" }, "state-1", "http://127.0.0.1:1455/auth/callback")
     // The superseded flow is abandoned by its caller; ignore its outcome.
     first.catch(() => {})
 
     // A second authorize() two minutes later overwrites the shared pending
     // flow, but the first flow's five-minute timer is still armed.
     jest.advanceTimersByTime(2 * 60 * 1000)
-    const second = waitForOAuthCallback({ verifier: "v2", challenge: "c2" }, "state-2")
+    const second = waitForOAuthCallback({ verifier: "v2", challenge: "c2" }, "state-2", "http://127.0.0.1:1455/auth/callback")
     const secondOutcome = second.then(
       () => "resolved",
       (error: Error) => error.message,
@@ -216,18 +217,103 @@ describe("startOAuthServer", () => {
   })
 
   test("a failed listen does not poison the next start", async () => {
-    // Occupy the fixed callback port to force our listen to fail; the next
-    // start must recover.
+    // Occupy both callback ports to force our listen to fail entirely; the
+    // next start must recover.
     const { createServer } = await import("node:http")
-    const blocker = createServer(() => {})
-    blocker.on("error", () => {})
-    await new Promise<void>((resolve) => blocker.listen(OAUTH_PORT, resolve))
+    const ports = [OAUTH_PORT, OAUTH_FALLBACK_PORT]
+    const blockers = ports.map(() => createServer(() => {}))
+    await Promise.all(
+      blockers.map(
+        (blocker, index) =>
+          new Promise<void>((resolve) => {
+            blocker.on("error", () => {})
+            blocker.listen(ports[index], "127.0.0.1", resolve)
+          }),
+      ),
+    )
 
     await expect(startOAuthServer()).rejects.toThrow()
     stopOAuthServer()
-    await new Promise<void>((resolve) => blocker.close(() => resolve()))
+    await Promise.all(blockers.map((blocker) => new Promise<void>((resolve) => blocker.close(() => resolve()))))
     await startOAuthServer() // must recover on retry
     stopOAuthServer()
     await new Promise<void>((resolve) => setTimeout(resolve, 50))
+  })
+
+  test("falls back to the fallback port when the default port is taken", async () => {
+    // Windows winnat reserves port blocks that include 1455 (EACCES os error
+    // 10013); codex-rs recovers by binding its registered fallback port. A
+    // plain blocker reproduces the same bind failure.
+    stopOAuthServer()
+    const { createServer } = await import("node:http")
+    const blocker = createServer(() => {})
+    blocker.on("error", () => {})
+    await new Promise<void>((resolve) => blocker.listen(OAUTH_PORT, "127.0.0.1", resolve))
+
+    try {
+      const { port, redirectUri } = await startOAuthServer()
+      expect(port).toBe(OAUTH_FALLBACK_PORT)
+      // The provider allow-list covers the fallback port in the same
+      // IP-literal form (codex-rs builds the URI from the actual bound port).
+      expect(redirectUri).toBe(`http://127.0.0.1:${OAUTH_FALLBACK_PORT}/auth/callback`)
+
+      // The server is actually listening on the fallback port, loopback-only.
+      const probe = await fetch(`http://127.0.0.1:${port}/nonexistent`)
+      expect(probe.status).toBe(404)
+    } finally {
+      stopOAuthServer()
+      await new Promise<void>((resolve) => blocker.close(() => resolve()))
+      await new Promise<void>((resolve) => setTimeout(resolve, 50))
+    }
+  })
+
+  test("the token exchange echoes the redirect URI of the bound port", async () => {
+    // A callback served on the fallback port must exchange the code with the
+    // redirect_uri that was authorized (the fallback form), or the provider
+    // rejects the exchange with a redirect_uri mismatch.
+    stopOAuthServer()
+    const { createServer } = await import("node:http")
+    const blocker = createServer(() => {})
+    blocker.on("error", () => {})
+    await new Promise<void>((resolve) => blocker.listen(OAUTH_PORT, "127.0.0.1", resolve))
+
+    const originalFetch = globalThis.fetch
+    let exchangedRedirectUri: string | undefined
+    const mocked = jest.fn((input: string | URL | Request, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : input instanceof URL ? input.href : input
+      if (url.includes("/oauth/token")) {
+        const body = new URLSearchParams(String(init?.body))
+        exchangedRedirectUri = body.get("redirect_uri") ?? undefined
+        return Promise.resolve(
+          new Response(JSON.stringify({ id_token: "", access_token: "", refresh_token: "r" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        )
+      }
+      return originalFetch(input, init)
+    }) as unknown as typeof fetch
+    globalThis.fetch = mocked
+
+    try {
+      const { port } = await startOAuthServer()
+      expect(port).toBe(OAUTH_FALLBACK_PORT)
+      const redirectUri = `http://127.0.0.1:${OAUTH_FALLBACK_PORT}/auth/callback`
+      const pending = waitForOAuthCallback({ verifier: "v", challenge: "c" }, "state-fallback", redirectUri)
+      const outcome = pending.then(
+        () => "resolved",
+        (error: Error) => error.message,
+      )
+
+      // The browser posts the code to the fallback port.
+      await fetch(`${redirectUri}?code=the-code&state=state-fallback`)
+      expect(await outcome).toBe("resolved")
+      expect(exchangedRedirectUri).toBe(redirectUri)
+    } finally {
+      globalThis.fetch = originalFetch
+      stopOAuthServer()
+      await new Promise<void>((resolve) => blocker.close(() => resolve()))
+      await new Promise<void>((resolve) => setTimeout(resolve, 50))
+    }
   })
 })

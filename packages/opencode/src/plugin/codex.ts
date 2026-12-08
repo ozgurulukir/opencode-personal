@@ -14,6 +14,11 @@ const CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
 const ISSUER = "https://auth.openai.com"
 const CODEX_API_ENDPOINT = "https://chatgpt.com/backend-api/codex/responses"
 export const OAUTH_PORT = 1455
+// Mirrors codex-rs FALLBACK_PORT: Windows winnat can reserve port blocks that
+// include 1455 (WSL2/Docker/VPN), surfacing as EACCES os error 10013 before
+// the browser even opens. Both ports are on the provider's redirect allow-list
+// in the same IP-literal form.
+export const OAUTH_FALLBACK_PORT = 1457
 
 // Loopback-only and in the IP-literal form: the provider's redirect allow-list
 // contains the 127.0.0.1 form (the reference client codex-rs binds 127.0.0.1
@@ -261,12 +266,21 @@ const HTML_ERROR = (error: string) => `<!doctype html>
 interface PendingOAuth {
   pkce: PkceCodes
   state: string
+  // The URI the authorize URL was built with — must be echoed exactly in the
+  // token exchange or the provider rejects it (redirect_uri mismatch).
+  redirectUri: string
   resolve: (tokens: TokenResponse) => void
   reject: (error: Error) => void
 }
 
 let oauthServer: ReturnType<typeof createServer> | undefined
 let pendingOAuth: PendingOAuth | undefined
+// The redirect URI must reflect the port actually bound: 1455 can be held by
+// another process or reserved by Windows winnat, in which case
+// createAndListen falls back to 1457 (both ports are on the provider
+// allow-list). Kept in sync with oauthServer by createAndListen.
+let oauthPort = OAUTH_PORT
+let oauthRedirectUri = REDIRECT_URI
 
 // In-flight creation of the callback server: concurrent authorize() calls
 // reuse the same listen() instead of racing it. Without this, the loser's
@@ -277,7 +291,7 @@ let oauthServerStart: Promise<void> | undefined
 
 export async function startOAuthServer(): Promise<{ port: number; redirectUri: string }> {
   if (oauthServer) {
-    return { port: OAUTH_PORT, redirectUri: REDIRECT_URI }
+    return { port: oauthPort, redirectUri: oauthRedirectUri }
   }
   if (!oauthServerStart) {
     oauthServerStart = createAndListen().catch((error) => {
@@ -289,85 +303,100 @@ export async function startOAuthServer(): Promise<{ port: number; redirectUri: s
     })
   }
   await oauthServerStart
-  return { port: OAUTH_PORT, redirectUri: REDIRECT_URI }
+  return { port: oauthPort, redirectUri: oauthRedirectUri }
 }
 
 async function createAndListen(): Promise<void> {
-  const server = createServer((req, res) => {
-    const url = new URL(req.url || "/", REDIRECT_URI)
+  // The redirect URI is loopback-only (http://127.0.0.1:<port>...). Binding
+  // without a host listens on all interfaces, exposing the callback endpoint
+  // to the network. Pin it to loopback (mirrors mcp/oauth-callback.ts).
+  // Mirrors codex-rs bind_server: try the default port, and on bind failure
+  // (EADDRINUSE, or Windows winnat EACCES) retry the fallback port. Both are
+  // on the provider redirect allow-list in the same IP-literal form, and the
+  // token exchange echoes the redirect_uri that was actually authorized.
+  let lastError: unknown
+  for (const port of [OAUTH_PORT, OAUTH_FALLBACK_PORT]) {
+    const server = createServer((req, res) => {
+      const url = new URL(req.url || "/", oauthRedirectUri)
 
-    if (url.pathname === "/auth/callback") {
-      const code = url.searchParams.get("code")
-      const state = url.searchParams.get("state")
-      const error = url.searchParams.get("error")
-      const errorDescription = url.searchParams.get("error_description")
+      if (url.pathname === "/auth/callback") {
+        const code = url.searchParams.get("code")
+        const state = url.searchParams.get("state")
+        const error = url.searchParams.get("error")
+        const errorDescription = url.searchParams.get("error_description")
 
-      if (!pendingOAuth || state !== pendingOAuth.state) {
-        const errorMsg = "Invalid state - potential CSRF attack"
-        res.writeHead(400, { "Content-Type": "text/html" })
-        res.end(HTML_ERROR(errorMsg))
-        return
-      }
+        if (!pendingOAuth || state !== pendingOAuth.state) {
+          const errorMsg = "Invalid state - potential CSRF attack"
+          res.writeHead(400, { "Content-Type": "text/html" })
+          res.end(HTML_ERROR(errorMsg))
+          return
+        }
 
-      if (error) {
-        const errorMsg = errorDescription || error
-        pendingOAuth.reject(new Error(errorMsg))
+        if (error) {
+          const errorMsg = errorDescription || error
+          pendingOAuth.reject(new Error(errorMsg))
+          pendingOAuth = undefined
+          res.writeHead(200, { "Content-Type": "text/html" })
+          res.end(HTML_ERROR(errorMsg))
+          return
+        }
+
+        if (!code) {
+          const errorMsg = "Missing authorization code"
+          pendingOAuth.reject(new Error(errorMsg))
+          pendingOAuth = undefined
+          res.writeHead(400, { "Content-Type": "text/html" })
+          res.end(HTML_ERROR(errorMsg))
+          return
+        }
+
+        const current = pendingOAuth
         pendingOAuth = undefined
+
+        exchangeCodeForTokens(code, current.redirectUri, current.pkce)
+          .then((tokens) => current.resolve(tokens))
+          .catch((err) => current.reject(err))
+
         res.writeHead(200, { "Content-Type": "text/html" })
-        res.end(HTML_ERROR(errorMsg))
+        res.end(HTML_SUCCESS)
         return
       }
 
-      if (!code) {
-        const errorMsg = "Missing authorization code"
-        pendingOAuth.reject(new Error(errorMsg))
+      if (url.pathname === "/cancel") {
+        pendingOAuth?.reject(new Error("Login cancelled"))
         pendingOAuth = undefined
-        res.writeHead(400, { "Content-Type": "text/html" })
-        res.end(HTML_ERROR(errorMsg))
+        res.writeHead(200)
+        res.end("Login cancelled")
         return
       }
 
-      const current = pendingOAuth
-      pendingOAuth = undefined
-
-      exchangeCodeForTokens(code, REDIRECT_URI, current.pkce)
-        .then((tokens) => current.resolve(tokens))
-        .catch((err) => current.reject(err))
-
-      res.writeHead(200, { "Content-Type": "text/html" })
-      res.end(HTML_SUCCESS)
-      return
-    }
-
-    if (url.pathname === "/cancel") {
-      pendingOAuth?.reject(new Error("Login cancelled"))
-      pendingOAuth = undefined
-      res.writeHead(200)
-      res.end("Login cancelled")
-      return
-    }
-
-    res.writeHead(404)
-    res.end("Not found")
-  })
-
-  await new Promise<void>((resolve, reject) => {
-    // The redirect URI is loopback-only (http://127.0.0.1:<port>...). Binding
-    // without a host listens on all interfaces, exposing the callback endpoint
-    // to the network. Pin it to loopback (mirrors mcp/oauth-callback.ts).
-    server.listen(OAUTH_PORT, "127.0.0.1", () => {
-      log.info("codex oauth server started", { port: OAUTH_PORT })
-      resolve()
+      res.writeHead(404)
+      res.end("Not found")
     })
-    server.on("error", reject)
-  }).catch((error) => {
-    // If listen() fails, don't leave a stale reference — a retry would
-    // otherwise skip re-creating the server.
-    oauthServer = undefined
-    throw error
-  })
 
-  oauthServer = server
+    try {
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject)
+        server.listen(port, "127.0.0.1", () => {
+          resolve()
+        })
+      })
+    } catch (error) {
+      // Close the failed server before retrying the next port.
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+      lastError = error
+      continue
+    }
+
+    oauthServer = server
+    oauthPort = port
+    oauthRedirectUri = `http://127.0.0.1:${port}/auth/callback`
+    log.info("codex oauth server started", { port })
+    return
+  }
+  // All ports failed: oauthServer was never assigned, so startOAuthServer's
+  // catch clears the in-flight reference and a retry can start fresh.
+  throw lastError
 }
 
 export function stopOAuthServer() {
@@ -382,7 +411,7 @@ export function stopOAuthServer() {
   oauthServerStart = undefined
 }
 
-export function waitForOAuthCallback(pkce: PkceCodes, state: string): Promise<TokenResponse> {
+export function waitForOAuthCallback(pkce: PkceCodes, state: string, redirectUri: string): Promise<TokenResponse> {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(
       () => {
@@ -403,6 +432,7 @@ export function waitForOAuthCallback(pkce: PkceCodes, state: string): Promise<To
     pendingOAuth = {
       pkce,
       state,
+      redirectUri,
       resolve: (tokens) => {
         clearTimeout(timeout)
         resolve(tokens)
@@ -548,7 +578,7 @@ export async function CodexAuthPlugin(input: PluginInput): Promise<Hooks> {
             const state = generateState()
             const authUrl = buildAuthorizeUrl(redirectUri, pkce, state)
 
-            const callbackPromise = waitForOAuthCallback(pkce, state)
+            const callbackPromise = waitForOAuthCallback(pkce, state, redirectUri)
 
             return {
               url: authUrl,
