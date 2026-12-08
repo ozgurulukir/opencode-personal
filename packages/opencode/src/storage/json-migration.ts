@@ -113,7 +113,10 @@ export async function run(db: SQLiteBunDatabase<any, any> | NodeSQLiteDatabase<a
       db.insert(table).values(values).onConflictDoNothing().run()
       db.run("RELEASE SAVEPOINT migration_batch")
       return values.length
-    } catch {
+    } catch (batchErr) {
+      // Record why the batch fell back to per-row inserts — if the rows fail
+      // for the same reason, this is the only place the root cause appears.
+      errs.push(`failed to migrate ${label} batch: ${batchErr}`)
       db.run("ROLLBACK TO SAVEPOINT migration_batch")
       db.run("RELEASE SAVEPOINT migration_batch")
       let inserted = 0

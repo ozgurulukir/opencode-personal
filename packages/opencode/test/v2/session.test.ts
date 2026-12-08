@@ -1917,5 +1917,28 @@ describe("v2.session.error-path", () => {
         expect(user?.metadata?.opencodeLegacyMessageID).toBeUndefined()
       }),
     )
+
+    it.instance("message reads skip an undecodable row instead of failing", () =>
+      Effect.gen(function* () {
+        const session = yield* SessionV2.Service
+        const info = yield* session.create({ agent: "build" })
+        yield* session.prompt({ sessionID: info.id, prompt: { text: "before corruption" } })
+        const corrupt: typeof SessionMessageTable.$inferInsert = {
+          id: SessionMessage.ID.make(`msg_corrupt_${Date.now()}`),
+          session_id: info.id,
+          type: "user",
+          // Deliberately undecodable payload — the projector contract is
+          // fail-open: one bad row must not poison the whole read.
+          data: { corrupt: true } as unknown as typeof SessionMessageTable.$inferInsert["data"],
+        }
+        Database.use((db) => db.insert(SessionMessageTable).values(corrupt).run())
+
+        const messages = yield* session.messages({ sessionID: info.id, order: "asc" })
+        // The corrupt row is skipped; the projected user and assistant rows
+        // from the stub prompt still come through.
+        expect(messages.filter((m) => m.type === "user")).toHaveLength(1)
+        expect(messages.some((m) => m.type === "assistant")).toBe(true)
+      }),
+    )
   })
 })

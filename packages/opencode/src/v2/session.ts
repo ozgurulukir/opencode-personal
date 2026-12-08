@@ -330,6 +330,18 @@ export const layer = Layer.effect(
       })
     }
 
+    // Mirrors the projector contract (session/projectors-next.ts): a single
+    // undecodable row (legacy shape, corruption) must not poison the whole
+    // history read for the session — skip it with a warning naming the row.
+    const decodeQuietly = (row: typeof SessionMessageTable.$inferSelect, defaults: LegacyMessageDefaults) => {
+      try {
+        return decode(row, defaults)
+      } catch (error) {
+        log.warn("skipping undecodable session message row", { id: row.id, type: row.type, error })
+        return undefined
+      }
+    }
+
     // Bounded latest-per-type read for the prompt/command/subagent paths.
     // `messages()` decodes the entire history only so callers can findLast() the
     // newest of each type; a per-type DESC LIMIT 1 avoids that full-history
@@ -349,7 +361,7 @@ export const layer = Layer.effect(
         ),
       )
       const defaults = legacyMessageDefaults(sessionID)
-      const decoded = rows.map((row) => decode(row, defaults))
+      const decoded = rows.map((row) => decodeQuietly(row, defaults)).filter((m) => m !== undefined)
       return {
         user: decoded.findLast((m): m is SessionMessage.User => m.type === "user"),
         assistant: decoded.findLast((m): m is SessionMessage.Assistant => m.type === "assistant"),
@@ -634,7 +646,9 @@ export const layer = Layer.effect(
         }
 
         const defaults = legacyMessageDefaults(input.sessionID)
-        return (direction === "previous" ? kept.toReversed() : kept).map((row) => decode(row, defaults))
+        return (direction === "previous" ? kept.toReversed() : kept)
+          .map((row) => decodeQuietly(row, defaults))
+          .filter((m) => m !== undefined)
       }),
       context: Effect.fn("V2Session.context")(function* (sessionID) {
         const rows = Database.use((db) => {
@@ -659,7 +673,7 @@ export const layer = Layer.effect(
             .all()
         })
         const defaults = legacyMessageDefaults(sessionID)
-        return rows.map((row) => decode(row, defaults))
+        return rows.map((row) => decodeQuietly(row, defaults)).filter((m) => m !== undefined)
       }),
       prompt: Effect.fn("V2Session.prompt")(function* (input) {
         // Delegates to the shared prompt engine, which owns the agent loop and

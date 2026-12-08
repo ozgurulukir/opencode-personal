@@ -260,6 +260,35 @@ describe("JSON to SQLite migration", () => {
     expect(parts[0].id).toBe(PartID.make("prt_testabc123"))
   })
 
+  test("records the batch failure reason when rows fall back to per-row inserts", async () => {
+    await writeProject(storageDir, {
+      id: "proj_test123abc",
+      worktree: "/",
+      time: { created: Date.now(), updated: Date.now() },
+      sandboxes: [],
+    })
+    await writeSession(storageDir, "proj_test123abc", { ...fixtures.session })
+    await Bun.write(
+      path.join(storageDir, "message", "ses_test456def", "msg_good.json"),
+      JSON.stringify({ ...fixtures.message }),
+    )
+    // An unbindable time value fails the whole batch; the per-row fallback
+    // must then skip only this row — and both reasons must reach stats.errors.
+    await Bun.write(
+      path.join(storageDir, "message", "ses_test456def", "msg_bad_time.json"),
+      JSON.stringify({
+        ...fixtures.message,
+        time: { created: { unserializable: true }, updated: 1700000000000 },
+      }),
+    )
+
+    const stats = await JsonMigration.run(db)
+
+    expect(stats?.messages).toBe(1)
+    expect(stats?.errors.some((e) => e.includes("failed to migrate message batch:"))).toBe(true)
+    expect(stats?.errors.some((e) => e.includes("failed to migrate message row:"))).toBe(true)
+  })
+
   test("migrates legacy parts without ids in body", async () => {
     await writeProject(storageDir, {
       id: "proj_test123abc",
@@ -889,7 +918,9 @@ describe("JSON to SQLite migration", () => {
 
     const stats = await JsonMigration.run(db)
     expect(stats?.projects).toBe(2)
-    expect(stats?.errors.length).toBe(1)
+    // The batch-level reason and the bad row's own reason are both recorded.
+    expect(stats?.errors.length).toBe(2)
+    expect(stats?.errors.some((e) => e.includes("failed to migrate project batch:"))).toBe(true)
     const ids = db
       .select({ id: ProjectTable.id })
       .from(ProjectTable)
