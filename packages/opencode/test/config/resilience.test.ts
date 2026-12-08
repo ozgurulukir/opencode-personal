@@ -55,6 +55,20 @@ const dispose = async () => {
   await InstanceRuntime.disposeAllInstances()
 }
 
+/** Bind port 0 on loopback, read the assigned port, and release it. */
+const freeLoopbackPort = async (): Promise<number> => {
+  const { createServer } = await import("node:http")
+  const server = createServer(() => {})
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject)
+    server.listen(0, "127.0.0.1", resolve)
+  })
+  const address = server.address()
+  const port = typeof address === "object" && address ? address.port : 0
+  await new Promise<void>((resolve) => server.close(() => resolve()))
+  return port
+}
+
 /**
  * The default filesystem with rename rigged to die, simulating a crash between
  * the tmp write and the atomic rename. Layer.build yields a Context, so the
@@ -199,6 +213,101 @@ test("an unsafe well-known URL is rejected before its token reaches process.env"
     })
   } finally {
     delete process.env[key]
+    await dispose()
+  }
+})
+
+test("a failing well-known provider leaves no token behind in process.env", async () => {
+  const key = "OPENCODE_WELLKNOWN_FAILED_TOKEN_TEST"
+  const originalFetch = globalThis.fetch
+  // Loopback literal URL: validation passes deterministically (no DNS lookup
+  // with allowLocalhost), so the env write reliably precedes the fetch that
+  // fails — the skip path must delete the key this entry introduced.
+  const port = await freeLoopbackPort()
+  const wellKnownUrl = `http://127.0.0.1:${port}`
+  const mocked = mock((url: string | URL | Request) => {
+    const urlStr = url instanceof Request ? url.url : url instanceof URL ? url.href : url
+    if (urlStr === `${wellKnownUrl}/.well-known/opencode`) {
+      return Promise.reject(new TypeError("fetch failed"))
+    }
+    return originalFetch(url)
+  }) as unknown as typeof fetch
+  globalThis.fetch = mocked
+
+  delete process.env[key]
+  try {
+    await using tmp = await tmpdir({ git: true })
+    await WithInstance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        await Effect.runPromise(
+          Config.Service.use((svc) => svc.get()).pipe(
+            Effect.scoped,
+            Effect.provide(
+              authLayer({
+                [wellKnownUrl]: new Auth.WellKnown({
+                  type: "wellknown",
+                  key,
+                  token: "must-not-leak",
+                }),
+              }),
+            ),
+          ),
+        )
+        expect(process.env[key]).toBeUndefined()
+      },
+    })
+  } finally {
+    globalThis.fetch = originalFetch
+    delete process.env[key]
+    await dispose()
+  }
+})
+
+test("a failing well-known provider restores a pre-existing env value", async () => {
+  const key = "OPENCODE_WELLKNOWN_RESTORE_TOKEN_TEST"
+  const originalFetch = globalThis.fetch
+  const port = await freeLoopbackPort()
+  const wellKnownUrl = `http://127.0.0.1:${port}`
+  const mocked = mock((url: string | URL | Request) => {
+    const urlStr = url instanceof Request ? url.url : url instanceof URL ? url.href : url
+    if (urlStr === `${wellKnownUrl}/.well-known/opencode`) {
+      return Promise.reject(new TypeError("fetch failed"))
+    }
+    return originalFetch(url)
+  }) as unknown as typeof fetch
+  globalThis.fetch = mocked
+
+  // A user-provided value must come back; the provider token must not replace
+  // it on the skip path.
+  const prev = process.env[key]
+  process.env[key] = "user-provided"
+  try {
+    await using tmp = await tmpdir({ git: true })
+    await WithInstance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        await Effect.runPromise(
+          Config.Service.use((svc) => svc.get()).pipe(
+            Effect.scoped,
+            Effect.provide(
+              authLayer({
+                [wellKnownUrl]: new Auth.WellKnown({
+                  type: "wellknown",
+                  key,
+                  token: "must-not-leak",
+                }),
+              }),
+            ),
+          ),
+        )
+        expect(process.env[key]).toBe("user-provided")
+      },
+    })
+  } finally {
+    globalThis.fetch = originalFetch
+    if (prev === undefined) delete process.env[key]
+    else process.env[key] = prev
     await dispose()
   }
 })
