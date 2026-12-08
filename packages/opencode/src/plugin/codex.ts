@@ -27,6 +27,9 @@ export const OAUTH_FALLBACK_PORT = 1457
 // IPv4-only bind via a name that resolves to ::1.
 const REDIRECT_URI = `http://127.0.0.1:${OAUTH_PORT}/auth/callback`
 const OAUTH_POLLING_SAFETY_MARGIN_MS = 3000
+// Matches the browser-flow waitForOAuthCallback timeout: an abandoned device
+// flow must terminate instead of polling the token endpoint forever.
+const OAUTH_DEVICE_FLOW_TIMEOUT_MS = 5 * 60 * 1000
 const ALLOWED_MODELS = new Set([
   "gpt-5.5",
   "gpt-5.2",
@@ -646,6 +649,11 @@ export async function CodexAuthPlugin(input: PluginInput): Promise<Hooks> {
               instructions: `Enter code: ${deviceData.user_code}`,
               method: "auto" as const,
               async callback() {
+                // The browser flow's callback has a 5-minute timeout; the
+                // headless poll loop needs the same bound — an abandoned
+                // device flow (or a path that keeps answering 403/404) would
+                // otherwise poll forever.
+                const deadline = Date.now() + OAUTH_DEVICE_FLOW_TIMEOUT_MS
                 while (true) {
                   const response = await fetch(`${ISSUER}/api/accounts/deviceauth/token`, {
                     method: "POST",
@@ -693,6 +701,10 @@ export async function CodexAuthPlugin(input: PluginInput): Promise<Hooks> {
                   }
 
                   if (response.status !== 403 && response.status !== 404) {
+                    return { type: "failed" as const }
+                  }
+
+                  if (Date.now() >= deadline) {
                     return { type: "failed" as const }
                   }
 

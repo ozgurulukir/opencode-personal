@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, jest, test } from "bun:test"
+import type { PluginInput } from "@opencode-ai/plugin"
 import {
   parseJwtClaims,
   extractAccountIdFromClaims,
@@ -6,6 +7,7 @@ import {
   waitForOAuthCallback,
   startOAuthServer,
   stopOAuthServer,
+  CodexAuthPlugin,
   OAUTH_PORT,
   OAUTH_FALLBACK_PORT,
   type IdTokenClaims,
@@ -334,6 +336,54 @@ describe("startOAuthServer", () => {
       stopOAuthServer()
       await new Promise<void>((resolve) => blocker.close(() => resolve()))
       await new Promise<void>((resolve) => setTimeout(resolve, 50))
+    }
+  })
+})
+
+describe("headless device flow deadline", () => {
+  test("returns failed after the deadline instead of polling forever", async () => {
+    const originalFetch = globalThis.fetch
+    const originalNow = Date.now
+    let tokenPolls = 0
+    // The clock advances 400s per call: the first call sets the deadline
+    // (now + 5min), the next call (after the 403) is already past it — no
+    // real polling sleep ever runs.
+    let ticks = 0
+    const now = 1_000_000
+    const usercode = {
+      ok: true,
+      status: 200,
+      json: async () => ({ device_auth_id: "d1", user_code: "USER-CODE", interval: "5" }),
+    }
+    const mocked = jest.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      if (url.includes("/api/accounts/deviceauth/usercode")) return usercode as unknown as Response
+      if (url.includes("/api/accounts/deviceauth/token")) {
+        tokenPolls++
+        return { ok: false, status: 403, json: async () => ({}) } as unknown as Response
+      }
+      throw new Error(`unexpected fetch: ${url}`)
+    })
+    // jest.fn's call signature doesn't structurally match fetch's overloaded
+    // form; the runtime contract (url + optional init) is what the code uses.
+    globalThis.fetch = mocked as unknown as typeof fetch
+    // Already past the deadline on the second call: the loop must exit after
+    // the first 403 instead of sleeping and polling forever.
+    Date.now = () => now + ticks++ * 400_000
+
+    try {
+      const hooks = await CodexAuthPlugin({} as unknown as Parameters<typeof CodexAuthPlugin>[0])
+      const headless = hooks.auth?.methods?.find((m) => m.label === "ChatGPT Pro/Plus (headless)")
+      expect(headless).toBeDefined()
+      // The SDK Hooks type marks authorize/callback optional; the codex
+      // plugin always provides both on its oauth methods.
+      const flow = (await headless!.authorize!()) as { callback: () => Promise<{ type: string }> }
+      const result = await flow.callback()
+      expect(result).toEqual({ type: "failed" })
+      expect(tokenPolls).toBe(1)
+    } finally {
+      globalThis.fetch = originalFetch
+      Date.now = originalNow
     }
   })
 })

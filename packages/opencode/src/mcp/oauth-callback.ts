@@ -1,4 +1,3 @@
-import { createConnection } from "net"
 import { createServer } from "http"
 import * as Log from "@opencode-ai/core/util/log"
 import { OAUTH_CALLBACK_PORT, OAUTH_CALLBACK_PATH, parseRedirectUri } from "./oauth-provider"
@@ -153,31 +152,69 @@ export async function ensureRunning(redirectUri?: string): Promise<void> {
 
   if (server) return
 
+  // In-flight creation of the callback server: concurrent ensureRunning()
+  // calls reuse the same listen() instead of racing it. Without this, the
+  // loser's EADDRINUSE catch cleared the module reference AFTER the winner
+  // assigned it, so stop() no-op'd, the listener leaked, and subsequent
+  // logins kept failing until process restart (mirrors plugin/codex.ts).
+  if (!ensureRunningStart) {
+    const start = startListening(port, path)
+    // Clear on settle — success OR failure — so the next ensureRunning()
+    // re-evaluates `server` instead of reusing a resolved start promise:
+    // the EADDRINUSE path resolves with no server (another instance owns
+    // the port), and a later call must retry the listen.
+    ensureRunningStart = start.finally(() => {
+      ensureRunningStart = undefined
+    })
+  }
+  return ensureRunningStart
+}
+
+// Promise shared by concurrent ensureRunning() callers while the listen is
+// still in flight; cleared on failure and by post-listen error hygiene.
+let ensureRunningStart: Promise<void> | undefined
+
+async function startListening(port: number, path: string): Promise<void> {
   currentPort = port
   currentPath = path
 
   // Try to listen directly instead of checking port first (avoids TOCTOU race).
   // If the port is already in use, another opencode instance is handling callbacks.
-  server = createServer(handleRequest)
+  const candidate = createServer(handleRequest)
   try {
     await new Promise<void>((resolve, reject) => {
       // The redirect URI is loopback-only (http://127.0.0.1:<port>...). Binding
       // without a host listens on 0.0.0.0, exposing the callback endpoint to the
       // network. Pin it to loopback.
-      server!.listen(currentPort, "127.0.0.1", () => {
-        log.info("oauth callback server started", { port: currentPort, path: currentPath })
+      candidate.listen(port, "127.0.0.1", () => {
+        log.info("oauth callback server started", { port, path })
         resolve()
       })
-      server!.once("error", reject)
+      candidate.once("error", reject)
     })
-  } catch (error: any) {
-    server = undefined
-    if (error?.code === "EADDRINUSE") {
-      log.info("oauth callback port already in use by another instance", { port: currentPort })
+  } catch (error) {
+    // Close the failed server so a half-open listener doesn't hold the port.
+    await new Promise<void>((resolve) => candidate.close(() => resolve()))
+    if ((error as { code?: string }).code === "EADDRINUSE") {
+      log.info("oauth callback port already in use by another instance", { port })
       return
     }
     throw error
   }
+
+  // A rare post-listen server error must not leave a dead listener referenced
+  // by `server` (isRunning() would early-true and ensureRunning() would
+  // early-return it forever) — clear the state so the next start re-creates it.
+  candidate.removeAllListeners("error")
+  candidate.on("error", (error) => {
+    log.error("oauth callback server error", { error: String(error) })
+    if (server === candidate) {
+      server = undefined
+      ensureRunningStart = undefined
+    }
+  })
+
+  server = candidate
 }
 
 export function waitForCallback(oauthState: string, mcpName?: string): Promise<string> {
@@ -208,23 +245,11 @@ export function cancelPending(mcpName: string): void {
   }
 }
 
-export async function isPortInUse(port: number = OAUTH_CALLBACK_PORT): Promise<boolean> {
-  return new Promise((resolve) => {
-    const socket = createConnection(port, "127.0.0.1")
-    socket.on("connect", () => {
-      socket.destroy()
-      resolve(true)
-    })
-    socket.on("error", () => {
-      resolve(false)
-    })
-  })
-}
-
 export async function stop(): Promise<void> {
   if (server) {
     await new Promise<void>((resolve) => server!.close(() => resolve()))
     server = undefined
+    ensureRunningStart = undefined
     log.info("oauth callback server stopped")
   }
 

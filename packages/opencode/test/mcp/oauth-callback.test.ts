@@ -1,4 +1,5 @@
 import { test, expect, describe, afterEach, beforeEach } from "bun:test"
+import { createServer as createTcpServer } from "net"
 import * as Log from "@opencode-ai/core/util/log"
 import { McpOAuthCallback } from "../../src/mcp/oauth-callback"
 import { escapeHtml } from "../../src/util/escape-html"
@@ -38,6 +39,39 @@ describe("McpOAuthCallback.ensureRunning", () => {
 
   test("starts server with custom redirectUri port and path", async () => {
     await McpOAuthCallback.ensureRunning("http://127.0.0.1:18000/custom/callback")
+    expect(McpOAuthCallback.isRunning()).toBe(true)
+  })
+
+  test("reuses one in-flight listen across concurrent calls and releases the port on stop", async () => {
+    await Promise.all([
+      McpOAuthCallback.ensureRunning("http://127.0.0.1:18002/a/callback"),
+      McpOAuthCallback.ensureRunning("http://127.0.0.1:18002/a/callback"),
+    ])
+    expect(McpOAuthCallback.isRunning()).toBe(true)
+    await McpOAuthCallback.stop()
+    expect(McpOAuthCallback.isRunning()).toBe(false)
+    // Port must be free again after stop().
+    const free = await new Promise<boolean>((resolve) => {
+      const probe = createTcpServer().listen(18002, "127.0.0.1", () => {
+        probe.close(() => resolve(true))
+      })
+      probe.on("error", () => resolve(false))
+    })
+    expect(free).toBe(true)
+  })
+
+  test("treats an occupied port as handled by another instance, then retries the listen", async () => {
+    const occupant = createTcpServer()
+    await new Promise<void>((resolve) => occupant.listen(18004, "127.0.0.1", resolve))
+    try {
+      await McpOAuthCallback.ensureRunning("http://127.0.0.1:18004/a/callback")
+      expect(McpOAuthCallback.isRunning()).toBe(false)
+    } finally {
+      await new Promise<void>((resolve) => occupant.close(() => resolve()))
+    }
+    // After the no-server resolve, a later call must retry the listen
+    // instead of reusing the settled start promise.
+    await McpOAuthCallback.ensureRunning("http://127.0.0.1:18005/a/callback")
     expect(McpOAuthCallback.isRunning()).toBe(true)
   })
 })
