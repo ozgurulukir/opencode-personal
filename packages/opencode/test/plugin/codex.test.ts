@@ -222,21 +222,29 @@ describe("startOAuthServer", () => {
     const { createServer } = await import("node:http")
     const ports = [OAUTH_PORT, OAUTH_FALLBACK_PORT]
     const blockers = ports.map(() => createServer(() => {}))
-    await Promise.all(
-      blockers.map(
-        (blocker, index) =>
-          new Promise<void>((resolve, reject) => {
-            // Reject on error so a port already taken by the environment fails
-            // the test immediately instead of waiting on Bun's timeout.
-            blocker.once("error", reject)
-            blocker.listen(ports[index], "127.0.0.1", resolve)
-          }),
-      ),
-    )
+    const closeBlockers = () =>
+      Promise.all(blockers.map((blocker) => new Promise<void>((resolve) => blocker.close(() => resolve()))))
+    // Close whichever blockers did bind even if setup fails mid-way (e.g. the
+    // fallback port already taken by the environment) — a stray 1455 listener
+    // would otherwise break the following tests in this file.
+    try {
+      await Promise.all(
+        blockers.map(
+          (blocker, index) =>
+            new Promise<void>((resolve, reject) => {
+              // Reject on error so a port already taken by the environment fails
+              // the test immediately instead of waiting on Bun's timeout.
+              blocker.once("error", reject)
+              blocker.listen(ports[index], "127.0.0.1", resolve)
+            }),
+        ),
+      )
 
-    await expect(startOAuthServer()).rejects.toThrow()
+      await expect(startOAuthServer()).rejects.toThrow()
+    } finally {
+      await closeBlockers()
+    }
     stopOAuthServer()
-    await Promise.all(blockers.map((blocker) => new Promise<void>((resolve) => blocker.close(() => resolve()))))
     await startOAuthServer() // must recover on retry
     stopOAuthServer()
     await new Promise<void>((resolve) => setTimeout(resolve, 50))
@@ -302,8 +310,10 @@ describe("startOAuthServer", () => {
         )
       }
       return originalFetch(input, init)
-    }) as unknown as typeof fetch
-    globalThis.fetch = mocked
+    })
+    // jest.fn's call signature doesn't structurally match fetch's overloaded
+    // form; the runtime contract (url + optional init) is what the code uses.
+    globalThis.fetch = mocked as unknown as typeof fetch
 
     try {
       const { port } = await startOAuthServer()

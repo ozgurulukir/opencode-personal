@@ -382,8 +382,11 @@ async function createAndListen(): Promise<void> {
         })
       })
     } catch (error) {
-      // Close the failed server before retrying the next port.
+      // Close the failed server before retrying the next port, and say why:
+      // without this the Windows winnat scenario this fallback exists for
+      // would surface only as the second attempt's error.
       await new Promise<void>((resolve) => server.close(() => resolve()))
+      log.warn("codex oauth callback port unavailable", { port, error: String(error) })
       lastError = error
       continue
     }
@@ -421,6 +424,11 @@ export function stopOAuthServer() {
   // A resolved in-flight promise must not short-circuit the next start after
   // the server was deliberately stopped.
   oauthServerStart = undefined
+  // The module state describes the live server; without a live server it
+  // must go back to the defaults so a stale port/URI pair from a previous
+  // session can never leak into a future start.
+  oauthPort = OAUTH_PORT
+  oauthRedirectUri = REDIRECT_URI
 }
 
 export function waitForOAuthCallback(pkce: PkceCodes, state: string, redirectUri: string): Promise<TokenResponse> {
