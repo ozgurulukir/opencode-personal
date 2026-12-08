@@ -113,9 +113,11 @@ test("an offline well-known provider is skipped and config stays usable", async 
   // hostname would fail the SSRF pre-check before fetch and exercise a
   // different skip path than the one this test names.
   const wellKnownUrl = `http://127.0.0.1:${await freeLoopbackPort()}`
+  let reached = false
   const mocked = mock((url: string | URL | Request) => {
     const urlStr = url instanceof Request ? url.url : url instanceof URL ? url.href : url
     if (urlStr === `${wellKnownUrl}/.well-known/opencode`) {
+      reached = true
       // Network-level failure: host unreachable.
       return Promise.reject(new TypeError("fetch failed"))
     }
@@ -142,6 +144,9 @@ test("an offline well-known provider is skipped and config stays usable", async 
             ),
           ),
         )
+        // The entry actually reached its mocked fetch: a fallthrough to
+        // originalFetch would fail identically but exercise no mock.
+        expect(reached).toBe(true)
         expect(config.username).toBeDefined()
       },
     })

@@ -718,10 +718,12 @@ export const layer = Layer.effect(
             // malformed remote payload) must not fail the whole config load:
             // catch everything (Effect.promise throws surface as defects, not
             // typed failures) and skip the failing entry.
-            // The entry writes value.token into process.env below (needed for
-            // remote-config header substitution), so a skip after that write
-            // must undo it: drop the key this entry introduced, or restore the
-            // value a user (or an earlier well-known entry) had set.
+            // The entry publishes value.token into process.env below
+            // (pre-existing behavior; consumed downstream — header substitution
+            // resolves from a scoped map, not process.env), so a skip after
+            // that write must undo it: drop the key this entry introduced, or
+            // restore the value a user (or an earlier well-known entry) had
+            // set.
             const setsEnv = /^[A-Z_][A-Z0-9_]*$/.test(value.key) && !UNSAFE_ENV_KEYS.has(value.key)
             const priorEnvValue = setsEnv ? process.env[value.key] : undefined
             const exit = yield* Effect.exit(
