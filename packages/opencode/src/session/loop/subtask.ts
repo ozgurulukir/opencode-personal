@@ -7,7 +7,6 @@
 // InstanceState.context resolves from the layer context.
 import { Cause, DateTime, Effect } from "effect"
 import { ulid } from "ulid"
-import { NamedError } from "@opencode-ai/core/util/error"
 import * as Log from "@opencode-ai/core/util/log"
 import { Provider } from "@/provider/provider"
 import { Bus } from "@/bus"
@@ -21,6 +20,7 @@ import { Session } from "../session"
 import { MessageV2 } from "../message-v2"
 import { SessionID, MessageID, PartID } from "../schema"
 import { getModel } from "./model"
+import { requireAgent } from "./require-agent"
 import { SyncEvent } from "@/sync"
 import { SessionEvent } from "@/v2/session-event"
 import { Modelv2 } from "@/v2/model"
@@ -136,14 +136,7 @@ export const handleSubtask = Effect.fn("SessionPrompt.handleSubtask")(function* 
   // Child session permissions are derived separately inside TaskTool via `resolveParentAgent`
   // (which applies FALLBACK_DENY including `task: * -> deny` if the parent agent is missing).
   const parentAgent = yield* deps.agents.get(lastUser.agent)
-  const taskAgent = yield* deps.agents.get(task.agent)
-  if (!taskAgent) {
-    const available = (yield* deps.agents.list()).filter((a) => !a.hidden).map((a) => a.name)
-    const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
-    const error = new NamedError.Unknown({ message: `Agent not found: "${task.agent}".${hint}` })
-    yield* deps.bus.publish(Session.Event.Error, { sessionID, error: error.toObject() })
-    throw error
-  }
+  const taskAgent = yield* requireAgent(deps, task.agent, sessionID)
 
   const parentRuleset = Permission.merge(parentAgent?.permission ?? [], session.permission ?? [])
 

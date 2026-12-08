@@ -16,7 +16,6 @@ import { Config } from "@/config/config"
 import { Plugin } from "@/plugin"
 import { Agent } from "@/agent/agent"
 import { Provider } from "@/provider/provider"
-import { NamedError } from "@opencode-ai/core/util/error"
 import { SyncEvent } from "@/sync"
 import { SessionEvent } from "@/v2/session-event"
 import { InstanceState } from "@/effect/instance-state"
@@ -26,6 +25,7 @@ import { Session } from "../session"
 import { SessionRevert } from "../revert"
 import { ShellID } from "@/tool/shell/id"
 import { currentModel } from "./model"
+import { requireAgent } from "./require-agent"
 import type { ShellInput } from "../prompt"
 import { createClientTerminal, releaseClientTerminal, terminateClientTerminal } from "@/acp/terminal-backend"
 import { errorMessage } from "@/util/error"
@@ -56,14 +56,7 @@ export const shellImpl = Effect.fn("SessionPrompt.shellImpl")(function* (
         if (session.revert) {
           yield* deps.revert.cleanup(session)
         }
-        const agent = yield* deps.agents.get(input.agent)
-        if (!agent) {
-          const available = (yield* deps.agents.list()).filter((a) => !a.hidden).map((a) => a.name)
-          const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
-          const error = new NamedError.Unknown({ message: `Agent not found: "${input.agent}".${hint}` })
-          yield* deps.bus.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
-          throw error
-        }
+        const agent = yield* requireAgent(deps, input.agent, input.sessionID)
         const model =
           input.model ??
           agent.model ??
