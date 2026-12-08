@@ -734,7 +734,7 @@ export const layer = Layer.effect(
                 yield* Effect.promise(() =>
                   validateFetchTarget(url, "well-known auth provider URL", { allowLocalhost: true }),
                 )
-                if (/^[A-Z_][A-Z0-9_]*$/.test(value.key) && !UNSAFE_ENV_KEYS.has(value.key)) {
+                if (setsEnv) {
                   process.env[value.key] = value.token
                 } else {
                   log.warn("ignoring unsafe well-known env key", { key: value.key })

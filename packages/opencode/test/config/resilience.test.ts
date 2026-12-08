@@ -108,9 +108,14 @@ function authLayer(auth: Record<string, Auth.Info>) {
 
 test("an offline well-known provider is skipped and config stays usable", async () => {
   const originalFetch = globalThis.fetch
+  // Loopback literal URL so the entry passes validateFetchTarget (no DNS
+  // lookup) and the mocked fetch below is actually reached — a non-resolving
+  // hostname would fail the SSRF pre-check before fetch and exercise a
+  // different skip path than the one this test names.
+  const wellKnownUrl = `http://127.0.0.1:${await freeLoopbackPort()}`
   const mocked = mock((url: string | URL | Request) => {
     const urlStr = url instanceof Request ? url.url : url instanceof URL ? url.href : url
-    if (urlStr.includes(".well-known/opencode")) {
+    if (urlStr === `${wellKnownUrl}/.well-known/opencode`) {
       // Network-level failure: host unreachable.
       return Promise.reject(new TypeError("fetch failed"))
     }
@@ -128,7 +133,7 @@ test("an offline well-known provider is skipped and config stays usable", async 
             Effect.scoped,
             Effect.provide(
               authLayer({
-                "https://offline.example.com": new Auth.WellKnown({
+                [wellKnownUrl]: new Auth.WellKnown({
                   type: "wellknown",
                   key: "TEST_TOKEN",
                   token: "test-token",
@@ -148,9 +153,15 @@ test("an offline well-known provider is skipped and config stays usable", async 
 
 test("a well-known provider serving malformed JSON is skipped and config stays usable", async () => {
   const originalFetch = globalThis.fetch
+  // Loopback literal URL so the entry passes validateFetchTarget and the
+  // mocked response below is actually served (a non-resolving hostname would
+  // fail the SSRF pre-check first and the garbage JSON would never be seen).
+  const wellKnownUrl = `http://127.0.0.1:${await freeLoopbackPort()}`
+  let served = false
   const mocked = mock((url: string | URL | Request) => {
     const urlStr = url instanceof Request ? url.url : url instanceof URL ? url.href : url
-    if (urlStr.includes(".well-known/opencode")) {
+    if (urlStr === `${wellKnownUrl}/.well-known/opencode`) {
+      served = true
       return Promise.resolve(new Response("<<< not json >>>", { status: 200 }))
     }
     return originalFetch(url)
@@ -167,7 +178,7 @@ test("a well-known provider serving malformed JSON is skipped and config stays u
             Effect.scoped,
             Effect.provide(
               authLayer({
-                "https://garbage.example.com": new Auth.WellKnown({
+                [wellKnownUrl]: new Auth.WellKnown({
                   type: "wellknown",
                   key: "TEST_TOKEN",
                   token: "test-token",
@@ -176,6 +187,7 @@ test("a well-known provider serving malformed JSON is skipped and config stays u
             ),
           ),
         )
+        expect(served).toBe(true)
         expect(config.username).toBeDefined()
       },
     })
@@ -225,9 +237,11 @@ test("a failing well-known provider leaves no token behind in process.env", asyn
   // fails — the skip path must delete the key this entry introduced.
   const port = await freeLoopbackPort()
   const wellKnownUrl = `http://127.0.0.1:${port}`
+  let reached = false
   const mocked = mock((url: string | URL | Request) => {
     const urlStr = url instanceof Request ? url.url : url instanceof URL ? url.href : url
     if (urlStr === `${wellKnownUrl}/.well-known/opencode`) {
+      reached = true
       return Promise.reject(new TypeError("fetch failed"))
     }
     return originalFetch(url)
@@ -254,6 +268,9 @@ test("a failing well-known provider leaves no token behind in process.env", asyn
             ),
           ),
         )
+        // The entry actually reached its fetch (pinning write-before-fetch:
+        // the env write happens before this call and the cleanup after it).
+        expect(reached).toBe(true)
         expect(process.env[key]).toBeUndefined()
       },
     })
@@ -269,9 +286,11 @@ test("a failing well-known provider restores a pre-existing env value", async ()
   const originalFetch = globalThis.fetch
   const port = await freeLoopbackPort()
   const wellKnownUrl = `http://127.0.0.1:${port}`
+  let reached = false
   const mocked = mock((url: string | URL | Request) => {
     const urlStr = url instanceof Request ? url.url : url instanceof URL ? url.href : url
     if (urlStr === `${wellKnownUrl}/.well-known/opencode`) {
+      reached = true
       return Promise.reject(new TypeError("fetch failed"))
     }
     return originalFetch(url)
@@ -301,6 +320,7 @@ test("a failing well-known provider restores a pre-existing env value", async ()
             ),
           ),
         )
+        expect(reached).toBe(true)
         expect(process.env[key]).toBe("user-provided")
       },
     })
@@ -308,6 +328,59 @@ test("a failing well-known provider restores a pre-existing env value", async ()
     globalThis.fetch = originalFetch
     if (prev === undefined) delete process.env[key]
     else process.env[key] = prev
+    await dispose()
+  }
+})
+
+test("a failing second entry restores the token written by a succeeding first entry", async () => {
+  const key = "OPENCODE_WELLKNOWN_CHAIN_TOKEN_TEST"
+  const originalFetch = globalThis.fetch
+  // Two well-known entries sharing one env key: the first succeeds (empty
+  // well-known document) and leaves its token set; the second fails after its
+  // own write and must restore the first entry's value — not delete the key,
+  // not leave its own token behind.
+  const [urlA, urlB] = [`http://127.0.0.1:${await freeLoopbackPort()}`, `http://127.0.0.1:${await freeLoopbackPort()}`]
+  let fetchedA = false
+  let fetchedB = false
+  const mocked = mock((url: string | URL | Request) => {
+    const urlStr = url instanceof Request ? url.url : url instanceof URL ? url.href : url
+    if (urlStr === `${urlA}/.well-known/opencode`) {
+      fetchedA = true
+      return Promise.resolve(new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } }))
+    }
+    if (urlStr === `${urlB}/.well-known/opencode`) {
+      fetchedB = true
+      return Promise.reject(new TypeError("fetch failed"))
+    }
+    return originalFetch(url)
+  }) as unknown as typeof fetch
+  globalThis.fetch = mocked
+
+  delete process.env[key]
+  try {
+    await using tmp = await tmpdir({ git: true })
+    await WithInstance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        await Effect.runPromise(
+          Config.Service.use((svc) => svc.get()).pipe(
+            Effect.scoped,
+            Effect.provide(
+              authLayer({
+                [urlA]: new Auth.WellKnown({ type: "wellknown", key, token: "first-token" }),
+                [urlB]: new Auth.WellKnown({ type: "wellknown", key, token: "second-token" }),
+              }),
+            ),
+          ),
+        )
+        expect(fetchedA).toBe(true)
+        expect(fetchedB).toBe(true)
+        expect(process.env[key]).toBe("first-token")
+      },
+    })
+  } finally {
+    globalThis.fetch = originalFetch
+    delete process.env[key]
     await dispose()
   }
 })
