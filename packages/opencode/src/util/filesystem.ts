@@ -91,7 +91,9 @@ export async function writeStream(
     await mkdir(dir, { recursive: true })
   }
 
-  const nodeStream = stream instanceof ReadableStream ? Readable.fromWeb(stream as any) : stream
+  // bun-types types fromWeb against node's ReadableStream alias; the value is a WHATWG ReadableStream.
+  const nodeStream =
+    stream instanceof ReadableStream ? Readable.fromWeb(stream as unknown as Parameters<typeof Readable.fromWeb>[0]) : stream
   const writeStream = createWriteStream(p)
   await pipeline(nodeStream, writeStream)
 

@@ -295,6 +295,7 @@ const _ToolState = Schema.Union([ToolStatePending, ToolStateRunning, ToolStateCo
   identifier: "ToolState",
 })
 export const ToolState = Object.assign(_ToolState, {
+  // effect-zod's zod() returns Schema-branded types that don't unify with z.ZodType for Schema.Union — rebrand for zod consumers
   zod: zod(_ToolState) as unknown as z.ZodType<
     ToolStatePending | ToolStateRunning | ToolStateCompleted | ToolStateError
   >,
@@ -416,6 +417,7 @@ const _Part = Schema.Union([
   CompactionPart,
 ]).annotate({ discriminator: "type", identifier: "Part" })
 export const Part = Object.assign(_Part, {
+  // effect-zod's zod() returns Schema-branded types that don't unify with z.ZodType for Schema.Union — rebrand for zod consumers
   zod: zod(_Part) as unknown as z.ZodType<
     | TextPart
     | SubtaskPart
@@ -447,6 +449,7 @@ export type Part =
 
 const _Info = Schema.Union([User, Assistant]).annotate({ discriminator: "role", identifier: "Message" })
 export const Info = Object.assign(_Info, {
+  // effect-zod's zod() returns Schema-branded types that don't unify with z.ZodType for Schema.Union — rebrand for zod consumers
   zod: zod(_Info) as unknown as z.ZodType<User | Assistant>,
 })
 export type Info = User | Assistant

@@ -441,7 +441,7 @@ export const { use: useTheme, provider: ThemeProvider } = createSimpleContext({
     return {
       theme: new Proxy(values(), {
         get(_target, prop) {
-          // @ts-expect-error
+          // @ts-expect-error the Proxy intentionally serves dynamic theme keys outside the typed record
           return values()[prop]
         },
       }),

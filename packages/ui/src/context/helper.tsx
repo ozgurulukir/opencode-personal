@@ -18,7 +18,7 @@ export function createSimpleContext<T, Props extends Record<string, any>>(input:
 
       // Access init.ready inside the memo to make it reactive for getter properties
       const isReady = createMemo(() => {
-        // @ts-expect-error
+        // @ts-expect-error init is user-supplied; ready is an optional lifecycle flag outside the base context type
         const ready = init.ready as Accessor<boolean> | boolean | undefined
         return ready === undefined || (typeof ready === "function" ? ready() : ready)
       })

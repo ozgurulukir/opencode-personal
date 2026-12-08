@@ -151,7 +151,7 @@ export const layer = Layer.effect(
           get serverUrl(): URL {
             return Server.url ?? new URL("http://localhost:4096")
           },
-          // @ts-expect-error
+          // @ts-expect-error the plugin SDK declares its own structural BunShell type that bun-types' Bun.$ shell instance doesn't satisfy
           $: typeof Bun === "undefined" ? undefined : Bun.$,
         }
 

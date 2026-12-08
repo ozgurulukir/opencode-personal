@@ -28,7 +28,7 @@ Read the nearest guide when working in a package or performance-sensitive area:
 ## Development, Build & SDK
 
 - **Dev servers:** `bun run dev` (`opencode`), `bun run dev:web` (`app`), `bun run dev:storybook` (`storybook`).
-- **Compiled binary:** `bun run build -- --single` (`packages/opencode/script/build.ts`, embeds wasm and `libopentui.so`).
+- **Compiled binary:** `bun run --cwd packages/opencode build -- --single` (`packages/opencode/script/build.ts`, embeds wasm and `libopentui.so`).
 - **WASM prerequisite (`packages/diff-wasm`):** `pkg/` is gitignored; on a fresh clone run `cd packages/diff-wasm && bun run build:wasm` (requires Rust + `wasm-pack`) before typechecking `opencode` or running `bun typecheck` (`turbo --force` does not rebuild gitignored `pkg/`).
 - **JS SDK regeneration (`./packages/sdk/js/script/build.ts`):** Generates a single v2 client at `packages/sdk/js/src/v2/gen/` (root `@opencode-ai/sdk` re-exports v2 and resolves live from `src/*.ts`; standalone `github/` still calls legacy-compatible `client.session.*` over v2). SDK tests live in `packages/opencode/test/server/`.
 - **Post-regen verification:** Server schema, config, or bus-event changes affect both `opencode` and `packages/app`. Regenerate the SDK, clear stale incremental caches (`packages/app/node_modules/.ts-dist/`, `packages/sdk/js/tsconfig.tsbuildinfo`), and run `bun typecheck` in **both** `packages/opencode` and `packages/app`.

@@ -451,7 +451,7 @@ const live: Layer.Layer<
               specificationVersion: "v3" as const,
               async transformParams(args) {
                 if (args.type === "stream") {
-                  // @ts-expect-error
+                  // @ts-expect-error ai-sdk types params.prompt narrowly per call variant; the provider transform applies the full prompt shape
                   args.params.prompt = ProviderTransform.message(args.params.prompt, input.model, options)
                 }
                 return args.params
