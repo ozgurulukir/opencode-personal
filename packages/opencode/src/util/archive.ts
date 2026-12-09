@@ -54,7 +54,19 @@ type UnsafeZipEntry =
 const MAX_SYMLINK_BYTES = 1024 * 1024
 
 function normalizeEntryName(entry: string): string {
-  return entry.replaceAll("\\", "/").replace(/\/+$/, "")
+  // Canonicalize separators and drop empty/dot components: `./link`,
+  // `a//link`, and `a/./link` name the same extracted paths as `link` and
+  // `a/link` and must share map keys and prefix stacks with them (an
+  // unfiltered stack would let a `.` component absorb a `..` and hide an
+  // escape). Matching is also lowercased so a chain cannot slip through
+  // differently-cased spellings on case-insensitive filesystems. Entry
+  // names containing `..` are already rejected by isSafeZipEntry.
+  return entry
+    .replaceAll("\\", "/")
+    .split("/")
+    .filter((part) => part !== "" && part !== ".")
+    .join("/")
+    .toLowerCase()
 }
 
 /**
@@ -70,38 +82,53 @@ function normalizeEntryName(entry: string): string {
  */
 function findUnsafeSymlink(symlinks: SymlinkEntry[], destDir: string): SymlinkEntry | undefined {
   const links = new Map(symlinks.map((link) => [normalizeEntryName(link.name), link.target]))
-  const destAbs = path.resolve(destDir)
+  const destParts = path
+    .resolve(destDir)
+    .split(/[\\/]+/)
+    .filter((part) => part.length > 0)
+    .map((part) => part.toLowerCase())
+  const hasDestPrefix = (stack: string[]) =>
+    stack.length >= destParts.length && destParts.every((part, i) => stack[i] === part)
   for (const link of symlinks) {
     const name = normalizeEntryName(link.name)
     const target = link.target
     if (target.length === 0 || target.includes("\0")) return link
     // A link stored underneath another link extracts through wherever the
     // outer link points, which this entry's own target cannot account for.
-    const parts = name.split("/")
+    const parts = name.split("/").filter((part) => part.length > 0)
     for (let i = 1; i < parts.length; i++) {
       if (links.has(parts.slice(0, i).join("/"))) return link
     }
     if (/^[a-zA-Z]:/.test(target)) return link
-    if (target.startsWith("/")) {
-      const rel = path.relative(destAbs, path.resolve(target))
-      if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return link
+    if (target.startsWith("/") || target.startsWith("\\")) {
+      // Walk from the filesystem root without pre-collapsing `..`: a `..`
+      // after a symlinked component climbs out of wherever that component
+      // points, which lexical normalization (e.g. path.resolve) would
+      // hide. Push-and-check at every step catches traversals of other
+      // symlink entries; the final stack must land inside the destination.
       const stack: string[] = []
-      for (const part of rel.split(path.sep)) {
+      for (const part of target.split(/[\\/]+/)) {
         if (part === "" || part === ".") continue
-        stack.push(part)
-        if (links.has(stack.join("/"))) return link
+        if (part === "..") {
+          stack.pop()
+          continue
+        }
+        stack.push(part.toLowerCase())
+        if (stack.length > destParts.length && hasDestPrefix(stack) && links.has(stack.slice(destParts.length).join("/")))
+          return link
       }
+      if (!hasDestPrefix(stack)) return link
       continue
     }
     const stack = parts.slice(0, -1)
-    for (const part of target.split("/")) {
+    for (const part of target.split(/[\\/]+/)) {
       if (part === "" || part === ".") continue
       if (part === "..") {
         if (stack.length === 0) return link
         stack.pop()
         continue
       }
-      stack.push(part)
+      stack.push(part.toLowerCase())
       if (links.has(stack.join("/"))) return link
     }
   }
@@ -166,6 +193,9 @@ async function findUnsafeZipEntry(zipPath: string, destDir: string): Promise<Uns
       cdEnd = recordOffset
     }
     // Self-extracting archives prepend a stub, shifting every stored offset.
+    // Best-effort only: POSIX `unzip -Z1` already rejects prefixed archives
+    // before this runs, and zip64 locator offsets are read before the delta
+    // is known, so prefixed zip64 archives fail closed as invalid.
     const delta = cdEnd - cdSize - cdOffset
     if (delta < 0 || cdOffset + delta + cdSize > size) throw invalid()
     const directory = await readExact(handle, cdOffset + delta, cdSize)
@@ -194,10 +224,14 @@ async function findUnsafeZipEntry(zipPath: string, destDir: string): Promise<Uns
             let p = extra + 4
             if (directory.readUInt32LE(offset + 24) === 0xffffffff) p += 8
             if (compressedSize === 0xffffffff) {
+              if (p + 8 > extraEnd) throw invalid()
               compressedSize = Number(directory.readBigUInt64LE(p))
               p += 8
             }
-            if (localOffset === 0xffffffff) localOffset = Number(directory.readBigUInt64LE(p))
+            if (localOffset === 0xffffffff) {
+              if (p + 8 > extraEnd) throw invalid()
+              localOffset = Number(directory.readBigUInt64LE(p))
+            }
             break
           }
           extra += 4 + dataLength
@@ -215,6 +249,20 @@ async function findUnsafeZipEntry(zipPath: string, destDir: string): Promise<Uns
         throw invalid()
       })
       if (local.readUInt32LE(0) !== 0x04034b50) throw invalid()
+      // Extractors decode the entry using the local header, so a central
+      // header that disagrees with it (method, encryption, or name) would
+      // make this validator and the extractor read different targets.
+      // Reject any mismatch instead of trying to guess which header wins.
+      const localName = await readExact(handle, localOffset + delta + 30, local.readUInt16LE(26)).catch(() => {
+        throw invalid()
+      })
+      if (
+        local.readUInt16LE(8) !== method ||
+        (local.readUInt16LE(6) & 0x1) !== (flags & 0x1) ||
+        localName.toString("utf8") !== name
+      ) {
+        return { entry: name, kind: "symlink", target: "" }
+      }
       const dataStart = localOffset + delta + 30 + local.readUInt16LE(26) + local.readUInt16LE(28)
       const data = await readExact(handle, dataStart, compressedSize).catch(() => {
         throw invalid()
