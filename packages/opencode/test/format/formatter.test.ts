@@ -1,19 +1,20 @@
-import { mock, describe, expect, test, afterAll } from "bun:test"
+import { spyOn, describe, expect, test, afterAll } from "bun:test"
 import fs from "fs"
 import path from "path"
 import os from "os"
 
-let mockedWhich: (cmd: string) => string | null = () => null
-mock.module("../../src/util/which", () => ({
-  which: (cmd: string) => mockedWhich(cmd),
-}))
-
-// mock.module() persists across test files — restore to prevent leakage (AGENTS.md).
-afterAll(() => mock.restore())
-
 import { gofmt, mix, prettier, oxfmt, pint } from "../../src/format/formatter"
+import * as Which from "../../src/util/which"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { tmpdir } from "../fixture/fixture"
+
+let mockedWhich: (cmd: string) => string | null = () => null
+
+// spyOn() patches the module's live binding and is undone by mockRestore(),
+// unlike mock.module() which persists across test files in bun (AGENTS.md).
+const whichSpy = spyOn(Which, "which").mockImplementation((cmd: string) => mockedWhich(cmd))
+
+afterAll(() => whichSpy.mockRestore())
 
 describe("Formatter Status Checks", () => {
   test("gofmt is enabled when binary exists", async () => {

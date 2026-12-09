@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, afterEach, describe, expect, mock, test } from "bun:test"
+import { afterAll, beforeEach, afterEach, describe, expect, test } from "bun:test"
 import path from "path"
 import { Effect, Layer } from "effect"
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/unstable/http"
@@ -23,28 +23,30 @@ const ctx = {
   ask: () => Effect.void,
 }
 
-void mock.module("dns", () => {
-  const dns = require("dns")
-  const originalLookup = dns.promises.lookup.bind(dns.promises)
-  dns.promises.lookup = async (hostname: string, options?: { all?: boolean }) => {
-    if (hostname.toLowerCase() === "localhost") {
-      // guardedFetch resolves with { all: true }, which expects an address array.
-      if (options?.all) return [{ address: "8.8.8.8", family: 4 }]
-      return { address: "8.8.8.8", family: 4 }
-    }
-    return originalLookup(hostname)
+// Patch the shared dns module directly instead of mock.module(): module mocks
+// persist across test files in bun even after mock.restore(), while a direct
+// assignment can be put back in afterAll.
+const dns = require("dns")
+const originalLookup = dns.promises.lookup
+dns.promises.lookup = async (hostname: string, options?: { all?: boolean }) => {
+  if (hostname.toLowerCase() === "localhost") {
+    // guardedFetch resolves with { all: true }, which expects an address array.
+    if (options?.all) return [{ address: "8.8.8.8", family: 4 }]
+    return { address: "8.8.8.8", family: 4 }
   }
-  return dns
-})
+  return originalLookup.call(dns.promises, hostname, options)
+}
 
 afterAll(() => {
-  mock.restore()
+  dns.promises.lookup = originalLookup
 })
 
 const imageBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
 
+let originalFetch: typeof globalThis.fetch
+
 beforeEach(() => {
-  const originalFetch = globalThis.fetch
+  originalFetch = globalThis.fetch
   ;(globalThis as any).fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
     if (url.includes("/image.png")) {
@@ -64,7 +66,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  ;(globalThis as any).fetch = undefined
+  globalThis.fetch = originalFetch
 })
 
 const mockHttpClient = HttpClient.make((request: HttpClientRequest.HttpClientRequest) =>

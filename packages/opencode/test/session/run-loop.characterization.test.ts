@@ -21,7 +21,7 @@
 import { NodeFileSystem } from "@effect/platform-node"
 import { FetchHttpClient } from "effect/unstable/http"
 import { describe, expect } from "bun:test"
-import { Cause, Effect, Exit, Layer, Stream } from "effect"
+import { Effect, Exit, Layer, Stream } from "effect"
 import { Global } from "@opencode-ai/core/global"
 import { Agent as AgentSvc } from "../../src/agent/agent"
 import { Bus } from "../../src/bus"
@@ -698,6 +698,21 @@ describe("runLoop characterization", () => {
           // 5. Continue turn #2 still overflows -> circuit breaker triggers before compaction #3
           llm.push(replyText("step 3 still overflows", overflowUsage))
 
+          // #584: the breaker fails typed and the run loop catches it to end the
+          // prompt cleanly after publishing the error event on the bus.
+          const bus = yield* Bus.Service
+          const breakerErrors: string[] = []
+          let resolveSeen: () => void = () => {}
+          const seen = new Promise<void>((resolve) => {
+            resolveSeen = resolve
+          })
+          const off = yield* bus.subscribeCallback(Session.Event.Error, (evt) => {
+            if (evt.properties.sessionID !== chat.id) return
+            const message = (evt.properties.error as { data?: { message?: string } } | undefined)?.data?.message
+            if (!message) return
+            breakerErrors.push(message)
+            resolveSeen()
+          })
           const exit = yield* Effect.exit(
             prompt.prompt({
               sessionID: chat.id,
@@ -705,12 +720,14 @@ describe("runLoop characterization", () => {
               parts: [{ type: "text", text: "trigger endless compaction" }],
             }),
           )
+          // The bus delivers on a forked subscriber fiber, so wait for the
+          // published breaker event instead of unsubscribing immediately.
+          yield* Effect.promise(() => seen).pipe(Effect.timeout("5 seconds"), Effect.ignore)
+          off()
 
-          expect(Exit.isFailure(exit)).toBe(true)
-          if (Exit.isFailure(exit)) {
-            const err = Cause.squash(exit.cause) as { data?: { message?: string } }
-            expect(err?.data?.message).toContain("Context still exceeds the limit after compaction")
-          }
+          expect(Exit.isSuccess(exit)).toBe(true)
+          expect(breakerErrors).toHaveLength(1)
+          expect(breakerErrors[0]).toContain("Context still exceeds the limit after compaction")
           expect(llm.calls).toBe(5)
         }),
       { git: true, config: cfg },
