@@ -362,6 +362,12 @@ function isPullRequest() {
   return Boolean(payload.issue.pull_request)
 }
 
+// Schedule and workflow_dispatch events carry no issue/comment payload, so
+// callers must branch before reading issue fields.
+function isScheduleEvent() {
+  return useContext().eventName === "schedule"
+}
+
 function useContext() {
   // oxlint-disable-next-line
   return isMock() ? (JSON.parse(useEnvMock().mockEvent!) as GitHubContext) : github.context
