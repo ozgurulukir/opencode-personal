@@ -35,6 +35,7 @@ import { NotFoundError as StorageNotFoundError } from "@/storage/storage"
 import { SessionRevert } from "@/session/revert"
 import { Command } from "@/command"
 import * as Log from "@opencode-ai/core/util/log"
+import { errorData } from "@/util/error"
 import { EffectBridge } from "@/effect/bridge"
 import { LockRegistry } from "@/tool/lock"
 
@@ -330,6 +331,18 @@ export const layer = Layer.effect(
       })
     }
 
+    // Mirrors the projector contract (session/projectors-next.ts): a single
+    // undecodable row (legacy shape, corruption) must not poison the whole
+    // history read for the session — skip it with a warning naming the row.
+    const decodeQuietly = (row: typeof SessionMessageTable.$inferSelect, defaults: LegacyMessageDefaults) => {
+      try {
+        return decode(row, defaults)
+      } catch (error) {
+        log.warn("skipping undecodable session message row", { id: row.id, type: row.type, error: errorData(error) })
+        return undefined
+      }
+    }
+
     // Bounded latest-per-type read for the prompt/command/subagent paths.
     // `messages()` decodes the entire history only so callers can findLast() the
     // newest of each type; a per-type DESC LIMIT 1 avoids that full-history
@@ -349,7 +362,7 @@ export const layer = Layer.effect(
         ),
       )
       const defaults = legacyMessageDefaults(sessionID)
-      const decoded = rows.map((row) => decode(row, defaults))
+      const decoded = rows.map((row) => decodeQuietly(row, defaults)).filter((m) => m !== undefined)
       return {
         user: decoded.findLast((m): m is SessionMessage.User => m.type === "user"),
         assistant: decoded.findLast((m): m is SessionMessage.Assistant => m.type === "assistant"),
@@ -606,23 +619,26 @@ export const layer = Layer.effect(
           })
 
         // Refill-to-limit: fetch raw rows sequentially in fetch order, drop
-        // duplicate shell rows, and keep fetching until `limit` items are kept
-        // or raw rows run out. Fetching exactly `remaining` raw rows means the
-        // quota is filled only at the final row of a chunk, so examination
-        // halts exactly at the quota-filling row (nothing unjudged is ever
-        // skipped) and the boundary advances past the LAST raw row examined —
-        // never the last kept item, which would re-scan dropped rows. A
-        // non-exhausted call therefore returns exactly `limit` items (the app
-        // derives `complete = items.length < limit` from page size) and an
-        // exhausted call returns short. `limit === undefined` (TUI fetch-all)
-        // takes the single-fetch path with no quota.
-        const kept: (typeof SessionMessageTable.$inferSelect)[] = []
+        // duplicate shell rows and undecodable rows, and keep fetching until
+        // `limit` decoded items are kept or raw rows run out. Fetching exactly
+        // `remaining` raw rows means the quota is filled only at the final row
+        // of a chunk, so examination halts exactly at the quota-filling row
+        // (nothing unjudged is ever skipped) and the boundary advances past the
+        // LAST raw row examined — never the last kept item, which would re-scan
+        // dropped rows. A non-exhausted call therefore returns exactly `limit`
+        // items (the app derives `complete = items.length < limit` from page
+        // size) and an exhausted call returns short. `limit === undefined` (TUI
+        // fetch-all) takes the single-fetch path with no quota.
+        const defaults = legacyMessageDefaults(input.sessionID)
+        const kept: SessionMessage.Message[] = []
         let after = input.cursor?.id
         for (;;) {
           const remaining = input.limit === undefined ? undefined : input.limit - kept.length
           const chunk = fetchRaw(after, remaining)
           for (const row of chunk) {
-            if (!dropShell(row)) kept.push(row)
+            if (dropShell(row)) continue
+            const decoded = decodeQuietly(row, defaults)
+            if (decoded) kept.push(decoded)
             if (remaining !== undefined && kept.length === input.limit) break
           }
           if (remaining === undefined || kept.length === input.limit) break
@@ -633,8 +649,7 @@ export const layer = Layer.effect(
           after = last.id
         }
 
-        const defaults = legacyMessageDefaults(input.sessionID)
-        return (direction === "previous" ? kept.toReversed() : kept).map((row) => decode(row, defaults))
+        return direction === "previous" ? kept.toReversed() : kept
       }),
       context: Effect.fn("V2Session.context")(function* (sessionID) {
         const rows = Database.use((db) => {
@@ -659,7 +674,7 @@ export const layer = Layer.effect(
             .all()
         })
         const defaults = legacyMessageDefaults(sessionID)
-        return rows.map((row) => decode(row, defaults))
+        return rows.map((row) => decodeQuietly(row, defaults)).filter((m) => m !== undefined)
       }),
       prompt: Effect.fn("V2Session.prompt")(function* (input) {
         // Delegates to the shared prompt engine, which owns the agent loop and
@@ -1128,16 +1143,19 @@ export const layer = Layer.effect(
      */
     const drains = new LockRegistry()
     const runDeferred = (sessionID: SessionID): Effect.Effect<void> =>
-      drains.withLock(sessionID, Effect.gen(function* () {
-        if (!deferredQueue.has(sessionID)) return
-        // Deleting before the loop is deliberate: a failed loop leaves no
-        // entry behind, and recovery rides on the unanswered-tail check at
-        // the next staging (a no-op on an answered conversation).
-        deferredQueue.delete(sessionID)
-        const engine = yield* requireV1(promptEngine, "SessionPromptEngine")
-        if (!unansweredTail(sessionID)) return
-        yield* engine.loop({ sessionID })
-      }))
+      drains.withLock(
+        sessionID,
+        Effect.gen(function* () {
+          if (!deferredQueue.has(sessionID)) return
+          // Deleting before the loop is deliberate: a failed loop leaves no
+          // entry behind, and recovery rides on the unanswered-tail check at
+          // the next staging (a no-op on an answered conversation).
+          deferredQueue.delete(sessionID)
+          const engine = yield* requireV1(promptEngine, "SessionPromptEngine")
+          if (!unansweredTail(sessionID)) return
+          yield* engine.loop({ sessionID })
+        }),
+      )
 
     return Service.of(Object.assign(result, { runDeferred }))
   }),
