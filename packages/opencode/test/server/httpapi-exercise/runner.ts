@@ -42,7 +42,7 @@ export function runScenario(options: Options) {
 }
 
 function runActive(options: Options, scenario: ActiveScenario, trace: Trace) {
-  if (options.mode === "auth") return runAuth(scenario)
+  if (options.mode === "auth") return runAuth(scenario, trace)
 
   return withContext(options, scenario, "shared", trace, (ctx) =>
     Effect.gen(function* () {
@@ -56,12 +56,16 @@ function runActive(options: Options, scenario: ActiveScenario, trace: Trace) {
   )
 }
 
-function runAuth(scenario: ActiveScenario) {
+function runAuth(scenario: ActiveScenario, trace: Trace) {
   return Effect.gen(function* () {
+    yield* trace("auth probe missing start")
     const effect = yield* callAuthProbe("effect", scenario, "missing")
+    yield* trace(`auth probe missing response ${effect.status}`)
     if (scenario.auth === "protected") {
       if (effect.status !== 401) throw new Error(`effect auth expected 401, got ${effect.status}`)
+      yield* trace("auth probe valid start")
       const effectAuthed = yield* callAuthProbe("effect", scenario, "valid")
+      yield* trace(`auth probe valid response ${effectAuthed.status}`)
       if (effectAuthed.status === 401) throw new Error("effect auth rejected valid credentials")
       return
     }
