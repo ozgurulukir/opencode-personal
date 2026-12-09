@@ -793,6 +793,27 @@ describe("v2.session", () => {
     }),
   )
 
+  it.instance("a full raw page containing an undecodable row still refills to limit items when older rows exist", () =>
+    Effect.gen(function* () {
+      const session = yield* SessionV2.Service
+      const info = yield* session.create({ agent: "build" })
+      const newest = evtID(1_700_000_005_000)
+      const corrupt = evtID(1_700_000_004_000)
+      const older = evtID(1_700_000_003_000)
+      const oldest = evtID(1_700_000_002_000)
+      seedMessages(info.id, [
+        { id: newest, type: "user", timeCreated: 5000, data: userData(5000) },
+        { id: corrupt, type: "user", timeCreated: 4000, data: { corrupt: true } },
+        { id: older, type: "user", timeCreated: 3000, data: userData(3000) },
+        { id: oldest, type: "user", timeCreated: 2000, data: userData(2000) },
+      ])
+
+      const page = yield* session.messages({ sessionID: info.id, limit: 2, order: "desc" })
+      expect(page).toHaveLength(2)
+      expect(page.map((message) => message.id)).toEqual([newest, older])
+    }),
+  )
+
   it.instance("the final partial page still returns short", () =>
     Effect.gen(function* () {
       const session = yield* SessionV2.Service
@@ -1030,41 +1051,40 @@ describe("v2.session", () => {
       // drain must re-check the unanswered tail and run the loop instead of
       // returning early, and the tail must not trigger further loop runs once
       // both turns are answered.
-      yield*
-        Effect.gen(function* () {
-          promptStub.loopGate.armed = true
-          yield* session.prompt({ sessionID: info.id, prompt: { text: "first" }, delivery: "deferred" })
+      yield* Effect.gen(function* () {
+        promptStub.loopGate.armed = true
+        yield* session.prompt({ sessionID: info.id, prompt: { text: "first" }, delivery: "deferred" })
 
-          // Wait until the first drain's loop is inside the gate.
-          let gated = false
-          for (let i = 0; i < 100 && !gated; i++) {
-            yield* Effect.sleep(10)
-            gated = loopCallsFor() === 1 && promptStub.loopGate.gates.has(info.id)
-          }
-          expect(gated).toBe(true)
+        // Wait until the first drain's loop is inside the gate.
+        let gated = false
+        for (let i = 0; i < 100 && !gated; i++) {
+          yield* Effect.sleep(10)
+          gated = loopCallsFor() === 1 && promptStub.loopGate.gates.has(info.id)
+        }
+        expect(gated).toBe(true)
 
-          yield* session.prompt({ sessionID: info.id, prompt: { text: "second" }, delivery: "deferred" })
+        yield* session.prompt({ sessionID: info.id, prompt: { text: "second" }, delivery: "deferred" })
 
-          const gate = promptStub.loopGate.gates.get(info.id)!
-          Deferred.doneUnsafe(gate, Exit.void)
+        const gate = promptStub.loopGate.gates.get(info.id)!
+        Deferred.doneUnsafe(gate, Exit.void)
 
-          let drained = false
-          for (let i = 0; i < 200 && !drained; i++) {
-            yield* Effect.sleep(10)
-            drained = loopCallsFor() >= 2
-          }
-          expect(drained).toBe(true)
-        }).pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              promptStub.loopGate.armed = false
-              // Complete any gate a queued drain is parked on so the fiber
-              // finishes instead of hanging until layer teardown.
-              for (const pending of promptStub.loopGate.gates.values()) Deferred.doneUnsafe(pending, Exit.void)
-              promptStub.loopGate.gates.clear()
-            }),
-          ),
-        )
+        let drained = false
+        for (let i = 0; i < 200 && !drained; i++) {
+          yield* Effect.sleep(10)
+          drained = loopCallsFor() >= 2
+        }
+        expect(drained).toBe(true)
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            promptStub.loopGate.armed = false
+            // Complete any gate a queued drain is parked on so the fiber
+            // finishes instead of hanging until layer teardown.
+            for (const pending of promptStub.loopGate.gates.values()) Deferred.doneUnsafe(pending, Exit.void)
+            promptStub.loopGate.gates.clear()
+          }),
+        ),
+      )
 
       // Both turns are answered; nothing re-runs the loop afterwards.
       yield* Effect.sleep(50)
@@ -1084,33 +1104,32 @@ describe("v2.session", () => {
       // continuation outcome. The queued drain must see an answered tail and
       // NOT rerun the loop (an unconditional rerun would spin another turn on
       // an already-addressed conversation).
-      yield*
-        Effect.gen(function* () {
-          promptStub.loopGate.early = true
-          promptStub.loopGate.armed = true
-          yield* session.prompt({ sessionID: info.id, prompt: { text: "first" }, delivery: "deferred" })
+      yield* Effect.gen(function* () {
+        promptStub.loopGate.early = true
+        promptStub.loopGate.armed = true
+        yield* session.prompt({ sessionID: info.id, prompt: { text: "first" }, delivery: "deferred" })
 
-          let gated = false
-          for (let i = 0; i < 100 && !gated; i++) {
-            yield* Effect.sleep(10)
-            gated = loopCallsFor() === 1 && promptStub.loopGate.gates.has(info.id)
-          }
-          expect(gated).toBe(true)
+        let gated = false
+        for (let i = 0; i < 100 && !gated; i++) {
+          yield* Effect.sleep(10)
+          gated = loopCallsFor() === 1 && promptStub.loopGate.gates.has(info.id)
+        }
+        expect(gated).toBe(true)
 
-          yield* session.prompt({ sessionID: info.id, prompt: { text: "second" }, delivery: "deferred" })
+        yield* session.prompt({ sessionID: info.id, prompt: { text: "second" }, delivery: "deferred" })
 
-          const gate = promptStub.loopGate.gates.get(info.id)!
-          Deferred.doneUnsafe(gate, Exit.void)
-        }).pipe(
-          Effect.ensuring(
-            Effect.sync(() => {
-              promptStub.loopGate.armed = false
-              promptStub.loopGate.early = false
-              for (const pending of promptStub.loopGate.gates.values()) Deferred.doneUnsafe(pending, Exit.void)
-              promptStub.loopGate.gates.clear()
-            }),
-          ),
-        )
+        const gate = promptStub.loopGate.gates.get(info.id)!
+        Deferred.doneUnsafe(gate, Exit.void)
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            promptStub.loopGate.armed = false
+            promptStub.loopGate.early = false
+            for (const pending of promptStub.loopGate.gates.values()) Deferred.doneUnsafe(pending, Exit.void)
+            promptStub.loopGate.gates.clear()
+          }),
+        ),
+      )
 
       // Exactly one loop run: the queued drain saw the answered tail and
       // skipped. Nothing re-runs afterwards either.
@@ -1929,7 +1948,7 @@ describe("v2.session.error-path", () => {
           type: "user",
           // Deliberately undecodable payload — the projector contract is
           // fail-open: one bad row must not poison the whole read.
-          data: { corrupt: true } as unknown as typeof SessionMessageTable.$inferInsert["data"],
+          data: { corrupt: true } as unknown as (typeof SessionMessageTable.$inferInsert)["data"],
         }
         Database.use((db) => db.insert(SessionMessageTable).values(corrupt).run())
 
@@ -1938,6 +1957,10 @@ describe("v2.session.error-path", () => {
         // from the stub prompt still come through.
         expect(messages.filter((m) => m.type === "user")).toHaveLength(1)
         expect(messages.some((m) => m.type === "assistant")).toBe(true)
+
+        const context = yield* session.context(info.id)
+        expect(context.filter((m) => m.type === "user")).toHaveLength(1)
+        expect(context.some((m) => m.type === "assistant")).toBe(true)
       }),
     )
   })
