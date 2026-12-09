@@ -363,6 +363,210 @@ describe("network safety", () => {
       }
     })
 
+    test("guardedFetch converts POST to GET with no body on a 302 redirect", async () => {
+      let seen: { method?: string; body?: string; contentType?: string | null; contentLength?: string | null } = {}
+      const server = Bun.serve({
+        port: 0,
+        async fetch(req) {
+          const url = new URL(req.url)
+          if (url.pathname === "/hop1") {
+            return new Response(null, { status: 302, headers: { location: "/landed" } })
+          }
+          seen = {
+            method: req.method,
+            body: await req.text(),
+            contentType: req.headers.get("content-type"),
+            contentLength: req.headers.get("content-length"),
+          }
+          return new Response("landed")
+        },
+      })
+      try {
+        const response = await guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+          allowLocalhost: true,
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        })
+        expect(await response.text()).toBe("landed")
+        expect(seen.method).toBe("GET")
+        expect(seen.body).toBe("")
+        expect(seen.contentType).toBeNull()
+        expect(seen.contentLength).toBeNull()
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetch converts PUT to GET with no body on a 303 redirect", async () => {
+      let seen: { method?: string; body?: string } = {}
+      const server = Bun.serve({
+        port: 0,
+        async fetch(req) {
+          const url = new URL(req.url)
+          if (url.pathname === "/hop1") {
+            return new Response(null, { status: 303, headers: { location: "/landed" } })
+          }
+          seen = { method: req.method, body: await req.text() }
+          return new Response("landed")
+        },
+      })
+      try {
+        const response = await guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+          allowLocalhost: true,
+          method: "PUT",
+          body: "payload",
+        })
+        expect(await response.text()).toBe("landed")
+        expect(seen).toEqual({ method: "GET", body: "" })
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetch leaves GET unchanged on a 301 redirect", async () => {
+      let seenMethod: string | undefined
+      const server = Bun.serve({
+        port: 0,
+        fetch(req) {
+          const url = new URL(req.url)
+          if (url.pathname === "/hop1") {
+            return new Response(null, { status: 301, headers: { location: "/landed" } })
+          }
+          seenMethod = req.method
+          return new Response("landed")
+        },
+      })
+      try {
+        const response = await guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+          allowLocalhost: true,
+        })
+        expect(await response.text()).toBe("landed")
+        expect(seenMethod).toBe("GET")
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetch replays method and string body faithfully on a 307 redirect", async () => {
+      let seen: { method?: string; body?: string } = {}
+      const server = Bun.serve({
+        port: 0,
+        async fetch(req) {
+          const url = new URL(req.url)
+          if (url.pathname === "/hop1") {
+            return new Response(null, { status: 307, headers: { location: "/landed" } })
+          }
+          seen = { method: req.method, body: await req.text() }
+          return new Response("landed")
+        },
+      })
+      try {
+        const response = await guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+          allowLocalhost: true,
+          method: "POST",
+          body: "{}",
+        })
+        expect(await response.text()).toBe("landed")
+        expect(seen).toEqual({ method: "POST", body: "{}" })
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetch buffers a streamed body so a 307 redirect can replay it", async () => {
+      let seen: { method?: string; body?: string } = {}
+      const server = Bun.serve({
+        port: 0,
+        async fetch(req) {
+          const url = new URL(req.url)
+          if (url.pathname === "/hop1") {
+            return new Response(null, { status: 307, headers: { location: "/landed" } })
+          }
+          seen = { method: req.method, body: await req.text() }
+          return new Response("landed")
+        },
+      })
+      try {
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("streamed"))
+            controller.close()
+          },
+        })
+        const response = await guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+          allowLocalhost: true,
+          method: "POST",
+          body: stream,
+        })
+        expect(await response.text()).toBe("landed")
+        expect(seen).toEqual({ method: "POST", body: "streamed" })
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetch rejects an oversized streamed body up front instead of mid-redirect", async () => {
+      let hits = 0
+      const server = Bun.serve({
+        port: 0,
+        fetch() {
+          hits++
+          return new Response("ok")
+        },
+      })
+      try {
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(10 * 1024 * 1024 + 1))
+            controller.close()
+          },
+        })
+        await expect(
+          guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+            allowLocalhost: true,
+            method: "POST",
+            body: stream,
+          }),
+        ).rejects.toThrow("streamed request body exceeds maximum replayable size")
+        expect(hits).toBe(0)
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetch strips Authorization on a cross-origin redirect hop", async () => {
+      let seenAtHop2: string | undefined | null
+      let port = 0
+      const server = Bun.serve({
+        port: 0,
+        fetch(req) {
+          const url = new URL(req.url)
+          if (url.pathname === "/hop1") {
+            return new Response(null, {
+              status: 307,
+              headers: { location: `http://127.0.0.1:${port}/landed` },
+            })
+          }
+          seenAtHop2 = req.headers.get("authorization")
+          return new Response("landed")
+        },
+      })
+      port = server.port ?? 0
+      try {
+        const response = await guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+          allowLocalhost: true,
+          method: "POST",
+          headers: { authorization: "Bearer secret" },
+          body: "{}",
+        })
+        expect(await response.text()).toBe("landed")
+        expect(seenAtHop2).toBeNull()
+      } finally {
+        server.stop(true)
+      }
+    })
+
     test("guardedFetchLike still rejects private non-loopback targets", async () => {
       await expect(guardedFetchLike("test")("https://10.0.0.1/x")).rejects.toThrow("private/internal network target")
     })

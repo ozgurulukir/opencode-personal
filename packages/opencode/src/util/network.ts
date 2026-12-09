@@ -191,6 +191,43 @@ export async function safeFetchJson<T = unknown>(
 
 const MAX_REDIRECTS = 5
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+// Streamed request bodies are consumed by the first fetch, so they cannot be
+// replayed on a redirect hop. Buffer them (bounded) before hop 1 so 307/308
+// can replay them faithfully instead of throwing mid-loop.
+const MAX_STREAMED_BODY_BYTES = 10 * 1024 * 1024
+
+function isStreamBody(body: RequestInit["body"]): body is ReadableStream<Uint8Array> {
+  return !!body && typeof (body as ReadableStream<Uint8Array>).getReader === "function"
+}
+
+async function bufferStreamBody(body: ReadableStream<Uint8Array>, what: string): Promise<Uint8Array<ArrayBuffer>> {
+  const reader = body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > MAX_STREAMED_BODY_BYTES) {
+        await reader.cancel()
+        throw new Error(
+          `Cannot fetch ${what}: streamed request body exceeds maximum replayable size of ${MAX_STREAMED_BODY_BYTES} bytes`,
+        )
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock?.()
+  }
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return out
+}
 
 export interface FetchTarget {
   /** URL to actually fetch (the validated IP is pinned in for http:// targets). */
@@ -279,6 +316,17 @@ export async function validateFetchTarget(
  * validated (`redirect: "manual"` + bounded loop), and http:// targets are
  * pinned to their validated IP. Use this for any fetch whose URL can be
  * influenced by untrusted input.
+ *
+ * Redirect policy follows the Fetch spec's HTTP-redirect fetch:
+ * - 301/302/303 downgrade any non-GET/HEAD method to GET with no body and no
+ *   Content-Type/Content-Length; GET/HEAD pass through unchanged.
+ * - 307/308 replay the method and body faithfully. Replayable bodies (string,
+ *   URLSearchParams, FormData, Blob, ArrayBuffer/views) are re-sent as-is;
+ *   streamed bodies are buffered (bounded by MAX_STREAMED_BODY_BYTES) before
+ *   the first hop so they survive replay instead of throwing mid-loop.
+ * - Cross-origin hops strip the Authorization header (matching browser
+ *   fetch); the strip is sticky for the rest of the chain. There is no cookie
+ *   jar, so manually-set headers are the only credential surface.
  */
 export async function guardedFetch(
   url: string,
@@ -287,19 +335,45 @@ export async function guardedFetch(
 ): Promise<Response> {
   const maxRedirects = options?.maxRedirects ?? MAX_REDIRECTS
   let target = await validateFetchTarget(url, what, options)
+  // Logical (pre-pin) URL of the current hop: redirect resolution and origin
+  // comparison must use the host the caller/server see, not the pinned IP.
+  let current = new URL(url)
+  let method = (options?.method ?? "GET").toUpperCase()
+  let body: BodyInit | undefined = options?.body ?? undefined
+  if (isStreamBody(body)) body = await bufferStreamBody(body, what)
+  // Persistent header state across hops: redirects may drop Authorization
+  // (cross-origin) or Content-Type/Content-Length (downgraded to GET).
+  // Normalize via Headers: spreading a Headers instance (what the MCP SDK
+  // sends) into a plain object would silently drop every header.
+  const headersState = new Headers(options?.headers)
   for (let hop = 0; ; hop++) {
-    // Normalize via Headers: spreading a Headers instance (what the MCP
-    // SDK sends) into a plain object would silently drop every header.
-    const headers = new Headers(options?.headers)
+    const headers = new Headers(headersState)
     if (target.host) headers.set("Host", target.host)
     const response = await fetch(target.url, {
       ...options,
+      method,
+      body,
       redirect: "manual",
       headers,
     })
     const location = response.headers.get("location")
     if (!REDIRECT_STATUSES.has(response.status) || !location || hop >= maxRedirects) return response
-    const next = new URL(location, target.url)
+    const next = new URL(location, current)
+    if (next.origin !== current.origin) headersState.delete("authorization")
+    if (
+      (response.status === 301 || response.status === 302 || response.status === 303) &&
+      method !== "GET" &&
+      method !== "HEAD"
+    ) {
+      method = "GET"
+      body = undefined
+      headersState.delete("content-type")
+      headersState.delete("content-length")
+    }
+    // Release the redirect response before following it; the caller never
+    // sees this body.
+    void response.body?.cancel().catch(() => {})
+    current = next
     target = await validateFetchTarget(next.toString(), what, options)
   }
 }
