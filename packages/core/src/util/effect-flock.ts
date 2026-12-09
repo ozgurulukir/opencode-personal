@@ -241,6 +241,11 @@ export namespace EffectFlock {
             seenGeneration,
           )
           const timer = setTimeout(() => {
+            // Unsubscribe synchronously, before completing the deferred: if
+            // a release lands between the timer firing and the ensuring
+            // cleanup running, it must not be consumed by this already
+            // settled waiter.
+            unsubscribe()
             Deferred.doneUnsafe(deferred, Effect.succeed("timer" as const))
           }, ms)
           return yield* Deferred.await(deferred).pipe(

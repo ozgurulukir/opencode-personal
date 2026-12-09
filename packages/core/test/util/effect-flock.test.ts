@@ -440,13 +440,15 @@ describe("util.effect-flock", () => {
         }).pipe(Effect.provide(testLayer), Effect.scoped),
       )
 
-      // Let the waiter's backoff ramp toward the 1s poll cap so a prompt
-      // completion can only come from the shared wakeup registry.
-      yield* Effect.promise(() => sleep(1_200))
+      // Let the waiter's backoff ramp to the 1s poll cap (cumulative sleeps
+      // reach the cap at ~2.2s) so a prompt completion can only come from
+      // the shared wakeup registry: a poll-only waiter would usually still
+      // have hundreds of ms left in its current sleep.
+      yield* Effect.promise(() => sleep(2_500))
       const released = performance.now()
       yield* Effect.promise(() => holder.release())
       expect(yield* Effect.promise(() => waiter)).toBe("ok")
-      expect(performance.now() - released).toBeLessThan(500)
+      expect(performance.now() - released).toBeLessThan(300)
       yield* Effect.promise(() => fs.rm(tmp, { recursive: true, force: true }))
     }),
     15_000,

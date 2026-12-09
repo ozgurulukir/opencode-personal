@@ -582,7 +582,14 @@ describe("util.flock", () => {
       ).pipe(Effect.provide(layer)),
     )
 
-    await sleep(150)
+    // Wait until the holder actually owns the lock directory so the waiter
+    // below must contend (and be woken) rather than acquiring first.
+    const holderLockDir = lock(dir, key)
+    const deadline = Date.now() + 5_000
+    while (!(await exists(holderLockDir))) {
+      if (Date.now() > deadline) throw new Error("holder did not acquire the lock in time")
+      await sleep(10)
+    }
     const waiter = Flock.withLock(key, async () => "ok", {
       dir,
       timeoutMs: 5_000,
