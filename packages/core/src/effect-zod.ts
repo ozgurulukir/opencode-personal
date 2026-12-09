@@ -56,7 +56,13 @@ function isZodType(value: unknown): value is z.ZodTypeAny {
  * `session/prompt.ts` has always passed to `ai`'s `jsonSchema()` helper.
  */
 export function toJsonSchema<S extends Schema.Top>(schema: S) {
-  return z.toJSONSchema(zod(schema), { io: "input" })
+  const json = z.toJSONSchema(zod(schema), { io: "input" })
+  // zod >= 4.6 attaches Standard Schema metadata (~standard, with function
+  // values) to the returned object at runtime (non-configurable, so it can't
+  // be deleted). It is not JSON and must not reach the wire, so rebuild the
+  // object without it.
+  const { "~standard": _standard, ...plain } = json as typeof json & { "~standard"?: unknown }
+  return plain
 }
 
 function walk(ast: SchemaAST.AST): z.ZodTypeAny {
