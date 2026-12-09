@@ -7,6 +7,7 @@ import { Cause, Effect, Exit, Layer } from "effect"
 import { testEffect } from "../lib/effect"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { EffectFlock } from "@opencode-ai/core/util/effect-flock"
+import { Flock } from "@opencode-ai/core/util/flock"
 import { Global } from "@opencode-ai/core/global"
 import { Hash } from "@opencode-ai/core/util/hash"
 
@@ -382,5 +383,72 @@ describe("util.effect-flock", () => {
         }
       }),
     30_000,
+  )
+
+  it.live(
+    "serializes many concurrent same-process callers quickly via release wakeups",
+    Effect.gen(function* () {
+      const flock = yield* EffectFlock.Service
+      const tmp = yield* Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "eflock-burst-")))
+      const dir = path.join(tmp, "locks")
+      let active = 0
+      let maxActive = 0
+      const order: number[] = []
+
+      const started = performance.now()
+      yield* Effect.all(
+        Array.from({ length: 16 }, (_, i) =>
+          flock.withLock(
+            Effect.gen(function* () {
+              active += 1
+              maxActive = Math.max(maxActive, active)
+              order.push(i)
+              yield* Effect.promise(() => sleep(2))
+              active -= 1
+            }),
+            "eflock:burst",
+            dir,
+          ),
+        ),
+        { concurrency: "unbounded" },
+      )
+      const elapsed = performance.now() - started
+
+      expect(maxActive).toBe(1)
+      expect(order).toHaveLength(16)
+      expect(new Set(order).size).toBe(16)
+      // Polling alone (backoff ramping to the 1s cap) cannot serialize 16
+      // holders this fast; release wakeups must be doing the work.
+      expect(elapsed).toBeLessThan(1_000)
+      yield* Effect.promise(() => fs.rm(tmp, { recursive: true, force: true }))
+    }),
+    15_000,
+  )
+
+  it.live(
+    "wakes promptly when a promise-Flock holder releases",
+    Effect.gen(function* () {
+      const tmp = yield* Effect.promise(() => fs.mkdtemp(path.join(os.tmpdir(), "eflock-mixed-")))
+      const dir = path.join(tmp, "locks")
+      const key = "eflock:mixed-holder"
+
+      const holder = yield* Effect.promise(() => Flock.acquire(key, { dir, timeoutMs: 5_000 }))
+      const waiter = Effect.runPromise(
+        Effect.gen(function* () {
+          const flock = yield* EffectFlock.Service
+          return yield* flock.withLock(Effect.succeed("ok"), key, dir)
+        }).pipe(Effect.provide(testLayer), Effect.scoped),
+      )
+
+      // Let the waiter's backoff ramp toward the 1s poll cap so a prompt
+      // completion can only come from the shared wakeup registry.
+      yield* Effect.promise(() => sleep(1_200))
+      const released = performance.now()
+      yield* Effect.promise(() => holder.release())
+      expect(yield* Effect.promise(() => waiter)).toBe("ok")
+      expect(performance.now() - released).toBeLessThan(500)
+      yield* Effect.promise(() => fs.rm(tmp, { recursive: true, force: true }))
+    }),
+    15_000,
   )
 })

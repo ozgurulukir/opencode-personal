@@ -1,12 +1,13 @@
 import path from "path"
 import os from "os"
 import { randomUUID } from "crypto"
-import { Context, Effect, Function, Layer, Option, Schedule, Schema } from "effect"
+import { Context, Deferred, Effect, Function, Layer, Option, Schedule, Schema } from "effect"
 import type { FileSystem, Scope } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { AppFileSystem } from "../filesystem"
 import { Global } from "../global"
 import { Hash } from "./hash"
+import { lockWakeupGeneration, notifyLockWaiter, subscribeLockWakeup } from "./lock-wakeups"
 
 export namespace EffectFlock {
   // ---------------------------------------------------------------------------
@@ -45,11 +46,10 @@ export namespace EffectFlock {
   const MAX_DELAY_MS = 1_000
   const HEARTBEAT_MS = Math.max(100, Math.floor(STALE_MS / 3))
 
-  const retrySchedule = Schedule.exponential(BASE_DELAY_MS, 1.5).pipe(
-    Schedule.either(Schedule.spaced(MAX_DELAY_MS)),
-    Schedule.jittered,
-    Schedule.while((meta) => meta.elapsed < TIMEOUT_MS),
-  )
+  // Contended acquires poll with exponential backoff (20ms base, 1.5x growth,
+  // 1000ms cap, ±30% jitter — mirroring ./flock) but also park on the shared
+  // wakeup registry, so a release by either lock implementation wakes the
+  // next attempt immediately. See ./lock-wakeups.
 
   // ---------------------------------------------------------------------------
   // Lock metadata schema
@@ -217,14 +217,57 @@ export namespace EffectFlock {
 
       // -- retry wrapper (preserves Handle type) --
 
+      const jitter = (ms: number) => {
+        const j = Math.floor(ms * 0.3)
+        const d = Math.floor(Math.random() * (2 * j + 1)) - j
+        return Math.max(0, ms + d)
+      }
+
+      // Sleeps until the next backoff tick or a release wakeup.
+      // `seenGeneration` closes the lost-wakeup window between the failed
+      // attempt and this wait. The ensuring cleanup unsubscribes on every
+      // settle path so an interrupted or timed-out waiter never consumes a
+      // later wakeup. (Acquisition runs uninterruptible under
+      // Effect.acquireRelease, so interruption is deferred until the loop
+      // settles either way.)
+      const sleepForWakeup = (lockfile: string, ms: number, seenGeneration: number) =>
+        Effect.gen(function* () {
+          const deferred = yield* Deferred.make<"woken" | "timer">()
+          const unsubscribe = subscribeLockWakeup(
+            lockfile,
+            () => {
+              Deferred.doneUnsafe(deferred, Effect.succeed("woken" as const))
+            },
+            seenGeneration,
+          )
+          const timer = setTimeout(() => {
+            Deferred.doneUnsafe(deferred, Effect.succeed("timer" as const))
+          }, ms)
+          return yield* Deferred.await(deferred).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                clearTimeout(timer)
+                unsubscribe()
+              }),
+            ),
+          )
+        })
+
       const acquireHandle = (lockfile: string, key: string): Effect.Effect<Handle, LockError> =>
-        tryAcquireLockDir(lockfile, key).pipe(
-          Effect.retry({
-            while: (err) => err._tag === "NotAcquired",
-            schedule: retrySchedule,
-          }),
-          Effect.catchTag("NotAcquired", () => Effect.fail(new LockTimeoutError({ key }))),
-        )
+        Effect.gen(function* () {
+          const start = performance.now()
+          let delay = BASE_DELAY_MS
+          while (true) {
+            const seenGeneration = lockWakeupGeneration(lockfile)
+            const handle = yield* tryAcquireLockDir(lockfile, key).pipe(
+              Effect.catchTag("NotAcquired", () => Effect.succeed(undefined)),
+            )
+            if (handle) return handle
+            if (performance.now() - start >= TIMEOUT_MS) return yield* new LockTimeoutError({ key })
+            const reason = yield* sleepForWakeup(lockfile, jitter(delay), seenGeneration)
+            delay = reason === "woken" ? BASE_DELAY_MS : Math.min(MAX_DELAY_MS, Math.floor(delay * 1.5))
+          }
+        })
 
       // -- release --
 
@@ -245,6 +288,7 @@ export namespace EffectFlock {
           if (parsed.token !== handle.token) return yield* Effect.die(new ReleaseError({ detail: "token mismatch" }))
 
           yield* forceRemove(handle.lockDir)
+          notifyLockWaiter(handle.lockDir)
         })
 
       // -- build service --

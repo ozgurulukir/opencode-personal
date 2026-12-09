@@ -3,6 +3,7 @@ import os from "os"
 import { randomBytes, randomUUID } from "crypto"
 import { mkdir, readFile, rm, stat, utimes, writeFile } from "fs/promises"
 import { Hash } from "./hash"
+import { lockWakeupGeneration, notifyLockWaiter, subscribeLockWakeup } from "./lock-wakeups"
 import { Effect } from "effect"
 
 export type FlockGlobal = {
@@ -29,21 +30,10 @@ export namespace Flock {
     maxDelayMs: 1_000,
   }
 
-  // Per-lockDir wakeup queue for same-process contenders so releasing a lock
-  // immediately schedules a local waiter instead of sleeping for an entire
-  // exponential-backoff tick. This is only a hint: the atomic mkdir in
-  // tryAcquireLockDir remains the arbiter, new callers may bypass the queue,
-  // and acquisition order is not guaranteed.
-  const waiters = new Map<string, Array<() => void>>()
-
-  function notifyWaiter(lockDir: string) {
-    const key = path.resolve(lockDir)
-    const queue = waiters.get(key)
-    if (!queue || queue.length === 0) return
-    const next = queue.shift()
-    if (queue.length === 0) waiters.delete(key)
-    next?.()
-  }
+  // Same-process wakeup hints come from the shared registry in
+  // ./lock-wakeups so EffectFlock waiters on the same lock directory are
+  // woken by releases here (and vice versa). See that module for the
+  // lost-wakeup generation protocol.
 
   export interface WaitEvent {
     key: string
@@ -89,7 +79,7 @@ export namespace Flock {
     return value
   }
 
-  function sleepForLock(ms: number, lockDir: string, signal?: AbortSignal) {
+  function sleepForLock(ms: number, lockDir: string, signal?: AbortSignal, seenGeneration?: number) {
     return new Promise<"timer" | "woken">((resolve, reject) => {
       if (signal?.aborted) {
         reject(signal.reason ?? new Error("Aborted"))
@@ -97,7 +87,7 @@ export namespace Flock {
       }
 
       let timer: NodeJS.Timeout | undefined
-      const key = path.resolve(lockDir)
+      let unsubscribe: (() => void) | undefined
 
       const cleanup = () => {
         if (timer) {
@@ -105,12 +95,7 @@ export namespace Flock {
           timer = undefined
         }
         signal?.removeEventListener("abort", abort)
-        const queue = waiters.get(key)
-        if (queue) {
-          const idx = queue.indexOf(wake)
-          if (idx !== -1) queue.splice(idx, 1)
-          if (queue.length === 0) waiters.delete(key)
-        }
+        unsubscribe?.()
       }
 
       const wake = () => {
@@ -128,9 +113,7 @@ export namespace Flock {
         reject(signal?.reason ?? new Error("Aborted"))
       }
 
-      const queue = waiters.get(key) ?? []
-      queue.push(wake)
-      waiters.set(key, queue)
+      unsubscribe = subscribeLockWakeup(lockDir, wake, seenGeneration)
       signal?.addEventListener("abort", abort, { once: true })
       timer = setTimeout(done, ms)
     })
@@ -298,7 +281,7 @@ export namespace Flock {
       }
 
       await rm(lockDir, { recursive: true, force: true })
-      notifyWaiter(lockDir)
+      notifyLockWaiter(lockDir)
     }
 
     return {
@@ -317,10 +300,23 @@ export namespace Flock {
     const stop = start + opts.timeoutMs
     let attempt = 0
     let delay = opts.baseDelayMs
+    // True when the last sleep ended by wakeup and no acquire attempt has
+    // consumed it yet. If this waiter aborts in that window, hand the wakeup
+    // to the next waiter instead of letting it sleep until its timer fires
+    // while the lock sits free.
+    let wakePending = false
 
     while (true) {
-      input.signal?.throwIfAborted()
+      if (input.signal?.aborted) {
+        if (wakePending) notifyLockWaiter(lockDir)
+        input.signal.throwIfAborted()
+      }
+      wakePending = false
 
+      // Capture the wakeup generation before attempting: a release landing
+      // during the attempt (or during onWait below) advances it, and
+      // sleepForLock then wakes immediately instead of missing the release.
+      const seenGeneration = lockWakeupGeneration(lockDir)
       const res = await tryAcquireLockDir(lockDir, opts)
       if (res.acquired) {
         return res
@@ -339,7 +335,14 @@ export namespace Flock {
         delay: ms,
         waited: Math.round(now - start),
       })
-      const reason = await sleepForLock(ms, lockDir, input.signal)
+      const reason = await sleepForLock(ms, lockDir, input.signal, seenGeneration).catch((err: unknown) => {
+        // Aborted while waiting, but a release landed during the attempt or
+        // onWait: this waiter consumed that release, so pass the wakeup to
+        // the next waiter instead of leaving the lock apparently held.
+        if (input.signal?.aborted && lockWakeupGeneration(lockDir) !== seenGeneration) notifyLockWaiter(lockDir)
+        throw err
+      })
+      wakePending = reason === "woken"
       delay = reason === "woken" ? opts.baseDelayMs : Math.min(opts.maxDelayMs, Math.floor(delay * 1.5))
     }
   }

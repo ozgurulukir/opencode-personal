@@ -3,6 +3,10 @@ import fs from "fs/promises"
 import { spawn } from "child_process"
 import path from "path"
 import os from "os"
+import { Effect, Layer } from "effect"
+import { AppFileSystem } from "@opencode-ai/core/filesystem"
+import { Global } from "@opencode-ai/core/global"
+import { EffectFlock } from "@opencode-ai/core/util/effect-flock"
 import { Flock } from "@opencode-ai/core/util/flock"
 import { Hash } from "@opencode-ai/core/util/hash"
 
@@ -486,5 +490,111 @@ describe("util.flock", () => {
     await holder.release()
     expect(await healthyWaiter).toBe("ok")
     expect(performance.now() - released).toBeLessThan(1_000)
+  })
+
+  test("wakes a waiter when the release lands during onWait", async () => {
+    await using tmp = await tmpdir()
+    const dir = path.join(tmp.path, "locks")
+    const key = "flock:lost-wakeup"
+
+    const holder = await Flock.acquire(key, { dir, timeoutMs: 5_000 })
+    let signalEntered!: () => void
+    const entered = new Promise<void>((resolve) => {
+      signalEntered = resolve
+    })
+    let openGate!: () => void
+    const gate = new Promise<void>((resolve) => {
+      openGate = resolve
+    })
+    // Long poll delays: only the wakeup path can resolve this waiter
+    // promptly. The release happens while the waiter is still inside
+    // onWait, before it enqueues — the generation recheck must catch it.
+    const waiter = Flock.withLock(key, async () => "ok", {
+      dir,
+      timeoutMs: 5_000,
+      baseDelayMs: 60_000,
+      maxDelayMs: 60_000,
+      onWait: async () => {
+        signalEntered()
+        await gate
+      },
+    })
+
+    await entered
+    const released = performance.now()
+    await holder.release()
+    openGate()
+    expect(await waiter).toBe("ok")
+    expect(performance.now() - released).toBeLessThan(1_000)
+  }, 10_000)
+
+  test("wakes waiters reached through a symlinked lock root spelling", async () => {
+    if (process.platform === "win32") return
+    await using tmp = await tmpdir()
+    const dir = path.join(tmp.path, "locks")
+    const linkDir = path.join(tmp.path, "locks-link")
+    await fs.mkdir(dir, { recursive: true })
+    await fs.symlink(dir, linkDir, "dir")
+    const key = "flock:symlink-root"
+
+    const holder = await Flock.acquire(key, { dir, timeoutMs: 5_000 })
+    const waiter = Flock.withLock(key, async () => "ok", {
+      dir: linkDir,
+      timeoutMs: 5_000,
+      baseDelayMs: 60_000,
+      maxDelayMs: 60_000,
+    })
+
+    await sleep(50)
+    const released = performance.now()
+    await holder.release()
+    expect(await waiter).toBe("ok")
+    expect(performance.now() - released).toBeLessThan(1_000)
+  })
+
+  test("wakes a Flock waiter when an EffectFlock holder releases", async () => {
+    await using tmp = await tmpdir()
+    const dir = path.join(tmp.path, "locks")
+    const key = "flock:mixed-holder"
+
+    const testGlobal = Global.layerWith({
+      home: os.homedir(),
+      data: os.tmpdir(),
+      cache: os.tmpdir(),
+      config: os.tmpdir(),
+      state: os.tmpdir(),
+      bin: os.tmpdir(),
+      log: os.tmpdir(),
+    })
+    const layer = EffectFlock.layer.pipe(Layer.provide(testGlobal), Layer.provide(AppFileSystem.defaultLayer))
+
+    let openGate!: () => void
+    const gate = new Promise<void>((resolve) => {
+      openGate = resolve
+    })
+    const holder = Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const flock = yield* EffectFlock.Service
+          yield* flock.acquire(key, dir)
+          yield* Effect.promise(() => gate)
+        }),
+      ).pipe(Effect.provide(layer)),
+    )
+
+    await sleep(150)
+    const waiter = Flock.withLock(key, async () => "ok", {
+      dir,
+      timeoutMs: 5_000,
+      baseDelayMs: 60_000,
+      maxDelayMs: 60_000,
+    })
+
+    await sleep(50)
+    const released = performance.now()
+    openGate()
+    expect(await waiter).toBe("ok")
+    expect(performance.now() - released).toBeLessThan(1_000)
+    await holder
   })
 })
