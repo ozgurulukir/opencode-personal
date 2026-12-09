@@ -42,6 +42,36 @@ function cursor(input: Record<string, unknown>) {
   return Buffer.from(JSON.stringify(input)).toString("base64url")
 }
 
+const summaryText = [
+  "## Goal",
+  "- Exercise session summarize.",
+  "",
+  "## Constraints & Preferences",
+  "- Use fake LLM.",
+  "",
+  "## Progress",
+  "### Done",
+  "- Summary generated.",
+  "",
+  "### In Progress",
+  "- (none)",
+  "",
+  "### Blocked",
+  "- (none)",
+  "",
+  "## Key Decisions",
+  "- Keep route local.",
+  "",
+  "## Next Steps",
+  "- (none)",
+  "",
+  "## Critical Context",
+  "- Test fixture.",
+  "",
+  "## Relevant Files",
+  "- test/server/httpapi-exercise/index.ts: scenario",
+].join("\n")
+
 const scenarios: Scenario[] = [
   http.protected
     .get("/global/health", "global.health")
@@ -226,6 +256,23 @@ const scenarios: Scenario[] = [
     }))
     .json(200, (body) => {
       check(body === true, "permission reply should return true even when request is no longer pending")
+    }),
+  http.protected.get("/permission/approved", "permission.listApproved").json(200, array),
+  http.protected
+    .post("/permission/approved/remove", "permission.removeApproved")
+    .at((ctx) => ({
+      path: "/permission/approved/remove",
+      headers: ctx.headers(),
+      body: { permission: "bash", pattern: "*" },
+    }))
+    .json(200, (body) => {
+      check(body === false, "removing a rule that is not approved should return false")
+    }),
+  http.protected
+    .post("/permission/approved/clear", "permission.clearApproved")
+    .at((ctx) => ({ path: "/permission/approved/clear", headers: ctx.headers() }))
+    .json(200, (body) => {
+      check(body === true, "clearing approved permissions should return true")
     }),
   http.protected.get("/question", "question.list").json(200, array),
   http.protected
@@ -458,6 +505,10 @@ const scenarios: Scenario[] = [
   http.protected
     .post("/experimental/workspace/sync-list", "experimental.workspace.syncList")
     .status(204, undefined, "status"),
+  // A missing (or foreign-project) workspace id is rejected by the handler's
+  // project-scoping guard. The success path needs a booted workspace instance
+  // (OPENCODE_EXPERIMENTAL_WORKSPACES), which this exerciser does not enable;
+  // workspace create/remove lifecycle is covered by test/control-plane/workspace.test.ts.
   http.protected
     .delete("/experimental/workspace/{id}", "experimental.workspace.remove")
     .mutating()
@@ -465,7 +516,7 @@ const scenarios: Scenario[] = [
       path: route("/experimental/workspace/{id}", { id: "wrk_httpapi_missing" }),
       headers: ctx.headers(),
     }))
-    .status(200),
+    .status(404),
   http.protected
     .post("/experimental/workspace/warp", "experimental.workspace.warp")
     .at((ctx) => ({
@@ -757,13 +808,16 @@ const scenarios: Scenario[] = [
       headers: ctx.headers(),
       body: { prompt: { text: "hello v2" } },
     }))
-    .json(200, (body, ctx) => {
+    .json(200, (body) => {
       object(body)
-      check(isRecord(body) && body.type === "user", "v2 prompt should return a user message")
+      object(body.user)
+      check(body.user.type === "user", "v2 prompt should return a user message")
       check(
-        isRecord(body) && typeof body.text === "string" && body.text.includes("hello v2"),
+        typeof body.user.text === "string" && body.user.text.includes("hello v2"),
         "v2 user message should contain the prompt text",
       )
+      object(body.assistant)
+      check(body.assistant.type === "assistant", "v2 prompt should return the final assistant message")
     }),
   http.protected
     .post("/api/session/{sessionID}/compact", "v2.session.compact")
@@ -781,6 +835,482 @@ const scenarios: Scenario[] = [
       headers: ctx.headers(),
     }))
     .status(204, undefined, "none"),
+  http.protected
+    .post("/api/session", "v2.session.create")
+    .mutating()
+    .at((ctx) => ({ path: "/api/session", headers: ctx.headers(), body: { title: "V2 created session" } }))
+    .json(
+      200,
+      (body, ctx) => {
+        object(body)
+        check(typeof body.id === "string", "v2 create should return a session id")
+        check(body.title === "V2 created session", "v2 create should use the requested title")
+        check(body.directory === ctx.directory, "v2 create should use the scenario directory")
+      },
+      "status",
+    ),
+  http.protected
+    .get("/api/session/{sessionID}", "v2.session.get")
+    .seeded((ctx) => ctx.session({ title: "V2 get session" }))
+    .at((ctx) => ({ path: route("/api/session/{sessionID}", { sessionID: ctx.state.id }), headers: ctx.headers() }))
+    .json(200, (body, ctx) => {
+      object(body)
+      check(body.id === ctx.state.id, "v2 get should return the requested session")
+      check(body.title === "V2 get session", "v2 get should preserve the seeded title")
+    }),
+  http.protected
+    .get("/api/session/{sessionID}", "v2.session.get.missing")
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}", { sessionID: "ses_httpapi_missing" }),
+      headers: ctx.headers(),
+    }))
+    .status(404),
+  http.protected
+    .patch("/api/session/{sessionID}", "v2.session.update")
+    .mutating()
+    .seeded((ctx) => ctx.session({ title: "V2 before rename" }))
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+      body: { title: "V2 after rename" },
+    }))
+    .json(
+      200,
+      (body) => {
+        object(body)
+        check(body.title === "V2 after rename", "v2 update should return the new title")
+      },
+      "status",
+    ),
+  http.protected
+    .delete("/api/session/{sessionID}", "v2.session.remove")
+    .mutating()
+    .seeded((ctx) => ctx.session({ title: "V2 delete session" }))
+    .at((ctx) => ({ path: route("/api/session/{sessionID}", { sessionID: ctx.state.id }), headers: ctx.headers() }))
+    .jsonEffect(200, (body, ctx) =>
+      Effect.gen(function* () {
+        check(body === true, "v2 remove should return true")
+        check((yield* ctx.sessionGet(ctx.state.id)) === undefined, "v2 removed session should not remain in storage")
+      }),
+    ),
+  http.protected
+    .post("/api/session/{sessionID}/fork", "v2.session.fork")
+    .mutating()
+    .seeded((ctx) => ctx.session({ title: "V2 fork source" }))
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/fork", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+      body: {},
+    }))
+    .json(
+      200,
+      (body, ctx) => {
+        object(body)
+        check(typeof body.id === "string" && body.id !== ctx.state.id, "v2 fork should return a new session")
+      },
+      "status",
+    ),
+  http.protected
+    .get("/api/session/{sessionID}/children", "v2.session.children")
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const parent = yield* ctx.session({ title: "V2 parent" })
+        const child = yield* ctx.session({ title: "V2 child", parentID: parent.id })
+        return { parent, child }
+      }),
+    )
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/children", { sessionID: ctx.state.parent.id }),
+      headers: ctx.headers(),
+    }))
+    .json(200, (body, ctx) => {
+      array(body)
+      check(
+        body.some((item) => isRecord(item) && item.id === ctx.state.child.id && item.parentID === ctx.state.parent.id),
+        "v2 children should include the seeded child",
+      )
+    }),
+  http.protected
+    .get("/api/session/status", "v2.session.status")
+    .seeded((ctx) => ctx.session({ title: "V2 status session" }))
+    .json(200, object),
+  http.protected
+    .post("/api/session/{sessionID}/abort", "v2.session.abort")
+    .mutating()
+    .seeded((ctx) => ctx.session({ title: "V2 abort session" }))
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/abort", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+    }))
+    .json(200, (body) => {
+      check(body === true, "v2 abort should return true")
+    }),
+  http.protected
+    .get("/api/session/{sessionID}/todo", "v2.session.todo")
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const session = yield* ctx.session({ title: "V2 todo session" })
+        const todos: TodoInfo[] = [{ content: "cover v2 todo", status: "pending", priority: "high" }]
+        yield* ctx.todos(session.id, todos)
+        return { session, todos }
+      }),
+    )
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/todo", { sessionID: ctx.state.session.id }),
+      headers: ctx.headers(),
+    }))
+    .json(200, (body, ctx) => {
+      check(stable(body) === stable(ctx.state.todos), "v2 todos should match the seeded state")
+    }),
+  http.protected
+    .get("/api/session/{sessionID}/diff", "v2.session.diff")
+    .seeded((ctx) => ctx.session({ title: "V2 diff session" }))
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/diff", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+    }))
+    .json(200, array),
+  http.protected
+    .get("/api/session/{sessionID}/message/{messageID}", "v2.session.message")
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const session = yield* ctx.session({ title: "V2 message get" })
+        const message = yield* ctx.message(session.id, { text: "read v2" })
+        return { session, message }
+      }),
+    )
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/message/{messageID}", {
+        sessionID: ctx.state.session.id,
+        messageID: ctx.state.message.info.id,
+      }),
+      headers: ctx.headers(),
+    }))
+    .json(200, (body, ctx) => {
+      object(body)
+      check(
+        isRecord(body.info) && body.info.id === ctx.state.message.info.id,
+        "v2 message should return the seeded message",
+      )
+      check(
+        Array.isArray(body.parts) && body.parts.some((part) => isRecord(part) && part.id === ctx.state.message.part.id),
+        "v2 message should include the seeded part",
+      )
+    }),
+  http.protected
+    .delete("/api/session/{sessionID}/message/{messageID}", "v2.session.deleteMessage")
+    .mutating()
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const session = yield* ctx.session({ title: "V2 message delete" })
+        const message = yield* ctx.message(session.id, { text: "delete v2 message" })
+        return { session, message }
+      }),
+    )
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/message/{messageID}", {
+        sessionID: ctx.state.session.id,
+        messageID: ctx.state.message.info.id,
+      }),
+      headers: ctx.headers(),
+    }))
+    .jsonEffect(200, (body, ctx) =>
+      Effect.gen(function* () {
+        check(body === true, "v2 delete message should return true")
+        check((yield* ctx.messages(ctx.state.session.id)).length === 0, "v2 deleted message should not remain")
+      }),
+    ),
+  http.protected
+    .delete("/api/session/{sessionID}/message/{messageID}/part/{partID}", "v2.session.deletePart")
+    .mutating()
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const session = yield* ctx.session({ title: "V2 part delete" })
+        const message = yield* ctx.message(session.id, { text: "delete v2 part" })
+        return { session, message }
+      }),
+    )
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/message/{messageID}/part/{partID}", {
+        sessionID: ctx.state.session.id,
+        messageID: ctx.state.message.info.id,
+        partID: ctx.state.message.part.id,
+      }),
+      headers: ctx.headers(),
+    }))
+    .jsonEffect(200, (body, ctx) =>
+      Effect.gen(function* () {
+        check(body === true, "v2 delete part should return true")
+        check((yield* ctx.messages(ctx.state.session.id))[0]?.parts.length === 0, "v2 deleted part should not remain")
+      }),
+    ),
+  http.protected
+    .patch("/api/session/{sessionID}/message/{messageID}/part/{partID}", "v2.session.updatePart")
+    .mutating()
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const session = yield* ctx.session({ title: "V2 part update" })
+        const message = yield* ctx.message(session.id, { text: "before v2" })
+        return { session, message }
+      }),
+    )
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/message/{messageID}/part/{partID}", {
+        sessionID: ctx.state.session.id,
+        messageID: ctx.state.message.info.id,
+        partID: ctx.state.message.part.id,
+      }),
+      headers: ctx.headers(),
+      body: { ...ctx.state.message.part, text: "after v2" },
+    }))
+    .json(
+      200,
+      (body) => {
+        object(body)
+        check(body.type === "text" && body.text === "after v2", "v2 updated part should be returned")
+      },
+      "status",
+    ),
+  http.protected
+    .post("/api/session/{sessionID}/permissions/{permissionID}", "v2.session.permission")
+    .seeded((ctx) => ctx.session({ title: "V2 permission session" }))
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/permissions/{permissionID}", {
+        sessionID: ctx.state.id,
+        permissionID: "per_httpapi_v2",
+      }),
+      headers: ctx.headers(),
+      body: { response: "once" },
+    }))
+    .json(200, (body) => {
+      check(body === true, "v2 permission response should return true even without a pending request")
+    }),
+  http.protected
+    .post("/api/session/{sessionID}/predict", "v2.session.predict")
+    .seeded((ctx) => ctx.session({ title: "V2 predict session" }))
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/predict", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+    }))
+    .json(200, (body) => {
+      object(body)
+      check(typeof body.prediction === "string", "v2 predict should return a string prediction")
+    }),
+  http.protected
+    .post("/api/session/{sessionID}/prompt_async", "v2.session.prompt_async")
+    .preserveDatabase()
+    .withLlm()
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const session = yield* ctx.session({ title: "V2 async prompt" })
+        yield* ctx.llmText("fake v2 async assistant")
+        yield* ctx.llmText("fake v2 async assistant")
+        return session
+      }),
+    )
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/prompt_async", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+      body: {
+        agent: "build",
+        model: { providerID: "test", modelID: "test-model" },
+        parts: [{ type: "text", text: "hello async v2" }],
+      },
+    }))
+    .status(
+      204,
+      (ctx) =>
+        Effect.gen(function* () {
+          yield* ctx.llmWait(1)
+        }),
+      "status",
+    ),
+  http.protected
+    .post("/api/session/{sessionID}/command", "v2.session.command")
+    .preserveDatabase()
+    .withLlm()
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const session = yield* ctx.session({ title: "V2 command session" })
+        yield* ctx.llmText("v2 command done")
+        yield* ctx.llmText("v2 command done")
+        return session
+      }),
+    )
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/command", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+      body: { command: "init", arguments: "", model: "test/test-model" },
+    }))
+    .jsonEffect(
+      200,
+      (body, ctx) =>
+        Effect.gen(function* () {
+          object(body)
+          object(body.user)
+          check(body.user.type === "user", "v2 command should return the user message")
+          object(body.assistant)
+          check(body.assistant.type === "assistant", "v2 command should return the assistant message")
+          yield* ctx.llmWait(1)
+        }),
+      "status",
+    ),
+  http.protected
+    .post("/api/session/{sessionID}/init", "v2.session.init")
+    .preserveDatabase()
+    .withLlm()
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const session = yield* ctx.session({ title: "V2 init session" })
+        const message = yield* ctx.message(session.id, { text: "initialize v2" })
+        yield* ctx.llmText("v2 initialized")
+        yield* ctx.llmText("v2 initialized")
+        return { session, message }
+      }),
+    )
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/init", { sessionID: ctx.state.session.id }),
+      headers: ctx.headers(),
+      body: { providerID: "test", modelID: "test-model", messageID: ctx.state.message.info.id },
+    }))
+    .jsonEffect(
+      200,
+      (body, ctx) =>
+        Effect.gen(function* () {
+          check(body === true, "v2 init should return true")
+          yield* ctx.llmWait(1)
+        }),
+      "status",
+    ),
+  http.protected
+    .post("/api/session/{sessionID}/shell", "v2.session.shell")
+    .preserveDatabase()
+    .mutating()
+    .seeded((ctx) => ctx.session({ title: "V2 shell session" }))
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/shell", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+      body: { agent: "build", model: { providerID: "test", modelID: "test-model" }, command: "printf v2-shell-ok" },
+    }))
+    .status(
+      204,
+      (ctx) =>
+        Effect.gen(function* () {
+          const messages = yield* ctx.messages(ctx.state.id)
+          check(
+            messages.some((item) => item.info.role === "assistant"),
+            "v2 shell should persist an assistant message",
+          )
+        }),
+      "status",
+    ),
+  http.protected
+    .post("/api/session/{sessionID}/summarize", "v2.session.summarize")
+    .preserveDatabase()
+    .withLlm()
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const session = yield* ctx.session({ title: "V2 summarize session" })
+        yield* ctx.message(session.id, { text: "summarize v2 work" })
+        yield* ctx.llmText(summaryText)
+        yield* ctx.llmText(summaryText)
+        return session
+      }),
+    )
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/summarize", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+      body: { providerID: "test", modelID: "test-model", auto: false },
+    }))
+    .jsonEffect(
+      200,
+      (body, ctx) =>
+        Effect.gen(function* () {
+          check(body === true, "v2 summarize should return true")
+          const messages = yield* ctx.messages(ctx.state.id)
+          check(
+            messages.some((item) => item.info.role === "assistant" && item.info.summary === true),
+            "v2 summarize should create a summary assistant message",
+          )
+          yield* ctx.llmWait(1)
+        }),
+      "status",
+    ),
+  http.protected
+    .post("/api/session/{sessionID}/revert", "v2.session.revert")
+    .mutating()
+    .seeded((ctx) =>
+      Effect.gen(function* () {
+        const session = yield* ctx.session({ title: "V2 revert session" })
+        const message = yield* ctx.message(session.id, { text: "revert v2" })
+        return { session, message }
+      }),
+    )
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/revert", { sessionID: ctx.state.session.id }),
+      headers: ctx.headers(),
+      body: { messageID: ctx.state.message.info.id },
+    }))
+    .json(
+      200,
+      (body, ctx) => {
+        object(body)
+        check(body.id === ctx.state.session.id, "v2 revert should return the session")
+        check(
+          isRecord(body.revert) && body.revert.messageID === ctx.state.message.info.id,
+          "v2 revert should record the reverted message",
+        )
+      },
+      "status",
+    ),
+  http.protected
+    .post("/api/session/{sessionID}/unrevert", "v2.session.unrevert")
+    .mutating()
+    .seeded((ctx) => ctx.session({ title: "V2 unrevert session" }))
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/unrevert", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+    }))
+    .json(
+      200,
+      (body, ctx) => {
+        object(body)
+        check(body.id === ctx.state.id, "v2 unrevert should return the session")
+      },
+      "status",
+    ),
+  http.protected
+    .post("/api/session/{sessionID}/share", "v2.session.share")
+    .mutating()
+    .seeded((ctx) => ctx.session({ title: "V2 share session" }))
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/share", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+    }))
+    .json(
+      200,
+      (body, ctx) => {
+        object(body)
+        check(body.id === ctx.state.id, "v2 share should return the session")
+      },
+      "status",
+    ),
+  http.protected
+    .delete("/api/session/{sessionID}/share", "v2.session.unshare")
+    .mutating()
+    .seeded((ctx) => ctx.session({ title: "V2 unshare session" }))
+    .at((ctx) => ({
+      path: route("/api/session/{sessionID}/share", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+    }))
+    .json(
+      200,
+      (body, ctx) => {
+        object(body)
+        check(body.id === ctx.state.id, "v2 unshare should return the session")
+      },
+      "status",
+    ),
   http.protected
     .get("/session", "session.list")
     .seeded((ctx) => ctx.session({ title: "List me" }))
@@ -1131,6 +1661,17 @@ const scenarios: Scenario[] = [
       }),
     ),
   http.protected
+    .post("/session/{sessionID}/predict", "session.predict")
+    .seeded((ctx) => ctx.session({ title: "Predict session" }))
+    .at((ctx) => ({
+      path: route("/session/{sessionID}/predict", { sessionID: ctx.state.id }),
+      headers: ctx.headers(),
+    }))
+    .json(200, (body) => {
+      object(body)
+      check(typeof body.prediction === "string", "predict should return a string prediction")
+    }),
+  http.protected
     .post("/session/{sessionID}/command", "session.command")
     .preserveDatabase()
     .withLlm()
@@ -1187,37 +1728,8 @@ const scenarios: Scenario[] = [
       Effect.gen(function* () {
         const session = yield* ctx.session({ title: "Summarize session" })
         yield* ctx.message(session.id, { text: "summarize this work" })
-        const summary = [
-          "## Goal",
-          "- Exercise session summarize.",
-          "",
-          "## Constraints & Preferences",
-          "- Use fake LLM.",
-          "",
-          "## Progress",
-          "### Done",
-          "- Summary generated.",
-          "",
-          "### In Progress",
-          "- (none)",
-          "",
-          "### Blocked",
-          "- (none)",
-          "",
-          "## Key Decisions",
-          "- Keep route local.",
-          "",
-          "## Next Steps",
-          "- (none)",
-          "",
-          "## Critical Context",
-          "- Test fixture.",
-          "",
-          "## Relevant Files",
-          "- test/server/httpapi-exercise/index.ts: scenario",
-        ].join("\n")
-        yield* ctx.llmText(summary)
-        yield* ctx.llmText(summary)
+        yield* ctx.llmText(summaryText)
+        yield* ctx.llmText(summaryText)
         return session
       }),
     )
@@ -1389,6 +1901,10 @@ const llmScenarios = new Set([
   "session.command",
   "session.summarize",
   "v2.session.prompt",
+  "v2.session.prompt_async",
+  "v2.session.command",
+  "v2.session.init",
+  "v2.session.summarize",
 ])
 
 const main = Effect.gen(function* () {
