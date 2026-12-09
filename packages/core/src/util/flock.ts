@@ -29,16 +29,19 @@ export namespace Flock {
     maxDelayMs: 1_000,
   }
 
-  // Per-lockDir FIFO wakeup queue for same-process contenders so releasing a
-  // lock immediately schedules the next local waiter instead of sleeping for
-  // an entire exponential-backoff tick.
+  // Per-lockDir wakeup queue for same-process contenders so releasing a lock
+  // immediately schedules a local waiter instead of sleeping for an entire
+  // exponential-backoff tick. This is only a hint: the atomic mkdir in
+  // tryAcquireLockDir remains the arbiter, new callers may bypass the queue,
+  // and acquisition order is not guaranteed.
   const waiters = new Map<string, Array<() => void>>()
 
   function notifyWaiter(lockDir: string) {
-    const queue = waiters.get(lockDir)
+    const key = path.resolve(lockDir)
+    const queue = waiters.get(key)
     if (!queue || queue.length === 0) return
     const next = queue.shift()
-    if (queue.length === 0) waiters.delete(lockDir)
+    if (queue.length === 0) waiters.delete(key)
     next?.()
   }
 
@@ -94,6 +97,7 @@ export namespace Flock {
       }
 
       let timer: NodeJS.Timeout | undefined
+      const key = path.resolve(lockDir)
 
       const cleanup = () => {
         if (timer) {
@@ -101,11 +105,11 @@ export namespace Flock {
           timer = undefined
         }
         signal?.removeEventListener("abort", abort)
-        const queue = waiters.get(lockDir)
+        const queue = waiters.get(key)
         if (queue) {
           const idx = queue.indexOf(wake)
           if (idx !== -1) queue.splice(idx, 1)
-          if (queue.length === 0) waiters.delete(lockDir)
+          if (queue.length === 0) waiters.delete(key)
         }
       }
 
@@ -124,9 +128,9 @@ export namespace Flock {
         reject(signal?.reason ?? new Error("Aborted"))
       }
 
-      const queue = waiters.get(lockDir) ?? []
+      const queue = waiters.get(key) ?? []
       queue.push(wake)
-      waiters.set(lockDir, queue)
+      waiters.set(key, queue)
       signal?.addEventListener("abort", abort, { once: true })
       timer = setTimeout(done, ms)
     })

@@ -452,7 +452,8 @@ describe("util.flock", () => {
 
     expect(maxActive).toBe(1)
     expect(order).toHaveLength(16)
-    expect(elapsed).toBeLessThan(1_500)
+    expect(new Set(order).size).toBe(16)
+    expect(elapsed).toBeLessThan(1_000)
   })
 
   test("cleans up aborted waiters without stalling remaining contenders", async () => {
@@ -467,16 +468,23 @@ describe("util.flock", () => {
       signal: controller.signal,
       timeoutMs: 5_000,
     })
+    // Long poll delays: only the release wakeup can resolve this waiter
+    // promptly, so a corrupted queue (e.g. aborted entry left behind) fails
+    // here instead of being rescued by the next backoff tick.
     const healthyWaiter = Flock.withLock(key, async () => "ok", {
       dir,
       timeoutMs: 5_000,
+      baseDelayMs: 60_000,
+      maxDelayMs: 60_000,
     })
 
     await sleep(30)
     controller.abort(new Error("cancelled waiter"))
     await expect(abortedWaiter).rejects.toThrow("cancelled waiter")
 
+    const released = performance.now()
     await holder.release()
     expect(await healthyWaiter).toBe("ok")
+    expect(performance.now() - released).toBeLessThan(1_000)
   })
 })
