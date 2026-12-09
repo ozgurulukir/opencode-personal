@@ -1,46 +1,72 @@
 import { describe, expect, test } from "bun:test"
-import path from "path"
 import { Effect, Layer } from "effect"
+import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
+import * as Log from "@opencode-ai/core/util/log"
 import { Session } from "@/session/session"
 import { SessionPrompt } from "../../src/session/prompt"
-import * as Log from "@opencode-ai/core/util/log"
-import { Instance } from "../../src/project/instance"
-import { WithInstance } from "../../src/project/with-instance"
 import { MessageV2 } from "../../src/session/message-v2"
+import { provideTmpdirServer } from "../fixture/fixture"
+import { testEffect } from "../lib/effect"
+import { TestLLMServer } from "../lib/llm-server"
 
-const projectRoot = path.join(__dirname, "../..")
 void Log.init({ print: false })
 
-// Skip tests if no API key is available
-const hasApiKey = !!process.env.ANTHROPIC_API_KEY
+// These integration cases drive the real provider → AI SDK → HTTP path against
+// the local TestLLMServer (OpenAI-compatible SSE), so no API key is required and
+// they run unconditionally in CI. The server can stream tool calls, which is
+// exactly how the loop receives `StructuredOutput` invocations.
+const it = testEffect(
+  Layer.mergeAll(TestLLMServer.layer, CrossSpawnSpawner.defaultLayer, SessionPrompt.defaultLayer, Session.defaultLayer),
+)
 
-// Helper to run test within Instance context
-async function withInstance<T>(fn: () => Promise<T>): Promise<T> {
-  return WithInstance.provide({
-    directory: projectRoot,
-    fn,
-  })
-}
-
-function run<A, E>(fx: Effect.Effect<A, E, SessionPrompt.Service | Session.Service>) {
-  return Effect.runPromise(
-    fx.pipe(Effect.scoped, Effect.provide(Layer.mergeAll(SessionPrompt.defaultLayer, Session.defaultLayer))),
-  )
+// Registers a custom "test" provider whose only model points at the stub server.
+function providerCfg(url: string) {
+  return {
+    provider: {
+      test: {
+        name: "Test",
+        id: "test",
+        env: [],
+        npm: "@ai-sdk/openai-compatible",
+        models: {
+          "test-model": {
+            id: "test-model",
+            name: "Test Model",
+            attachment: false,
+            reasoning: false,
+            temperature: false,
+            tool_call: true,
+            release_date: "2025-01-01",
+            limit: { context: 100000, output: 10000 },
+            cost: { input: 0, output: 0 },
+            options: {},
+          },
+        },
+        options: {
+          apiKey: "test-key",
+          baseURL: url,
+        },
+      },
+    },
+  }
 }
 
 describe("StructuredOutput Integration", () => {
-  test.skipIf(!hasApiKey)(
+  it.live(
     "produces structured output with simple schema",
-    async () => {
-      await withInstance(() =>
-        run(
+    () =>
+      provideTmpdirServer(
+        ({ llm }) =>
           Effect.gen(function* () {
             const prompt = yield* SessionPrompt.Service
             const sessions = yield* Session.Service
             const session = yield* sessions.create({ title: "Structured Output Test" })
 
+            yield* llm.tool("StructuredOutput", { answer: 4, explanation: "2 + 2 = 4" })
+
             const result = yield* prompt.prompt({
               sessionID: session.id,
+              agent: "build",
               parts: [
                 {
                   type: "text",
@@ -67,34 +93,39 @@ describe("StructuredOutput Integration", () => {
               expect(result.info.structured).toBeDefined()
               expect(typeof result.info.structured).toBe("object")
 
-              const output = result.info.structured as any
+              const output = result.info.structured
               expect(output.answer).toBe(4)
 
               // Verify no error was set
               expect(result.info.error).toBeUndefined()
             }
 
-            // Clean up
-            // Note: Not removing session to avoid race with background SessionSummary.summarize
+            // One model round-trip: the structured tool call ends the turn.
+            expect(yield* llm.calls).toBe(1)
           }),
-        ),
-      )
-    },
-    60000,
+        { git: true, config: providerCfg },
+      ),
+    30_000,
   )
 
-  test.skipIf(!hasApiKey)(
+  it.live(
     "produces structured output with nested objects",
-    async () => {
-      await withInstance(() =>
-        run(
+    () =>
+      provideTmpdirServer(
+        ({ llm }) =>
           Effect.gen(function* () {
             const prompt = yield* SessionPrompt.Service
             const sessions = yield* Session.Service
             const session = yield* sessions.create({ title: "Nested Schema Test" })
 
+            yield* llm.tool("StructuredOutput", {
+              company: { name: "Anthropic", founded: 2021 },
+              products: ["Claude"],
+            })
+
             const result = yield* prompt.prompt({
               sessionID: session.id,
+              agent: "build",
               parts: [
                 {
                   type: "text",
@@ -129,7 +160,7 @@ describe("StructuredOutput Integration", () => {
             expect(result.info.role).toBe("assistant")
             if (result.info.role === "assistant") {
               expect(result.info.structured).toBeDefined()
-              const output = result.info.structured as any
+              const output = result.info.structured
 
               expect(output.company).toBeDefined()
               expect(output.company.name).toBe("Anthropic")
@@ -142,28 +173,27 @@ describe("StructuredOutput Integration", () => {
               // Verify no error was set
               expect(result.info.error).toBeUndefined()
             }
-
-            // Clean up
-            // Note: Not removing session to avoid race with background SessionSummary.summarize
           }),
-        ),
-      )
-    },
-    60000,
+        { git: true, config: providerCfg },
+      ),
+    30_000,
   )
 
-  test.skipIf(!hasApiKey)(
+  it.live(
     "works with text outputFormat (default)",
-    async () => {
-      await withInstance(() =>
-        run(
+    () =>
+      provideTmpdirServer(
+        ({ llm }) =>
           Effect.gen(function* () {
             const prompt = yield* SessionPrompt.Service
             const sessions = yield* Session.Service
             const session = yield* sessions.create({ title: "Text Output Test" })
 
+            yield* llm.text("Hello!")
+
             const result = yield* prompt.prompt({
               sessionID: session.id,
+              agent: "build",
               parts: [
                 {
                   type: "text",
@@ -184,28 +214,27 @@ describe("StructuredOutput Integration", () => {
 
             // Verify we got a response with parts
             expect(result.parts.length).toBeGreaterThan(0)
-
-            // Clean up
-            // Note: Not removing session to avoid race with background SessionSummary.summarize
           }),
-        ),
-      )
-    },
-    60000,
+        { git: true, config: providerCfg },
+      ),
+    30_000,
   )
 
-  test.skipIf(!hasApiKey)(
+  it.live(
     "stores outputFormat on user message",
-    async () => {
-      await withInstance(() =>
-        run(
+    () =>
+      provideTmpdirServer(
+        ({ llm }) =>
           Effect.gen(function* () {
             const prompt = yield* SessionPrompt.Service
             const sessions = yield* Session.Service
             const session = yield* sessions.create({ title: "OutputFormat Storage Test" })
 
+            yield* llm.tool("StructuredOutput", { result: 2 })
+
             yield* prompt.prompt({
               sessionID: session.id,
+              agent: "build",
               parts: [
                 {
                   type: "text",
@@ -238,14 +267,10 @@ describe("StructuredOutput Integration", () => {
                 expect(userMessage.info.format.retryCount).toBe(3)
               }
             }
-
-            // Clean up
-            // Note: Not removing session to avoid race with background SessionSummary.summarize
           }),
-        ),
-      )
-    },
-    60000,
+        { git: true, config: providerCfg },
+      ),
+    30_000,
   )
 
   test("unit test: StructuredOutputError is properly structured", () => {
