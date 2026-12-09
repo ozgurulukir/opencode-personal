@@ -1,4 +1,5 @@
 // @ts-nocheck
+// Loose Storybook fixture factories only; the component boundary is typed strictly.
 /**
  * Shared mock data factories for SessionTurn Storybook stories.
  * Extracted from timeline-playground.stories.tsx for reusability.

@@ -25,7 +25,7 @@ message/event adapter used by the app store.
 ## Performance (Bolt)
 
 - Read `.jules/bolt.md` BEFORE refactoring `createMemo` loops — it documents the "Bolt" pattern, the `// ⚡ Bolt Optimization:` comment marker, and the explicit "do not micro-optimize typical UI components" guardrail.
-- The `// ⚡ Bolt Optimization: <why>` marker is the established convention for perf micro-optimizations. See `session-context-tab.tsx:111,127`, `file-tree.tsx:222`, `debug-bar.tsx:182,204`, `helpers.ts:33`. Preserve these markers when modifying code around them.
+- The `// ⚡ Bolt Optimization: <why>` marker is the established convention for perf micro-optimizations. See `session-context-tab.tsx:111,127,163`, `file-tree.tsx:258,368`, `debug-bar.tsx:162,184`, `helpers.ts:36`. Preserve these markers when modifying code around them.
 - `.find()` does NOT allocate a new array and `.sort()` sorts in-place. Per `.jules/bolt.md` (2024-03-24 entry), do NOT replace these with manual `for` loops in typical UI components with small arrays — it's an unmeasurable micro-optimization that degrades readability.
 - `bun.lock` is auto-generated and must not appear in a perf Bolt PR. If it shows as modified, revert before committing (see `.jules/bolt.md` 2026-07-22).
 

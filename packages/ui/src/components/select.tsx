@@ -83,7 +83,7 @@ export function Select<T>(props: SelectProps<T> & Omit<ButtonProps, "children">)
   })
 
   return (
-    // @ts-ignore
+    // @ts-ignore Kobalte's polymorphic generic loses JSX prop inference when explicitly parameterized
     <Kobalte<T, { category: string; options: T[] }>
       {...others}
       data-component="select"

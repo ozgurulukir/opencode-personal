@@ -81,6 +81,7 @@ export const layer = Layer.effect(
           ps = yield* PubSub.sliding<Payload>(1024)
           state.typed.set(def.type, ps)
         }
+        // PubSub.sliding erases the Definition type param; reattach it for the typed publish API.
         return ps as unknown as PubSub.PubSub<Payload<D>>
       })
     }
