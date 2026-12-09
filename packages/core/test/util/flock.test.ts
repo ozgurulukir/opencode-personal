@@ -423,4 +423,60 @@ describe("util.flock", () => {
       await fs.chmod(dir, 0o700)
     }
   })
+
+  test("serializes many concurrent same-process callers quickly via release wakeups", async () => {
+    await using tmp = await tmpdir()
+    const dir = path.join(tmp.path, "locks")
+    const key = "flock:in-process-burst"
+    let active = 0
+    let maxActive = 0
+    const order: number[] = []
+
+    const started = performance.now()
+    await Promise.all(
+      Array.from({ length: 16 }, (_, i) =>
+        Flock.withLock(
+          key,
+          async () => {
+            active += 1
+            maxActive = Math.max(maxActive, active)
+            order.push(i)
+            await sleep(2)
+            active -= 1
+          },
+          { dir, timeoutMs: 5_000 },
+        ),
+      ),
+    )
+    const elapsed = performance.now() - started
+
+    expect(maxActive).toBe(1)
+    expect(order).toHaveLength(16)
+    expect(elapsed).toBeLessThan(1_500)
+  })
+
+  test("cleans up aborted waiters without stalling remaining contenders", async () => {
+    await using tmp = await tmpdir()
+    const dir = path.join(tmp.path, "locks")
+    const key = "flock:abort-waiter"
+    const controller = new AbortController()
+
+    const holder = await Flock.acquire(key, { dir, timeoutMs: 5_000 })
+    const abortedWaiter = Flock.withLock(key, async () => {}, {
+      dir,
+      signal: controller.signal,
+      timeoutMs: 5_000,
+    })
+    const healthyWaiter = Flock.withLock(key, async () => "ok", {
+      dir,
+      timeoutMs: 5_000,
+    })
+
+    await sleep(30)
+    controller.abort(new Error("cancelled waiter"))
+    await expect(abortedWaiter).rejects.toThrow("cancelled waiter")
+
+    await holder.release()
+    expect(await healthyWaiter).toBe("ok")
+  })
 })

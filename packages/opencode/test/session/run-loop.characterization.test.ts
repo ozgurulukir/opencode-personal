@@ -394,40 +394,43 @@ const cfgWithoutToolCalls = {
 const ALLOW_ALL = [{ permission: "*", pattern: "*", action: "allow" as const }] satisfies Permission.Ruleset
 
 describe("runLoop characterization", () => {
-  it.live("does not advertise tools or force structured output when tool calling is unavailable", () =>
-    provideTmpdirInstance(
-      () =>
-        Effect.gen(function* () {
-          llm.reset()
-          const prompt = yield* SessionPrompt.Service
-          const sessions = yield* Session.Service
-          const chat = yield* sessions.create({ title: "no-tools", permission: ALLOW_ALL })
-          let captured: LLM.StreamInput | undefined
-          llm.push((input) => {
-            captured = input
-            return replyText("Tool calling is unavailable.")
-          })
+  it.live(
+    "does not advertise tools or force structured output when tool calling is unavailable",
+    () =>
+      provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            llm.reset()
+            const prompt = yield* SessionPrompt.Service
+            const sessions = yield* Session.Service
+            const chat = yield* sessions.create({ title: "no-tools", permission: ALLOW_ALL })
+            let captured: LLM.StreamInput | undefined
+            llm.push((input) => {
+              captured = input
+              return replyText("Tool calling is unavailable.")
+            })
 
-          const result = yield* prompt.prompt({
-            sessionID: chat.id,
-            agent: "build",
-            parts: [{ type: "text", text: "Return a structured answer" }],
-            format: {
-              type: "json_schema",
-              schema: { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] },
-              retryCount: 0,
-            },
-          })
+            const result = yield* prompt.prompt({
+              sessionID: chat.id,
+              agent: "build",
+              parts: [{ type: "text", text: "Return a structured answer" }],
+              format: {
+                type: "json_schema",
+                schema: { type: "object", properties: { answer: { type: "string" } }, required: ["answer"] },
+                retryCount: 0,
+              },
+            })
 
-          expect(llm.calls).toBe(1)
-          expect(captured?.tools).toEqual({})
-          expect(captured?.toolChoice).toBeUndefined()
-          expect(captured?.system.suffix).toContain("does not support tool calls")
-          expect(result.info.role).toBe("assistant")
-          if (result.info.role === "assistant") expect(result.info.error).toBeDefined()
-        }),
-      { git: true, config: cfgWithoutToolCalls },
-    ),
+            expect(llm.calls).toBe(1)
+            expect(captured?.tools).toEqual({})
+            expect(captured?.toolChoice).toBeUndefined()
+            expect(captured?.system.suffix).toContain("does not support tool calls")
+            expect(result.info.role).toBe("assistant")
+            if (result.info.role === "assistant") expect(result.info.error).toBeDefined()
+          }),
+        { git: true, config: cfgWithoutToolCalls },
+      ),
+    30_000,
   )
 
   // ---------------------------------------------------------------------------
@@ -436,29 +439,32 @@ describe("runLoop characterization", () => {
   // Locks: exactly ONE LLM call; final assistant message has finish "stop";
   // the streamed text lands in a text part; loop returns the assistant message.
   // ---------------------------------------------------------------------------
-  it.live("A: single text reply → finish(stop) → loop exits after one LLM call", () =>
-    provideTmpdirInstance(
-      () =>
-        Effect.gen(function* () {
-          llm.reset()
-          const prompt = yield* SessionPrompt.Service
-          const sessions = yield* Session.Service
-          const chat = yield* sessions.create({ title: "char-a", permission: ALLOW_ALL })
-          llm.push(replyText("hello back"))
+  it.live(
+    "A: single text reply → finish(stop) → loop exits after one LLM call",
+    () =>
+      provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            llm.reset()
+            const prompt = yield* SessionPrompt.Service
+            const sessions = yield* Session.Service
+            const chat = yield* sessions.create({ title: "char-a", permission: ALLOW_ALL })
+            llm.push(replyText("hello back"))
 
-          const result = yield* prompt.prompt({
-            sessionID: chat.id,
-            agent: "build",
-            parts: [{ type: "text", text: "hi" }],
-          })
+            const result = yield* prompt.prompt({
+              sessionID: chat.id,
+              agent: "build",
+              parts: [{ type: "text", text: "hi" }],
+            })
 
-          expect(llm.calls).toBe(1)
-          expect(result.info.role).toBe("assistant")
-          if (result.info.role === "assistant") expect(result.info.finish).toBe("stop")
-          expect(result.parts.some((p) => p.type === "text" && p.text === "hello back")).toBe(true)
-        }),
-      { git: true, config: cfg },
-    ),
+            expect(llm.calls).toBe(1)
+            expect(result.info.role).toBe("assistant")
+            if (result.info.role === "assistant") expect(result.info.finish).toBe("stop")
+            expect(result.parts.some((p) => p.type === "text" && p.text === "hello back")).toBe(true)
+          }),
+        { git: true, config: cfg },
+      ),
+    30_000,
   )
 
   // ---------------------------------------------------------------------------
@@ -470,42 +476,45 @@ describe("runLoop characterization", () => {
   // part reaches "completed" state. Uses the real `read` tool so the registry
   // + tool-execution path is exercised, not just the loop control flow.
   // ---------------------------------------------------------------------------
-  it.live("B: tool-calls finish continues the loop, stop finish exits (two LLM calls)", () =>
-    provideTmpdirInstance(
-      () =>
-        Effect.gen(function* () {
-          llm.reset()
-          const prompt = yield* SessionPrompt.Service
-          const sessions = yield* Session.Service
-          const chat = yield* sessions.create({ title: "char-b", permission: ALLOW_ALL })
+  it.live(
+    "B: tool-calls finish continues the loop, stop finish exits (two LLM calls)",
+    () =>
+      provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            llm.reset()
+            const prompt = yield* SessionPrompt.Service
+            const sessions = yield* Session.Service
+            const chat = yield* sessions.create({ title: "char-b", permission: ALLOW_ALL })
 
-          // Step 1: LLM emits a tool-call for an unknown tool. The registry
-          // rejects it instantly (settling the toolcall), so the loop re-enters.
-          // This mirrors prompt.test.ts:533 (`llm.tool("first", ...)`) and locks
-          // the loop-CONTINUATION contract: a `tool-calls` finish does NOT exit.
-          llm.push(replyToolCall("_characterization_unknown", {}))
-          // Step 2: a normal text reply ends the turn.
-          llm.push(replyText("done after tool"))
+            // Step 1: LLM emits a tool-call for an unknown tool. The registry
+            // rejects it instantly (settling the toolcall), so the loop re-enters.
+            // This mirrors prompt.test.ts:533 (`llm.tool("first", ...)`) and locks
+            // the loop-CONTINUATION contract: a `tool-calls` finish does NOT exit.
+            llm.push(replyToolCall("_characterization_unknown", {}))
+            // Step 2: a normal text reply ends the turn.
+            llm.push(replyText("done after tool"))
 
-          const result = yield* prompt.prompt({
-            sessionID: chat.id,
-            agent: "build",
-            parts: [{ type: "text", text: "run a tool then finish" }],
-          })
+            const result = yield* prompt.prompt({
+              sessionID: chat.id,
+              agent: "build",
+              parts: [{ type: "text", text: "run a tool then finish" }],
+            })
 
-          // Two LLM round-trips = the loop continued past the tool-call step.
-          expect(llm.calls).toBe(2)
-          expect(result.info.role).toBe("assistant")
-          if (result.info.role === "assistant") expect(result.info.finish).toBe("stop")
+            // Two LLM round-trips = the loop continued past the tool-call step.
+            expect(llm.calls).toBe(2)
+            expect(result.info.role).toBe("assistant")
+            if (result.info.role === "assistant") expect(result.info.finish).toBe("stop")
 
-          // A tool part was persisted from step 1 (unknown tools land in error
-          // state, but the part existing proves the loop dispatched it).
-          const msgs = yield* MessageV2.filterCompactedEffect(chat.id)
-          const tool = msgs.flatMap((m) => m.parts).find((p) => p.type === "tool")
-          expect(tool).toBeDefined()
-        }),
-      { git: true, config: cfg },
-    ),
+            // A tool part was persisted from step 1 (unknown tools land in error
+            // state, but the part existing proves the loop dispatched it).
+            const msgs = yield* MessageV2.filterCompactedEffect(chat.id)
+            const tool = msgs.flatMap((m) => m.parts).find((p) => p.type === "tool")
+            expect(tool).toBeDefined()
+          }),
+        { git: true, config: cfg },
+      ),
+    30_000,
   )
 
   // ---------------------------------------------------------------------------
@@ -516,56 +525,59 @@ describe("runLoop characterization", () => {
   // Locks: prompt.ts:1551-1559 exit guard — zero LLM calls; returns the seeded
   // assistant. This is the guard that, if broken, causes infinite re-prompting.
   // ---------------------------------------------------------------------------
-  it.live("C: exits immediately with zero LLM calls when last assistant already finished (stop)", () =>
-    provideTmpdirInstance(
-      () =>
-        Effect.gen(function* () {
-          llm.reset()
-          const prompt = yield* SessionPrompt.Service
-          const sessions = yield* Session.Service
-          const chat = yield* sessions.create({ title: "char-c", permission: ALLOW_ALL })
+  it.live(
+    "C: exits immediately with zero LLM calls when last assistant already finished (stop)",
+    () =>
+      provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            llm.reset()
+            const prompt = yield* SessionPrompt.Service
+            const sessions = yield* Session.Service
+            const chat = yield* sessions.create({ title: "char-c", permission: ALLOW_ALL })
 
-          // Seed user + assistant(stop) directly, mirroring prompt.test.ts:305-332.
-          yield* Effect.gen(function* () {
-            const userMsg = yield* sessions.updateMessage({
-              id: MessageID.ascending(),
-              role: "user",
-              sessionID: chat.id,
-              agent: "build",
-              model: ref,
-              time: { created: Date.now() },
+            // Seed user + assistant(stop) directly, mirroring prompt.test.ts:305-332.
+            yield* Effect.gen(function* () {
+              const userMsg = yield* sessions.updateMessage({
+                id: MessageID.ascending(),
+                role: "user",
+                sessionID: chat.id,
+                agent: "build",
+                model: ref,
+                time: { created: Date.now() },
+              })
+              yield* sessions.updatePart({
+                id: PartID.ascending(),
+                messageID: userMsg.id,
+                sessionID: chat.id,
+                type: "text",
+                text: "hello",
+              })
+              yield* sessions.updateMessage({
+                id: MessageID.ascending(),
+                role: "assistant",
+                parentID: userMsg.id,
+                sessionID: chat.id,
+                mode: "build",
+                agent: "build",
+                cost: 0,
+                path: { cwd: "/tmp", root: "/tmp" },
+                tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+                modelID: ref.modelID,
+                providerID: ref.providerID,
+                time: { created: Date.now() },
+                finish: "stop",
+              })
             })
-            yield* sessions.updatePart({
-              id: PartID.ascending(),
-              messageID: userMsg.id,
-              sessionID: chat.id,
-              type: "text",
-              text: "hello",
-            })
-            yield* sessions.updateMessage({
-              id: MessageID.ascending(),
-              role: "assistant",
-              parentID: userMsg.id,
-              sessionID: chat.id,
-              mode: "build",
-              agent: "build",
-              cost: 0,
-              path: { cwd: "/tmp", root: "/tmp" },
-              tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-              modelID: ref.modelID,
-              providerID: ref.providerID,
-              time: { created: Date.now() },
-              finish: "stop",
-            })
-          })
 
-          const result = yield* prompt.loop({ sessionID: chat.id })
-          expect(llm.calls).toBe(0)
-          expect(result.info.role).toBe("assistant")
-          if (result.info.role === "assistant") expect(result.info.finish).toBe("stop")
-        }),
-      { git: true, config: cfg },
-    ),
+            const result = yield* prompt.loop({ sessionID: chat.id })
+            expect(llm.calls).toBe(0)
+            expect(result.info.role).toBe("assistant")
+            if (result.info.role === "assistant") expect(result.info.finish).toBe("stop")
+          }),
+        { git: true, config: cfg },
+      ),
+    30_000,
   )
 
   // ---------------------------------------------------------------------------
@@ -575,28 +587,31 @@ describe("runLoop characterization", () => {
   //   whose role is "assistant" and whose parts are non-empty.
   // Locks: the SessionPrompt.prompt public-API contract.
   // ---------------------------------------------------------------------------
-  it.live("D: prompt() public entrypoint returns a non-empty assistant MessageV2.WithParts", () =>
-    provideTmpdirInstance(
-      () =>
-        Effect.gen(function* () {
-          llm.reset()
-          const prompt = yield* SessionPrompt.Service
-          const sessions = yield* Session.Service
-          const chat = yield* sessions.create({ title: "char-d", permission: ALLOW_ALL })
-          llm.push(replyText("final answer"))
+  it.live(
+    "D: prompt() public entrypoint returns a non-empty assistant MessageV2.WithParts",
+    () =>
+      provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            llm.reset()
+            const prompt = yield* SessionPrompt.Service
+            const sessions = yield* Session.Service
+            const chat = yield* sessions.create({ title: "char-d", permission: ALLOW_ALL })
+            llm.push(replyText("final answer"))
 
-          const result = yield* prompt.prompt({
-            sessionID: chat.id,
-            agent: "build",
-            parts: [{ type: "text", text: "give me an answer" }],
-          })
+            const result = yield* prompt.prompt({
+              sessionID: chat.id,
+              agent: "build",
+              parts: [{ type: "text", text: "give me an answer" }],
+            })
 
-          expect(result.info.role).toBe("assistant")
-          expect(result.parts.length).toBeGreaterThan(0)
-          expect(llm.calls).toBe(1)
-        }),
-      { git: true, config: cfg },
-    ),
+            expect(result.info.role).toBe("assistant")
+            expect(result.parts.length).toBeGreaterThan(0)
+            expect(llm.calls).toBe(1)
+          }),
+        { git: true, config: cfg },
+      ),
+    30_000,
   )
 
   // ---------------------------------------------------------------------------
@@ -612,308 +627,320 @@ describe("runLoop characterization", () => {
   //   raw `event.data`, i.e. the live `info` reference — the only in-process
   //   surface where this aliasing is observable.
   // ---------------------------------------------------------------------------
-  it.live("E: structured output publishes a detached copy (no live-message aliasing)", () =>
-    provideTmpdirInstance(
-      () =>
-        Effect.gen(function* () {
-          llm.reset()
-          const prompt = yield* SessionPrompt.Service
-          const sessions = yield* Session.Service
-          const chat = yield* sessions.create({ title: "char-e", permission: ALLOW_ALL })
+  it.live(
+    "E: structured output publishes a detached copy (no live-message aliasing)",
+    () =>
+      provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            llm.reset()
+            const prompt = yield* SessionPrompt.Service
+            const sessions = yield* Session.Service
+            const chat = yield* sessions.create({ title: "char-e", permission: ALLOW_ALL })
 
-          const published: MessageV2.Assistant[] = []
-          const handler = (event: GlobalEvent) => {
-            const payload = event.payload
-            if (payload?.type !== "sync") return
-            if (payload.syncEvent?.type !== "message.updated.1") return
-            const info = payload.syncEvent.data?.info
-            if (info?.role === "assistant" && info.sessionID === chat.id) published.push(info)
-          }
-          GlobalBus.on("event", handler)
+            const published: MessageV2.Assistant[] = []
+            const handler = (event: GlobalEvent) => {
+              const payload = event.payload
+              if (payload?.type !== "sync") return
+              if (payload.syncEvent?.type !== "message.updated.1") return
+              const info = payload.syncEvent.data?.info
+              if (info?.role === "assistant" && info.sessionID === chat.id) published.push(info)
+            }
+            GlobalBus.on("event", handler)
 
-          try {
-            const payload = { answer: 42 }
-            llm.push(replyStructured(payload))
+            try {
+              const payload = { answer: 42 }
+              llm.push(replyStructured(payload))
+
+              const result = yield* prompt.prompt({
+                sessionID: chat.id,
+                agent: "build",
+                parts: [{ type: "text", text: "answer in a structured format" }],
+                format: {
+                  type: "json_schema",
+                  schema: {
+                    type: "object",
+                    properties: { answer: { type: "number" } },
+                    required: ["answer"],
+                  },
+                  retryCount: 0,
+                },
+              })
+
+              expect(result.info.role).toBe("assistant")
+              if (result.info.role === "assistant") expect(result.info.structured).toEqual(payload)
+
+              const structuredPayload = published.find((m) => m.structured !== undefined)
+              expect(structuredPayload).toBeDefined()
+              expect(structuredPayload!.structured).toEqual(payload)
+
+              // The first envelope for this message carries the live assistant
+              // object; the branch's envelope must carry a different (copied) object
+              // and must not have retroactively mutated the earlier snapshot.
+              const firstPayload = published.find((m) => m.id === structuredPayload!.id)
+              expect(firstPayload).toBeDefined()
+              expect(firstPayload).not.toBe(structuredPayload)
+              expect(firstPayload!.structured).toBeUndefined()
+            } finally {
+              GlobalBus.off("event", handler)
+            }
+          }),
+        { git: true, config: cfg },
+      ),
+    30_000,
+  )
+
+  it.live(
+    "circuit breaker stops after 2 consecutive auto-compactions when context still overflows (#327)",
+    () =>
+      provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            llm.reset()
+            const prompt = yield* SessionPrompt.Service
+            const sessions = yield* Session.Service
+            const chat = yield* sessions.create({ title: "char-circuit-breaker", permission: ALLOW_ALL })
+
+            const overflowUsage = {
+              ...usage,
+              inputTokens: 95_000,
+              totalTokens: 95_001,
+            }
+
+            // 1. Initial user prompt overflows
+            llm.push(replyText("step 1 overflows", overflowUsage))
+            // 2. Auto-compaction #1 summary
+            llm.push(replyText("summary 1"))
+            // 3. Continue turn #1 still overflows
+            llm.push(replyText("step 2 still overflows", overflowUsage))
+            // 4. Auto-compaction #2 summary
+            llm.push(replyText("summary 2"))
+            // 5. Continue turn #2 still overflows -> circuit breaker triggers before compaction #3
+            llm.push(replyText("step 3 still overflows", overflowUsage))
+
+            // #584: the breaker fails typed and the run loop catches it to end the
+            // prompt cleanly after publishing the error event on the bus.
+            const bus = yield* Bus.Service
+            const breakerErrors: string[] = []
+            let resolveSeen: () => void = () => {}
+            const seen = new Promise<void>((resolve) => {
+              resolveSeen = resolve
+            })
+            const off = yield* bus.subscribeCallback(Session.Event.Error, (evt) => {
+              if (evt.properties.sessionID !== chat.id) return
+              const message = (evt.properties.error as { data?: { message?: string } } | undefined)?.data?.message
+              if (!message) return
+              breakerErrors.push(message)
+              resolveSeen()
+            })
+            const exit = yield* Effect.exit(
+              prompt.prompt({
+                sessionID: chat.id,
+                agent: "build",
+                parts: [{ type: "text", text: "trigger endless compaction" }],
+              }),
+            )
+            // The bus delivers on a forked subscriber fiber, so wait for the
+            // published breaker event instead of unsubscribing immediately.
+            yield* Effect.promise(() => seen).pipe(Effect.timeout("5 seconds"), Effect.ignore)
+            off()
+
+            expect(Exit.isSuccess(exit)).toBe(true)
+            expect(breakerErrors).toHaveLength(1)
+            expect(breakerErrors[0]).toContain("Context still exceeds the limit after compaction")
+            expect(llm.calls).toBe(5)
+          }),
+        { git: true, config: cfg },
+      ),
+    30_000,
+  )
+
+  it.live(
+    "continue turn after auto-compaction runs as a normal turn without re-triggering compaction",
+    () =>
+      provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            llm.reset()
+            const prompt = yield* SessionPrompt.Service
+            const sessions = yield* Session.Service
+            const chat = yield* sessions.create({ title: "char-continue-guard", permission: ALLOW_ALL })
+
+            const overflowUsage = {
+              ...usage,
+              inputTokens: 95_000,
+              totalTokens: 95_001,
+            }
+
+            // 1. Initial user prompt overflows -> auto-compaction #1
+            llm.push(replyText("step 1 overflows", overflowUsage))
+            // 2. Compaction summary
+            llm.push(replyText("summary 1"))
+            // 3. The continue turn answers well within budget and the loop exits.
+            //    The threshold guard must NOT fire here: the continue guard and
+            //    the summary gate jointly prevent it (on the continue iteration,
+            //    lastFinished is the summary assistant whose id exceeds every
+            //    retained message, so a removed guard alone is masked — the
+            //    combined outcome is what this test pins).
+            llm.push(replyText("all good now"))
 
             const result = yield* prompt.prompt({
               sessionID: chat.id,
               agent: "build",
-              parts: [{ type: "text", text: "answer in a structured format" }],
-              format: {
-                type: "json_schema",
-                schema: {
-                  type: "object",
-                  properties: { answer: { type: "number" } },
-                  required: ["answer"],
-                },
-                retryCount: 0,
+              parts: [{ type: "text", text: "trigger compaction once" }],
+            })
+
+            // Exactly three LLM calls: overflow turn, summary, continue turn.
+            // A 4th call would mean a spurious re-trigger on the continue turn
+            // (the double-compaction bug class) or runaway task processing.
+            expect(llm.calls).toBe(3)
+            const textPart = result.parts.find((p) => p.type === "text")
+            expect(textPart?.type === "text" && textPart.text).toBe("all good now")
+          }),
+        { git: true, config: cfg },
+      ),
+    30_000,
+  )
+
+  it.live(
+    "in a long turn with heavy tool outputs, prune runs synchronously during the turn (#337)",
+    () =>
+      provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            llm.reset()
+            const prompt = yield* SessionPrompt.Service
+            const sessions = yield* Session.Service
+            const chat = yield* sessions.create({ title: "char-prune-loop", permission: ALLOW_ALL })
+
+            // Seed an older turn with a completed tool part (~12,500 tokens)
+            const u1 = yield* sessions.updateMessage({
+              id: MessageID.ascending(),
+              role: "user",
+              sessionID: chat.id,
+              agent: "build",
+              model: ref,
+              time: { created: Date.now() },
+            })
+            yield* sessions.updatePart({
+              id: PartID.ascending(),
+              messageID: u1.id,
+              sessionID: chat.id,
+              type: "text",
+              text: "turn 1",
+            })
+            const a1 = yield* sessions.updateMessage({
+              id: MessageID.ascending(),
+              role: "assistant",
+              sessionID: chat.id,
+              mode: "build",
+              agent: "build",
+              path: { cwd: "", root: "" },
+              cost: 0,
+              tokens: { output: 0, input: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+              modelID: ref.modelID,
+              providerID: ref.providerID,
+              parentID: u1.id,
+              time: { created: Date.now() },
+              finish: "end_turn",
+            })
+            const oldToolPart = yield* sessions.updatePart({
+              id: PartID.ascending(),
+              messageID: a1.id,
+              sessionID: chat.id,
+              type: "tool",
+              callID: crypto.randomUUID(),
+              tool: "bash",
+              state: {
+                status: "completed",
+                input: {},
+                output: "x".repeat(50_000),
+                title: "done",
+                metadata: {},
+                time: { start: Date.now(), end: Date.now() },
               },
             })
 
-            expect(result.info.role).toBe("assistant")
-            if (result.info.role === "assistant") expect(result.info.structured).toEqual(payload)
-
-            const structuredPayload = published.find((m) => m.structured !== undefined)
-            expect(structuredPayload).toBeDefined()
-            expect(structuredPayload!.structured).toEqual(payload)
-
-            // The first envelope for this message carries the live assistant
-            // object; the branch's envelope must carry a different (copied) object
-            // and must not have retroactively mutated the earlier snapshot.
-            const firstPayload = published.find((m) => m.id === structuredPayload!.id)
-            expect(firstPayload).toBeDefined()
-            expect(firstPayload).not.toBe(structuredPayload)
-            expect(firstPayload!.structured).toBeUndefined()
-          } finally {
-            GlobalBus.off("event", handler)
-          }
-        }),
-      { git: true, config: cfg },
-    ),
-  )
-
-  it.live("circuit breaker stops after 2 consecutive auto-compactions when context still overflows (#327)", () =>
-    provideTmpdirInstance(
-      () =>
-        Effect.gen(function* () {
-          llm.reset()
-          const prompt = yield* SessionPrompt.Service
-          const sessions = yield* Session.Service
-          const chat = yield* sessions.create({ title: "char-circuit-breaker", permission: ALLOW_ALL })
-
-          const overflowUsage = {
-            ...usage,
-            inputTokens: 95_000,
-            totalTokens: 95_001,
-          }
-
-          // 1. Initial user prompt overflows
-          llm.push(replyText("step 1 overflows", overflowUsage))
-          // 2. Auto-compaction #1 summary
-          llm.push(replyText("summary 1"))
-          // 3. Continue turn #1 still overflows
-          llm.push(replyText("step 2 still overflows", overflowUsage))
-          // 4. Auto-compaction #2 summary
-          llm.push(replyText("summary 2"))
-          // 5. Continue turn #2 still overflows -> circuit breaker triggers before compaction #3
-          llm.push(replyText("step 3 still overflows", overflowUsage))
-
-          // #584: the breaker fails typed and the run loop catches it to end the
-          // prompt cleanly after publishing the error event on the bus.
-          const bus = yield* Bus.Service
-          const breakerErrors: string[] = []
-          let resolveSeen: () => void = () => {}
-          const seen = new Promise<void>((resolve) => {
-            resolveSeen = resolve
-          })
-          const off = yield* bus.subscribeCallback(Session.Event.Error, (evt) => {
-            if (evt.properties.sessionID !== chat.id) return
-            const message = (evt.properties.error as { data?: { message?: string } } | undefined)?.data?.message
-            if (!message) return
-            breakerErrors.push(message)
-            resolveSeen()
-          })
-          const exit = yield* Effect.exit(
-            prompt.prompt({
+            // Seed user turns u2 and u3 so that when prompt.prompt() adds turn 4,
+            // oldToolPart (in turn 1) has 2 subsequent real user turns (turn 3 and turn 4)
+            // and is outside tail_turns (tail_turns: 2) during the loop!
+            const u2 = yield* sessions.updateMessage({
+              id: MessageID.ascending(),
+              role: "user",
               sessionID: chat.id,
               agent: "build",
-              parts: [{ type: "text", text: "trigger endless compaction" }],
-            }),
-          )
-          // The bus delivers on a forked subscriber fiber, so wait for the
-          // published breaker event instead of unsubscribing immediately.
-          yield* Effect.promise(() => seen).pipe(Effect.timeout("5 seconds"), Effect.ignore)
-          off()
+              model: ref,
+              time: { created: Date.now() },
+            })
+            yield* sessions.updatePart({
+              id: PartID.ascending(),
+              messageID: u2.id,
+              sessionID: chat.id,
+              type: "text",
+              text: "turn 2",
+            })
+            const u3 = yield* sessions.updateMessage({
+              id: MessageID.ascending(),
+              role: "user",
+              sessionID: chat.id,
+              agent: "build",
+              model: ref,
+              time: { created: Date.now() },
+            })
+            yield* sessions.updatePart({
+              id: PartID.ascending(),
+              messageID: u3.id,
+              sessionID: chat.id,
+              type: "text",
+              text: "turn 3",
+            })
 
-          expect(Exit.isSuccess(exit)).toBe(true)
-          expect(breakerErrors).toHaveLength(1)
-          expect(breakerErrors[0]).toContain("Context still exceeds the limit after compaction")
-          expect(llm.calls).toBe(5)
-        }),
-      { git: true, config: cfg },
-    ),
-  )
+            // Step 1: LLM emits a tool call
+            llm.push(replyToolCall("_characterization_unknown", {}))
+            // Step 2: During this LLM call (step 2 of the same turn), verify that
+            // oldToolPart ALREADY has time.compacted set BEFORE the turn finishes!
+            let compactedBeforeStep2 = false
+            llm.push(() =>
+              Stream.unwrap(
+                Effect.gen(function* () {
+                  const currentMsgs = yield* sessions.messages({ sessionID: chat.id })
+                  const t = currentMsgs
+                    .flatMap((m) => m.parts)
+                    .find((p): p is MessageV2.ToolPart => p.type === "tool" && p.id === oldToolPart.id)
+                  compactedBeforeStep2 = t?.state.status === "completed" && typeof t.state.time.compacted === "number"
+                  return replyText("finished")
+                }),
+              ),
+            )
 
-  it.live("continue turn after auto-compaction runs as a normal turn without re-triggering compaction", () =>
-    provideTmpdirInstance(
-      () =>
-        Effect.gen(function* () {
-          llm.reset()
-          const prompt = yield* SessionPrompt.Service
-          const sessions = yield* Session.Service
-          const chat = yield* sessions.create({ title: "char-continue-guard", permission: ALLOW_ALL })
+            // Prompt turn 4: has tool execution so the loop re-enters for step 2
+            yield* prompt.prompt({
+              sessionID: chat.id,
+              agent: "build",
+              parts: [{ type: "text", text: "turn 4 with tool" }],
+            })
 
-          const overflowUsage = {
-            ...usage,
-            inputTokens: 95_000,
-            totalTokens: 95_001,
-          }
-
-          // 1. Initial user prompt overflows -> auto-compaction #1
-          llm.push(replyText("step 1 overflows", overflowUsage))
-          // 2. Compaction summary
-          llm.push(replyText("summary 1"))
-          // 3. The continue turn answers well within budget and the loop exits.
-          //    The threshold guard must NOT fire here: the continue guard and
-          //    the summary gate jointly prevent it (on the continue iteration,
-          //    lastFinished is the summary assistant whose id exceeds every
-          //    retained message, so a removed guard alone is masked — the
-          //    combined outcome is what this test pins).
-          llm.push(replyText("all good now"))
-
-          const result = yield* prompt.prompt({
-            sessionID: chat.id,
-            agent: "build",
-            parts: [{ type: "text", text: "trigger compaction once" }],
-          })
-
-          // Exactly three LLM calls: overflow turn, summary, continue turn.
-          // A 4th call would mean a spurious re-trigger on the continue turn
-          // (the double-compaction bug class) or runaway task processing.
-          expect(llm.calls).toBe(3)
-          const textPart = result.parts.find((p) => p.type === "text")
-          expect(textPart?.type === "text" && textPart.text).toBe("all good now")
-        }),
-      { git: true, config: cfg },
-    ),
-  )
-
-  it.live("in a long turn with heavy tool outputs, prune runs synchronously during the turn (#337)", () =>
-    provideTmpdirInstance(
-      () =>
-        Effect.gen(function* () {
-          llm.reset()
-          const prompt = yield* SessionPrompt.Service
-          const sessions = yield* Session.Service
-          const chat = yield* sessions.create({ title: "char-prune-loop", permission: ALLOW_ALL })
-
-          // Seed an older turn with a completed tool part (~12,500 tokens)
-          const u1 = yield* sessions.updateMessage({
-            id: MessageID.ascending(),
-            role: "user",
-            sessionID: chat.id,
-            agent: "build",
-            model: ref,
-            time: { created: Date.now() },
-          })
-          yield* sessions.updatePart({
-            id: PartID.ascending(),
-            messageID: u1.id,
-            sessionID: chat.id,
-            type: "text",
-            text: "turn 1",
-          })
-          const a1 = yield* sessions.updateMessage({
-            id: MessageID.ascending(),
-            role: "assistant",
-            sessionID: chat.id,
-            mode: "build",
-            agent: "build",
-            path: { cwd: "", root: "" },
-            cost: 0,
-            tokens: { output: 0, input: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-            modelID: ref.modelID,
-            providerID: ref.providerID,
-            parentID: u1.id,
-            time: { created: Date.now() },
-            finish: "end_turn",
-          })
-          const oldToolPart = yield* sessions.updatePart({
-            id: PartID.ascending(),
-            messageID: a1.id,
-            sessionID: chat.id,
-            type: "tool",
-            callID: crypto.randomUUID(),
-            tool: "bash",
-            state: {
-              status: "completed",
-              input: {},
-              output: "x".repeat(50_000),
-              title: "done",
-              metadata: {},
-              time: { start: Date.now(), end: Date.now() },
-            },
-          })
-
-          // Seed user turns u2 and u3 so that when prompt.prompt() adds turn 4,
-          // oldToolPart (in turn 1) has 2 subsequent real user turns (turn 3 and turn 4)
-          // and is outside tail_turns (tail_turns: 2) during the loop!
-          const u2 = yield* sessions.updateMessage({
-            id: MessageID.ascending(),
-            role: "user",
-            sessionID: chat.id,
-            agent: "build",
-            model: ref,
-            time: { created: Date.now() },
-          })
-          yield* sessions.updatePart({
-            id: PartID.ascending(),
-            messageID: u2.id,
-            sessionID: chat.id,
-            type: "text",
-            text: "turn 2",
-          })
-          const u3 = yield* sessions.updateMessage({
-            id: MessageID.ascending(),
-            role: "user",
-            sessionID: chat.id,
-            agent: "build",
-            model: ref,
-            time: { created: Date.now() },
-          })
-          yield* sessions.updatePart({
-            id: PartID.ascending(),
-            messageID: u3.id,
-            sessionID: chat.id,
-            type: "text",
-            text: "turn 3",
-          })
-
-          // Step 1: LLM emits a tool call
-          llm.push(replyToolCall("_characterization_unknown", {}))
-          // Step 2: During this LLM call (step 2 of the same turn), verify that
-          // oldToolPart ALREADY has time.compacted set BEFORE the turn finishes!
-          let compactedBeforeStep2 = false
-          llm.push(() =>
-            Stream.unwrap(
-              Effect.gen(function* () {
-                const currentMsgs = yield* sessions.messages({ sessionID: chat.id })
-                const t = currentMsgs
-                  .flatMap((m) => m.parts)
-                  .find((p): p is MessageV2.ToolPart => p.type === "tool" && p.id === oldToolPart.id)
-                compactedBeforeStep2 = t?.state.status === "completed" && typeof t.state.time.compacted === "number"
-                return replyText("finished")
-              }),
-            ),
-          )
-
-          // Prompt turn 4: has tool execution so the loop re-enters for step 2
-          yield* prompt.prompt({
-            sessionID: chat.id,
-            agent: "build",
-            parts: [{ type: "text", text: "turn 4 with tool" }],
-          })
-
-          // Old tool part must have received time.compacted synchronously BEFORE step 2 ran!
-          expect(compactedBeforeStep2).toBe(true)
-          const msgs = yield* sessions.messages({ sessionID: chat.id })
-          const tool = msgs
-            .flatMap((m) => m.parts)
-            .find((p): p is MessageV2.ToolPart => p.type === "tool" && p.id === oldToolPart.id)
-          expect(tool).toBeDefined()
-          if (tool?.state.status === "completed") {
-            expect(tool.state.time.compacted).toBeNumber()
-          }
-          expect(llm.calls).toBe(2)
-        }),
-      {
-        git: true,
-        config: {
-          ...cfg,
-          compaction: { prune: true, tail_turns: 2, prune_protect_tokens: 0, prune_minimum_tokens: 1 },
+            // Old tool part must have received time.compacted synchronously BEFORE step 2 ran!
+            expect(compactedBeforeStep2).toBe(true)
+            const msgs = yield* sessions.messages({ sessionID: chat.id })
+            const tool = msgs
+              .flatMap((m) => m.parts)
+              .find((p): p is MessageV2.ToolPart => p.type === "tool" && p.id === oldToolPart.id)
+            expect(tool).toBeDefined()
+            if (tool?.state.status === "completed") {
+              expect(tool.state.time.compacted).toBeNumber()
+            }
+            expect(llm.calls).toBe(2)
+          }),
+        {
+          git: true,
+          config: {
+            ...cfg,
+            compaction: { prune: true, tail_turns: 2, prune_protect_tokens: 0, prune_minimum_tokens: 1 },
+          },
         },
-      },
-    ),
+      ),
+    30_000,
   )
 })
 

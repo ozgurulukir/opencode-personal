@@ -25,8 +25,21 @@ export namespace Flock {
   const defaultOpts = {
     staleMs: 60_000,
     timeoutMs: 5 * 60_000,
-    baseDelayMs: 100,
-    maxDelayMs: 2_000,
+    baseDelayMs: 20,
+    maxDelayMs: 1_000,
+  }
+
+  // Per-lockDir FIFO wakeup queue for same-process contenders so releasing a
+  // lock immediately schedules the next local waiter instead of sleeping for
+  // an entire exponential-backoff tick.
+  const waiters = new Map<string, Array<() => void>>()
+
+  function notifyWaiter(lockDir: string) {
+    const queue = waiters.get(lockDir)
+    if (!queue || queue.length === 0) return
+    const next = queue.shift()
+    if (queue.length === 0) waiters.delete(lockDir)
+    next?.()
   }
 
   export interface WaitEvent {
@@ -73,8 +86,8 @@ export namespace Flock {
     return value
   }
 
-  function sleep(ms: number, signal?: AbortSignal) {
-    return new Promise<void>((resolve, reject) => {
+  function sleepForLock(ms: number, lockDir: string, signal?: AbortSignal) {
+    return new Promise<"timer" | "woken">((resolve, reject) => {
       if (signal?.aborted) {
         reject(signal.reason ?? new Error("Aborted"))
         return
@@ -82,19 +95,38 @@ export namespace Flock {
 
       let timer: NodeJS.Timeout | undefined
 
-      const done = () => {
+      const cleanup = () => {
+        if (timer) {
+          clearTimeout(timer)
+          timer = undefined
+        }
         signal?.removeEventListener("abort", abort)
-        resolve()
+        const queue = waiters.get(lockDir)
+        if (queue) {
+          const idx = queue.indexOf(wake)
+          if (idx !== -1) queue.splice(idx, 1)
+          if (queue.length === 0) waiters.delete(lockDir)
+        }
+      }
+
+      const wake = () => {
+        cleanup()
+        resolve("woken")
+      }
+
+      const done = () => {
+        cleanup()
+        resolve("timer")
       }
 
       const abort = () => {
-        if (timer) {
-          clearTimeout(timer)
-        }
-        signal?.removeEventListener("abort", abort)
+        cleanup()
         reject(signal?.reason ?? new Error("Aborted"))
       }
 
+      const queue = waiters.get(lockDir) ?? []
+      queue.push(wake)
+      waiters.set(lockDir, queue)
       signal?.addEventListener("abort", abort, { once: true })
       timer = setTimeout(done, ms)
     })
@@ -262,6 +294,7 @@ export namespace Flock {
       }
 
       await rm(lockDir, { recursive: true, force: true })
+      notifyWaiter(lockDir)
     }
 
     return {
@@ -276,9 +309,9 @@ export namespace Flock {
     input: { key: string; onWait?: Wait; signal?: AbortSignal },
     opts: Opts,
   ) {
-    const stop = mono() + opts.timeoutMs
+    const start = mono()
+    const stop = start + opts.timeoutMs
     let attempt = 0
-    let waited = 0
     let delay = opts.baseDelayMs
 
     while (true) {
@@ -289,7 +322,8 @@ export namespace Flock {
         return res
       }
 
-      if (mono() > stop) {
+      const now = mono()
+      if (now > stop) {
         throw new Error(`Timed out waiting for lock: ${input.key}`)
       }
 
@@ -299,11 +333,10 @@ export namespace Flock {
         key: input.key,
         attempt,
         delay: ms,
-        waited,
+        waited: Math.round(now - start),
       })
-      await sleep(ms, input.signal)
-      waited += ms
-      delay = Math.min(opts.maxDelayMs, Math.floor(delay * 1.7))
+      const reason = await sleepForLock(ms, lockDir, input.signal)
+      delay = reason === "woken" ? opts.baseDelayMs : Math.min(opts.maxDelayMs, Math.floor(delay * 1.5))
     }
   }
 

@@ -41,11 +41,11 @@ export namespace EffectFlock {
 
   const STALE_MS = 60_000
   const TIMEOUT_MS = 5 * 60_000
-  const BASE_DELAY_MS = 100
-  const MAX_DELAY_MS = 2_000
+  const BASE_DELAY_MS = 20
+  const MAX_DELAY_MS = 1_000
   const HEARTBEAT_MS = Math.max(100, Math.floor(STALE_MS / 3))
 
-  const retrySchedule = Schedule.exponential(BASE_DELAY_MS, 1.7).pipe(
+  const retrySchedule = Schedule.exponential(BASE_DELAY_MS, 1.5).pipe(
     Schedule.either(Schedule.spaced(MAX_DELAY_MS)),
     Schedule.jittered,
     Schedule.while((meta) => meta.elapsed < TIMEOUT_MS),

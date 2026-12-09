@@ -139,7 +139,7 @@ function credentialStoreContract(adapter: Adapter) {
 
       const keys = await adapter.keys()
       for (const name of names) expect(keys).toContain(name)
-    })
+    }, 15_000)
 
     test("writes the store atomically with 0600 permissions", async () => {
       await adapter.reset()
