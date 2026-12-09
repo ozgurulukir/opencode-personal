@@ -955,6 +955,31 @@ describe("file/index Filesystem patterns", () => {
   })
 
   describe("InstanceState isolation", () => {
+    test("one shared layer serves each instance its own scan", async () => {
+      await using one = await tmpdir({ git: true })
+      await using two = await tmpdir({ git: true })
+      await fs.writeFile(path.join(one.path, "one-only.ts"), "one", "utf-8")
+      await fs.writeFile(path.join(two.path, "two-only.ts"), "two", "utf-8")
+
+      // A single File layer shared by both instances: the background scan cache
+      // must live in per-instance state, not in the layer closure.
+      const searchIn = (directory: string, query: string) =>
+        provideInstance(directory)(File.Service.use((svc) => svc.search({ query, type: "file" })))
+
+      const [inOne, inTwo, cross] = await Effect.runPromise(
+        Effect.gen(function* () {
+          const first = yield* searchIn(one.path, "one-only")
+          const second = yield* searchIn(two.path, "two-only")
+          const third = yield* searchIn(two.path, "one-only")
+          return [first, second, third] as const
+        }).pipe(Effect.provide(File.defaultLayer), Effect.scoped),
+      )
+
+      expect(inOne).toContain("one-only.ts")
+      expect(inTwo).toContain("two-only.ts")
+      expect(cross).not.toContain("one-only.ts")
+    })
+
     test("two directories get independent file caches", async () => {
       await using one = await tmpdir({ git: true })
       await using two = await tmpdir({ git: true })
