@@ -144,6 +144,22 @@ export async function ensureRunning(redirectUri?: string): Promise<void> {
   // Parse the redirect URI to get port and path (uses defaults if not provided)
   const { port, path } = parseRedirectUri(redirectUri)
 
+  // Wait for any in-flight stop or a mismatched-URI start before reading
+  // `server` so concurrent start/stop/reconfigure calls serialize cleanly.
+  while (true) {
+    const activeStop = stopPromise
+    if (activeStop) {
+      await activeStop
+      continue
+    }
+    const activeStart = ensureRunningStart
+    if (activeStart && (currentPort !== port || currentPath !== path)) {
+      await activeStart.catch(() => {})
+      continue
+    }
+    break
+  }
+
   // If server is running on a different port/path, stop it first
   if (server && (currentPort !== port || currentPath !== path)) {
     log.info("stopping oauth callback server to reconfigure", { oldPort: currentPort, newPort: port })
@@ -173,6 +189,7 @@ export async function ensureRunning(redirectUri?: string): Promise<void> {
 // Promise shared by concurrent ensureRunning() callers while the listen is
 // still in flight; cleared on failure and by post-listen error hygiene.
 let ensureRunningStart: Promise<void> | undefined
+let stopPromise: Promise<void> | undefined
 
 async function startListening(port: number, path: string): Promise<void> {
   currentPort = port
@@ -195,7 +212,7 @@ async function startListening(port: number, path: string): Promise<void> {
   } catch (error) {
     // Close the failed server so a half-open listener doesn't hold the port.
     await new Promise<void>((resolve) => candidate.close(() => resolve()))
-    if ((error as { code?: string }).code === "EADDRINUSE") {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "EADDRINUSE") {
       log.info("oauth callback port already in use by another instance", { port })
       return
     }
@@ -246,19 +263,31 @@ export function cancelPending(mcpName: string): void {
 }
 
 export async function stop(): Promise<void> {
-  if (server) {
-    await new Promise<void>((resolve) => server!.close(() => resolve()))
-    server = undefined
-    ensureRunningStart = undefined
-    log.info("oauth callback server stopped")
-  }
+  if (!stopPromise) {
+    stopPromise = (async () => {
+      // Wait for any in-flight start so stop() never resolves before
+      // startListening finishes binding and populating `server`.
+      if (ensureRunningStart) {
+        await ensureRunningStart.catch(() => {})
+      }
+      if (server) {
+        await new Promise<void>((resolve) => server!.close(() => resolve()))
+        server = undefined
+        ensureRunningStart = undefined
+        log.info("oauth callback server stopped")
+      }
 
-  for (const [_name, pending] of pendingAuths) {
-    clearTimeout(pending.timeout)
-    pending.reject(new Error("OAuth callback server stopped"))
+      for (const [_name, pending] of pendingAuths) {
+        clearTimeout(pending.timeout)
+        pending.reject(new Error("OAuth callback server stopped"))
+      }
+      pendingAuths.clear()
+      mcpNameToState.clear()
+    })().finally(() => {
+      stopPromise = undefined
+    })
   }
-  pendingAuths.clear()
-  mcpNameToState.clear()
+  return stopPromise
 }
 
 export function isRunning(): boolean {

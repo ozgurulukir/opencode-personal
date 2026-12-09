@@ -509,12 +509,10 @@ export const layer = Layer.effect(
     const documentSymbol = Effect.fn("LSP.documentSymbol")(function* (uri: string) {
       const file = fileURLToPath(uri)
       const results = yield* run(file, (client) =>
-        client.connection
-          .sendRequest("textDocument/documentSymbol", { textDocument: { uri } })
-          .catch((error) => {
-            log.warn("documentSymbol request failed", { file, error })
-            return []
-          }),
+        client.connection.sendRequest("textDocument/documentSymbol", { textDocument: { uri } }).catch((error) => {
+          log.warn("documentSymbol request failed", { file, error })
+          return []
+        }),
       )
       return (results.flat() as (DocumentSymbol | Symbol)[]).filter(Boolean)
     })
@@ -557,9 +555,15 @@ export const layer = Layer.effect(
             textDocument: { uri: pathToFileURL(input.file).href },
             position: { line: input.line, character: input.character },
           })
-          .catch(() => [] as unknown[])
+          .catch((error) => {
+            log.warn("prepareCallHierarchy request failed", { file: input.file, error })
+            return [] as unknown[]
+          })
         if (!items?.length) return []
-        return client.connection.sendRequest(direction, { item: items[0] }).catch(() => [])
+        return client.connection.sendRequest(direction, { item: items[0] }).catch((error) => {
+          log.warn(`${direction} request failed`, { file: input.file, error })
+          return []
+        })
       })
       return results.flat().filter(Boolean)
     })

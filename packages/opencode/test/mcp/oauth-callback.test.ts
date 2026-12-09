@@ -74,6 +74,29 @@ describe("McpOAuthCallback.ensureRunning", () => {
     await McpOAuthCallback.ensureRunning("http://127.0.0.1:18005/a/callback")
     expect(McpOAuthCallback.isRunning()).toBe(true)
   })
+
+  test("stop() while start is in flight closes the server instead of leaking it", async () => {
+    const start = McpOAuthCallback.ensureRunning("http://127.0.0.1:18006/a/callback")
+    await McpOAuthCallback.stop()
+    await start
+    expect(McpOAuthCallback.isRunning()).toBe(false)
+    const free = await new Promise<boolean>((resolve) => {
+      const probe = createTcpServer().listen(18006, "127.0.0.1", () => {
+        probe.close(() => resolve(true))
+      })
+      probe.on("error", () => resolve(false))
+    })
+    expect(free).toBe(true)
+  })
+
+  test("concurrent ensureRunning with a different port/path reconfigures after the first settles", async () => {
+    const first = McpOAuthCallback.ensureRunning("http://127.0.0.1:18007/a/callback")
+    const second = McpOAuthCallback.ensureRunning("http://127.0.0.1:18008/b/callback")
+    await Promise.all([first, second])
+    expect(McpOAuthCallback.isRunning()).toBe(true)
+    const res = await fetch("http://127.0.0.1:18008/b/callback")
+    expect(res.status).toBe(400)
+  })
 })
 
 describe("McpOAuthCallback invalid-state logging", () => {

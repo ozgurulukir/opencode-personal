@@ -136,7 +136,11 @@ describe("waitForOAuthCallback", () => {
 
   test("times out the current flow when no callback arrives", async () => {
     jest.useFakeTimers()
-    const pending = waitForOAuthCallback({ verifier: "v", challenge: "c" }, "state-solo", "http://127.0.0.1:1455/auth/callback")
+    const pending = waitForOAuthCallback(
+      { verifier: "v", challenge: "c" },
+      "state-solo",
+      "http://127.0.0.1:1455/auth/callback",
+    )
     const outcome = pending.then(
       () => "resolved",
       (error: Error) => error.message,
@@ -150,14 +154,22 @@ describe("waitForOAuthCallback", () => {
   test("a stale timeout from a superseded flow does not kill the current flow", async () => {
     jest.useFakeTimers()
 
-    const first = waitForOAuthCallback({ verifier: "v1", challenge: "c1" }, "state-1", "http://127.0.0.1:1455/auth/callback")
+    const first = waitForOAuthCallback(
+      { verifier: "v1", challenge: "c1" },
+      "state-1",
+      "http://127.0.0.1:1455/auth/callback",
+    )
     // The superseded flow is abandoned by its caller; ignore its outcome.
     first.catch(() => {})
 
     // A second authorize() two minutes later overwrites the shared pending
     // flow, but the first flow's five-minute timer is still armed.
     jest.advanceTimersByTime(2 * 60 * 1000)
-    const second = waitForOAuthCallback({ verifier: "v2", challenge: "c2" }, "state-2", "http://127.0.0.1:1455/auth/callback")
+    const second = waitForOAuthCallback(
+      { verifier: "v2", challenge: "c2" },
+      "state-2",
+      "http://127.0.0.1:1455/auth/callback",
+    )
     const secondOutcome = second.then(
       () => "resolved",
       (error: Error) => error.message,
@@ -372,7 +384,8 @@ describe("headless device flow deadline", () => {
     Date.now = () => now + ticks++ * 400_000
 
     try {
-      const hooks = await CodexAuthPlugin({} as unknown as Parameters<typeof CodexAuthPlugin>[0])
+      // Stub input: the test only drives the standalone device-auth hook.
+      const hooks = await CodexAuthPlugin({} as unknown as PluginInput)
       const headless = hooks.auth?.methods?.find((m) => m.label === "ChatGPT Pro/Plus (headless)")
       expect(headless).toBeDefined()
       // The SDK Hooks type marks authorize/callback optional; the codex
