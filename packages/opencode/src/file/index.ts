@@ -321,6 +321,9 @@ const sortHiddenLast = (items: string[], prefer: boolean) => {
 
 interface State {
   cache: Entry
+  // Per-instance background scan: sharing one memoized scan across instances
+  // makes a fresh instance serve a completed scan from another directory.
+  cachedScan?: Effect.Effect<void>
 }
 
 export interface Interface {
@@ -408,15 +411,16 @@ export const layer = Layer.effect(
       s.cache = next
     })
 
-    let cachedScan = yield* Effect.cached(scan().pipe(Effect.catchCause(() => Effect.void)))
-
     const ensure = Effect.fn("File.ensure")(function* () {
       // Serve the snapshot produced by the previous scan and prime the next one
       // in the background. The old code awaited a fresh `rg --files` walk on
       // every call, so each keystroke in File.search re-ran the full scan.
-      const previous = cachedScan
-      cachedScan = yield* Effect.cached(scan().pipe(Effect.catchCause(() => Effect.void)))
-      yield* cachedScan.pipe(Effect.forkIn(scope), Effect.asVoid)
+      const s = yield* InstanceState.get(state)
+      // A fresh instance has no previous scan: await a direct scan so callers
+      // never read the empty initial cache, and still prime the next one.
+      const previous = s.cachedScan ?? scan().pipe(Effect.catchCause(() => Effect.void))
+      s.cachedScan = yield* Effect.cached(scan().pipe(Effect.catchCause(() => Effect.void)))
+      yield* s.cachedScan.pipe(Effect.forkIn(scope), Effect.asVoid)
       yield* previous
     })
 
