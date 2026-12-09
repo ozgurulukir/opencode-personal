@@ -136,7 +136,7 @@ export const handleSubtask = Effect.fn("SessionPrompt.handleSubtask")(function* 
   // Child session permissions are derived separately inside TaskTool via `resolveParentAgent`
   // (which applies FALLBACK_DENY including `task: * -> deny` if the parent agent is missing).
   const parentAgent = yield* deps.agents.get(lastUser.agent)
-  const taskAgent = yield* requireAgent(deps, task.agent, sessionID)
+  yield* requireAgent(deps, task.agent, sessionID)
 
   const parentRuleset = Permission.merge(parentAgent?.permission ?? [], session.permission ?? [])
 

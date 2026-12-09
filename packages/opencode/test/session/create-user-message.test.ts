@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { Cause, Effect, Exit, Layer } from "effect"
+import { Cause, Effect, Exit } from "effect"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { createUserMessage, type CreateUserMessageDeps } from "../../src/session/loop/create-user-message"
 import { MessageID, SessionID } from "../../src/session/schema"
@@ -23,8 +23,9 @@ const agentFor = (name: string) => ({
 // test runs it directly against recorders instead of the full app layer.
 // Only the fields the loop actually reads are populated on each stub.
 function makeDeps(overrides: Record<string, unknown> = {}) {
+  type PersistedPart = { type: string; synthetic?: boolean; text?: string }
   const published: { sessionID: string; error: unknown }[] = []
-  const persisted: { message?: unknown; parts?: unknown[] } = {}
+  const persisted: { message?: unknown; parts?: PersistedPart[] } = {}
 
   const deps = {
     agents: {
@@ -54,7 +55,7 @@ function makeDeps(overrides: Record<string, unknown> = {}) {
         Effect.sync(() => {
           persisted.message = message
         }),
-      updateParts: (parts: unknown[]) =>
+      updateParts: (parts: PersistedPart[]) =>
         Effect.sync(() => {
           persisted.parts = parts
         }),
@@ -111,7 +112,7 @@ describe("createUserMessage", () => {
         expect(data.message).toContain(`Agent not found: "ghost"`)
         expect(data.message).toContain("Available agents: build")
         expect(published).toHaveLength(1)
-        expect(published[0]!.sessionID).toBe(baseInput().sessionID)
+        expect(published[0].sessionID).toBe(baseInput().sessionID)
       }),
     ),
   )
@@ -136,13 +137,13 @@ describe("createUserMessage", () => {
         // Same contract as the text/directory branches: the standard error
         // event is published and a synthetic text part carries the failure.
         expect(published).toHaveLength(1)
-        expect(published[0]!.sessionID).toBe(input.sessionID)
-        const parts = persisted.parts as { type: string; synthetic?: boolean; text?: string }[]
+        expect(published[0].sessionID).toBe(input.sessionID)
+        const parts = persisted.parts ?? []
         expect(parts).toHaveLength(2)
-        expect(parts[1]!.type).toBe("text")
-        expect(parts[1]!.synthetic).toBe(true)
-        expect(parts[1]!.text).toContain(`Read tool failed to read /tmp/does-not-exist.bin`)
-        expect(parts[1]!.text).toContain("EACCES")
+        expect(parts[1].type).toBe("text")
+        expect(parts[1].synthetic).toBe(true)
+        expect(parts[1].text).toContain(`Read tool failed to read /tmp/does-not-exist.bin`)
+        expect(parts[1].text).toContain("EACCES")
       }),
     ),
   )
@@ -165,7 +166,7 @@ describe("createUserMessage", () => {
         }
         const exit = yield* createUserMessage(deps, input).pipe(Effect.exit)
         expect(Exit.isSuccess(exit)).toBe(true)
-        const parts = persisted.parts as { type: string; synthetic?: boolean; text?: string }[]
+        const parts = persisted.parts ?? []
         const texts = parts.filter((p) => p.type === "text").map((p) => p.text)
         expect(texts.some((t) => t?.includes("Failed to read MCP resource res.txt: not found"))).toBe(true)
       }),

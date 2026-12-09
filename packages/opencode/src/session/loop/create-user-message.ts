@@ -371,7 +371,7 @@ export const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(fu
                 sessionID: input.sessionID,
                 type: "text",
                 synthetic: true,
-                text: `Called the Read tool with the following input: {"filePath":"${filepath}"}`,
+                text: `Called the Read tool with the following input: ${JSON.stringify({ filePath: filepath })}`,
               },
               {
                 messageID: info.id,
@@ -388,7 +388,7 @@ export const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(fu
               sessionID: input.sessionID,
               type: "text",
               synthetic: true,
-              text: `Called the Read tool with the following input: {"filePath":"${filepath}"}`,
+              text: `Called the Read tool with the following input: ${JSON.stringify({ filePath: filepath })}`,
             },
             {
               id: part.id,
