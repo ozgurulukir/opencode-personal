@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test"
 import dns from "node:dns"
 import { Effect, Stream } from "effect"
-import { guardedFetch, isLoopbackHostname, isPrivateIP, safeFetchJson, validateFetchTarget } from "@/util/network"
+import {
+  guardedFetch,
+  guardedFetchLike,
+  isLoopbackHostname,
+  isPrivateIP,
+  safeFetchJson,
+  validateFetchTarget,
+} from "@/util/network"
 
 describe("network safety", () => {
   describe("isLoopbackHostname", () => {
@@ -254,6 +261,31 @@ describe("network safety", () => {
 
     test("rejects plain http for non-loopback targets without allowHttp", async () => {
       await expect(guardedFetch("http://example.com/x", "test")).rejects.toThrow("must use https://")
+    })
+
+    test("guardedFetchLike allows loopback and forwards request init", async () => {
+      let seen: { method?: string; body?: string } = {}
+      const server = Bun.serve({
+        port: 0,
+        async fetch(req) {
+          seen = { method: req.method, body: await req.text() }
+          return new Response("ok")
+        },
+      })
+      try {
+        const response = await guardedFetchLike("test")(`http://localhost:${server.port}/like`, {
+          method: "POST",
+          body: "hello",
+        })
+        expect(response.status).toBe(200)
+        expect(seen).toEqual({ method: "POST", body: "hello" })
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetchLike still rejects private non-loopback targets", async () => {
+      await expect(guardedFetchLike("test")("https://10.0.0.1/x")).rejects.toThrow("private/internal network target")
     })
   })
 

@@ -20,6 +20,7 @@ import { modify, applyEdits } from "jsonc-parser"
 import { Filesystem } from "@/util/filesystem"
 import { Bus } from "../../bus"
 import { Effect } from "effect"
+import { guardedFetch, guardedFetchLike } from "@/util/network"
 
 function getAuthStatusIcon(status: MCP.AuthStatus): string {
   switch (status) {
@@ -670,7 +671,8 @@ export const McpDebugCommand = effectCmd({
 
       // Test basic HTTP connectivity first
       try {
-        const response = await fetch(serverConfig.url, {
+        const response = await guardedFetch(serverConfig.url, "MCP server URL", {
+          allowLocalhost: true,
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -721,6 +723,7 @@ export const McpDebugCommand = effectCmd({
           // Try creating transport with auth provider to trigger discovery
           const transport = new StreamableHTTPClientTransport(new URL(serverConfig.url), {
             authProvider,
+            fetch: guardedFetchLike("MCP server URL"),
           })
 
           try {

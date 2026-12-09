@@ -301,6 +301,19 @@ export async function guardedFetch(
   }
 }
 
+/**
+ * Adapts `guardedFetch` to the `fetch(url, init)` shape SDK clients accept as
+ * a custom fetch (e.g. MCP transports). Every request and redirect hop is
+ * validated like any other guarded fetch; loopback stays allowed by default
+ * because local MCP servers are a legitimate target.
+ */
+export function guardedFetchLike(
+  what: string,
+  options?: SafeUrlOptions,
+): (url: string | URL, init?: RequestInit) => Promise<Response> {
+  return (url, init) => guardedFetch(url.toString(), what, { allowLocalhost: true, ...options, ...init })
+}
+
 // Effect-HttpClient counterpart of readBoundedBytes: accumulate the response
 // stream until the cap, failing as soon as it is crossed. Chunked responses
 // have no reliable content-length, so buffering (arrayBuffer/text) first would
