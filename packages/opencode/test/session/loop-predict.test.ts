@@ -12,7 +12,7 @@ import type { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { PREDICT_NUDGE, PREDICT_SYSTEM } from "../../src/session/prompt/predict"
 import { predict, type PredictDeps } from "../../src/session/loop/predict"
-import { loopMessages, model, modelID, providerID, titleAgent } from "../fixture/loop"
+import { loopMessages, model, providerID, titleAgent } from "../fixture/loop"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(Layer.empty)

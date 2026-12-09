@@ -20,8 +20,6 @@
 import { Effect } from "effect"
 import { OpenApi } from "effect/unstable/httpapi"
 import { TestLLMServer } from "../../lib/llm-server"
-import type { SessionID } from "../../../src/session/schema"
-import type { MessageV2 } from "../../../src/session/message-v2"
 import path from "path"
 import { array, boolean, check, isRecord, message, object, stable } from "./assertions"
 import { controlledPtyInput, http, route } from "./dsl"
