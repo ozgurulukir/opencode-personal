@@ -527,7 +527,7 @@ describe("webfetch Accept negotiation", () => {
         let accept = ""
         const originalFetch = globalThis.fetch
         ;(globalThis as any).fetch = async (_input: RequestInfo | URL, init?: RequestInit) => {
-          accept = (init?.headers as Record<string, string>)?.Accept ?? ""
+          accept = new Headers(init?.headers).get("accept") ?? ""
           return new Response("<h1>Hello</h1><p>World</p>", {
             status: 200,
             headers: { "content-type": "text/html" },

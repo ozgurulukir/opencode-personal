@@ -1,7 +1,6 @@
 import dns from "node:dns"
 import { Effect, Stream } from "effect"
 
-
 export function online() {
   const nav = globalThis.navigator
   if (!nav || typeof nav.onLine !== "boolean") return true
@@ -289,10 +288,14 @@ export async function guardedFetch(
   const maxRedirects = options?.maxRedirects ?? MAX_REDIRECTS
   let target = await validateFetchTarget(url, what, options)
   for (let hop = 0; ; hop++) {
+    // Normalize via Headers: spreading a Headers instance (what the MCP
+    // SDK sends) into a plain object would silently drop every header.
+    const headers = new Headers(options?.headers)
+    if (target.host) headers.set("Host", target.host)
     const response = await fetch(target.url, {
       ...options,
       redirect: "manual",
-      headers: { ...options?.headers, ...(target.host ? { Host: target.host } : {}) },
+      headers,
     })
     const location = response.headers.get("location")
     if (!REDIRECT_STATUSES.has(response.status) || !location || hop >= maxRedirects) return response
@@ -338,9 +341,7 @@ export const readBoundedResponseBytes = (
         ),
         Stream.runDrain,
       )
-      .pipe(
-        Effect.mapError((error) => new Error(error instanceof Error ? error.message : String(error))),
-      )
+      .pipe(Effect.mapError((error) => new Error(error instanceof Error ? error.message : String(error))))
     const out = new Uint8Array(total)
     let offset = 0
     for (const chunk of chunks) {

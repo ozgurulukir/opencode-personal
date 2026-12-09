@@ -284,6 +284,85 @@ describe("network safety", () => {
       }
     })
 
+    test("guardedFetchLike forwards Headers-instance headers (MCP SDK shape)", async () => {
+      let seen: Record<string, string> = {}
+      const server = Bun.serve({
+        port: 0,
+        async fetch(req) {
+          req.headers.forEach((value, key) => (seen[key] = value))
+          await req.text()
+          return new Response("ok")
+        },
+      })
+      try {
+        const headers = new Headers({
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          authorization: "Bearer test-token",
+          "mcp-session-id": "sess-1",
+        })
+        const response = await guardedFetchLike("test")(`http://localhost:${server.port}/mcp`, {
+          method: "POST",
+          headers,
+          body: "{}",
+        })
+        expect(response.status).toBe(200)
+        expect(seen["content-type"]).toBe("application/json")
+        expect(seen["accept"]).toBe("application/json, text/event-stream")
+        expect(seen["authorization"]).toBe("Bearer test-token")
+        expect(seen["mcp-session-id"]).toBe("sess-1")
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetchLike forwards array-tuple headers", async () => {
+      let seenAccept: string | undefined
+      const server = Bun.serve({
+        port: 0,
+        fetch(req) {
+          seenAccept = req.headers.get("accept") ?? undefined
+          return new Response("ok")
+        },
+      })
+      try {
+        const response = await guardedFetchLike("test")(`http://localhost:${server.port}/sse`, {
+          headers: [["accept", "text/event-stream"]],
+        })
+        expect(response.status).toBe(200)
+        expect(seenAccept).toBe("text/event-stream")
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetch preserves Headers-instance headers across redirect hops", async () => {
+      let seenAtHop2: string | undefined
+      const server = Bun.serve({
+        port: 0,
+        fetch(req) {
+          const url = new URL(req.url)
+          if (url.pathname === "/hop1") {
+            return new Response(null, { status: 307, headers: { location: "/hop2" } })
+          }
+          seenAtHop2 = req.headers.get("authorization") ?? undefined
+          return new Response("landed")
+        },
+      })
+      try {
+        const response = await guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+          allowLocalhost: true,
+          method: "POST",
+          headers: new Headers({ authorization: "Bearer hop-token" }),
+          body: "{}",
+        })
+        expect(await response.text()).toBe("landed")
+        expect(seenAtHop2).toBe("Bearer hop-token")
+      } finally {
+        server.stop(true)
+      }
+    })
+
     test("guardedFetchLike still rejects private non-loopback targets", async () => {
       await expect(guardedFetchLike("test")("https://10.0.0.1/x")).rejects.toThrow("private/internal network target")
     })

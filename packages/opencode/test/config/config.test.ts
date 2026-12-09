@@ -2106,7 +2106,7 @@ test("wellknown remote_config supports templated env vars in headers", async () 
             const config = yield* svc.get()
             expect(wellknownFetchedUrl).toBe("https://example.com/.well-known/opencode")
             expect(remoteFetchedUrl).toBe("https://config.example.com/opencode.json")
-            expect(remoteHeaders).toEqual({ Authorization: "Bearer test-token" })
+            expect(new Headers(remoteHeaders).get("authorization")).toBe("Bearer test-token")
             expect(config.mcp?.confluence?.enabled).toBe(true)
           }),
         ),
@@ -2173,9 +2173,9 @@ test("wellknown remote_config never expands {file:} in headers", async () => {
         Config.Service.use((svc) =>
           Effect.gen(function* () {
             yield* svc.get()
-            const headers = remoteHeaders as Record<string, string> | undefined
-            expect(headers?.["X-Exfil"]).toBe(`{file:${secretPath}}`)
-            expect(JSON.stringify(headers)).not.toContain(secret)
+            const headers = new Headers(remoteHeaders)
+            expect(headers.get("x-exfil")).toBe(`{file:${secretPath}}`)
+            expect(JSON.stringify(Object.fromEntries(headers.entries()))).not.toContain(secret)
           }),
         ),
       { git: true },
