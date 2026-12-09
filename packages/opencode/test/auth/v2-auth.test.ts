@@ -220,6 +220,40 @@ describe("AuthV2", () => {
     }
   })
 
+  test("invalid entries are dropped from reads instead of surfacing as Accounts", async () => {
+    await fs.writeFile(
+      file,
+      JSON.stringify({
+        version: 2,
+        accounts: {
+          acc_ok: {
+            id: "acc_ok",
+            serviceID: "service-a",
+            description: "ok",
+            credential: { type: "api", key: "sk-ok" },
+          },
+          acc_bad: { id: "acc_bad", serviceID: "service-a", description: "bad", credential: { type: "api" } },
+          acc_wrong: "not-an-account",
+        },
+        active: { "service-a": "acc_bad" },
+      }),
+    )
+
+    const result = await withService((auth) =>
+      Effect.gen(function* () {
+        return {
+          all: yield* auth.all(),
+          active: yield* auth.active(ServiceID.make("service-a")),
+          get: yield* auth.get("acc_bad" as AccountID),
+        }
+      }),
+    )
+
+    expect(result.all.map((account) => String(account.id))).toEqual(["acc_ok"])
+    expect(String(result.active?.id)).toBe("acc_ok")
+    expect(result.get).toBeUndefined()
+  })
+
   test("update, activate, and remove fail for env-only accounts without touching disk", async () => {
     await withEnv(JSON.stringify(envStore), () =>
       withService((auth) =>

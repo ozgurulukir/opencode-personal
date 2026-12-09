@@ -174,7 +174,7 @@ export const layer = Layer.effect(
             Log.Default.warn("ignoring OPENCODE_AUTH_CONTENT because it is not a valid v2 store")
             return undefined
           }
-          // Shape checked above; entries are decoded lazily like disk accounts.
+          // Shape checked above; entries are validated on read like disk accounts.
           return parsed as unknown as Writable
         }
         return migrate(parsed)
@@ -247,30 +247,47 @@ export const layer = Layer.effect(
 
     const state = SynchronizedRef.makeUnsafe(yield* load())
 
+    const decodeAccount = Schema.decodeUnknownOption(Account)
+    // The store is raw disk JSON: never hand out entries that do not decode to
+    // a valid Account. Invalid entries are dropped (with a warning) exactly
+    // like the v1 store, instead of surfacing as typed-but-invalid objects.
+    const validAccounts = (accounts: Record<string, Account>): Record<string, Account> => {
+      const out: Record<string, Account> = {}
+      for (const [id, value] of Object.entries(accounts)) {
+        const decoded = decodeAccount(value)
+        if (Option.isSome(decoded)) out[id] = decoded.value
+        else Log.Default.warn(`dropping invalid auth-v2 account ${id}`)
+      }
+      return out
+    }
+
     const result: Interface = {
       get: Effect.fn("AuthV2.get")(function* (accountID) {
-        return (yield* SynchronizedRef.get(state)).accounts[accountID]
+        return validAccounts((yield* SynchronizedRef.get(state)).accounts)[accountID]
       }),
 
       all: Effect.fn("AuthV2.all")(function* () {
-        return Object.values((yield* SynchronizedRef.get(state)).accounts)
+        return Object.values(validAccounts((yield* SynchronizedRef.get(state)).accounts))
       }),
 
       active: Effect.fn("AuthV2.active")(function* (serviceID) {
         const data = yield* SynchronizedRef.get(state)
+        const accounts = validAccounts(data.accounts)
         const activeID = data.active[serviceID]
         if (activeID) {
-          const activeAccount = data.accounts[activeID]
+          const activeAccount = accounts[activeID]
           if (activeAccount) return activeAccount
         }
-        for (const account of Object.values(data.accounts)) {
+        for (const account of Object.values(accounts)) {
           if (account.serviceID === serviceID) return account
         }
         return undefined
       }),
 
       forService: Effect.fn("AuthV2.list")(function* (serviceID) {
-        return Object.values((yield* SynchronizedRef.get(state)).accounts).filter((a) => a.serviceID === serviceID)
+        return Object.values(validAccounts((yield* SynchronizedRef.get(state)).accounts)).filter(
+          (a) => a.serviceID === serviceID,
+        )
       }),
 
       create: Effect.fn("AuthV2.add")(function* (input) {
