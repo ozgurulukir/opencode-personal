@@ -7,7 +7,7 @@ import { MessageID, PartID, type SessionID } from "../../src/session/schema"
 export const providerID = ProviderID.make("test")
 export const modelID = ModelID.make("test-model")
 
-const baseModel = (): Provider.Model =>
+const baseModel = () =>
   ({
     id: modelID,
     providerID,
@@ -43,27 +43,30 @@ export function model(input: string | Partial<Provider.Model> = {}): Provider.Mo
       id: ModelID.make(input),
       name: input,
       api: { ...base.api, id: input },
-    } as Provider.Model
-  return { ...base, ...input } as Provider.Model
+    }
+  return { ...base, ...input }
 }
 
 /** Default `build` agent used by loop-tools tests. */
-export const agent = (overrides: Partial<Agent.Info> = {}): Agent.Info =>
-  ({
-    name: "build",
-    mode: "primary",
-    permission: [{ permission: "edit", pattern: "*", action: "allow" }],
-    options: {},
-    ...overrides,
-  }) as Agent.Info
+export const agent = (overrides: Partial<Agent.Info> = {}): Agent.Info => ({
+  name: "build",
+  mode: "primary",
+  permission: [{ permission: "edit", pattern: "*", action: "allow" }],
+  options: {},
+  ...overrides,
+})
 
 /** Title-generation agent used by loop-title and loop-predict tests. */
-export const titleAgent = (overrides: Partial<Agent.Info> = {}): Agent.Info =>
-  ({ name: "title", mode: "subagent", permission: [], options: {}, ...overrides }) as Agent.Info
+export const titleAgent = (overrides: Partial<Agent.Info> = {}): Agent.Info => ({
+  name: "title",
+  mode: "subagent",
+  permission: [],
+  options: {},
+  ...overrides,
+})
 
 /** Positional-name agent used by loop-reminders tests. */
-export const agentInfo = (name: string): Agent.Info =>
-  ({ name, mode: "primary", permission: [], options: {} }) as Agent.Info
+export const agentInfo = (name: string): Agent.Info => ({ name, mode: "primary", permission: [], options: {} })
 
 export type AssistantMessageOptions = {
   parts?: MessageV2.Part[]

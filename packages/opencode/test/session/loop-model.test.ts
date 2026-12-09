@@ -75,10 +75,15 @@ function seedSession(input: { id: SessionID; model?: { id: string; providerID: s
 
 // Seeded rows live in the process-wide in-memory DB; remove them so later
 // test files in the same process do not observe these sessions/projects.
+// Each delete is isolated: one failing row must not skip cleanup of the rest.
 afterAll(() => {
   for (const row of seeded) {
-    Database.use((db) => db.delete(SessionTable).where(eq(SessionTable.id, row.sessionID)).run())
-    Database.use((db) => db.delete(ProjectTable).where(eq(ProjectTable.id, row.projectID)).run())
+    try {
+      Database.use((db) => db.delete(SessionTable).where(eq(SessionTable.id, row.sessionID)).run())
+    } catch {}
+    try {
+      Database.use((db) => db.delete(ProjectTable).where(eq(ProjectTable.id, row.projectID)).run())
+    } catch {}
   }
 })
 
