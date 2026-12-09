@@ -139,6 +139,19 @@ function normalizeStreamChunk(chunk: unknown, unsupportedMessage: string, encode
   throw new TypeError(unsupportedMessage)
 }
 
+/**
+ * A response body crossed its byte cap. Carries the caller-supplied overflow
+ * message; callers that classify errors (e.g. skill discovery's retry
+ * predicate) can distinguish a permanent size rejection from transient
+ * stream read failures without matching on message text.
+ */
+export class BoundedStreamOverflowError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "BoundedStreamOverflowError"
+  }
+}
+
 async function collectBoundedStream(
   reader: ReadableStreamDefaultReader<unknown>,
   maxBytes: number,
@@ -175,7 +188,7 @@ async function collectBoundedStream(
       total += bytes.byteLength
       if (total > maxBytes) {
         await reader.cancel().catch(() => {})
-        throw new Error(describeOverflow())
+        throw new BoundedStreamOverflowError(describeOverflow())
       }
       chunks.push(bytes)
     }
@@ -201,15 +214,18 @@ export async function readBoundedBytes(
   if (contentLength) {
     const declared = parseInt(contentLength, 10)
     if (Number.isFinite(declared) && declared > maxBytes) {
-      void response.body?.cancel().catch(() => {})
-      throw new Error(describeOverflow(declared))
+      // Await the cancel for determinism: this path already fails, so there
+      // is no abort-promptness reason to leave it fire-and-forget (unlike the
+      // pre-aborted cancel in guardedFetch, which must throw promptly).
+      await response.body?.cancel().catch(() => {})
+      throw new BoundedStreamOverflowError(describeOverflow(declared))
     }
   }
 
   const reader = response.body && typeof response.body.getReader === "function" ? response.body.getReader() : undefined
   if (!reader) {
     const bytes = new Uint8Array(await response.arrayBuffer())
-    if (bytes.byteLength > maxBytes) throw new Error(describeOverflow())
+    if (bytes.byteLength > maxBytes) throw new BoundedStreamOverflowError(describeOverflow())
     return bytes
   }
 
