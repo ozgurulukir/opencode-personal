@@ -1276,6 +1276,51 @@ describe("network safety", () => {
       expect(cancelled).toBe(true)
     })
 
+    test("normalizes offset views by byte offset/length and counts only view bytes toward the cap", async () => {
+      const buf = new Uint8Array([9, 97, 98, 9, 99, 0xff, 0xff, 0x41, 0x00]).buffer
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(buf, 1, 2))
+          controller.enqueue(new DataView(buf, 4, 1))
+          controller.enqueue(new Uint16Array(buf, 6, 1))
+          controller.enqueue("é")
+          controller.close()
+        },
+      })
+      const bytes = await readBoundedBytes(new Response(stream), 100, () => "overflow")
+      expect(bytes).toEqual(new Uint8Array([97, 98, 99, 0xff, 0x41, ...new TextEncoder().encode("é")]))
+
+      const viewOnly = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(buf, 1, 2))
+          controller.close()
+        },
+      })
+      const viewBytes = await readBoundedBytes(new Response(viewOnly), 2, () => "overflow")
+      expect(viewBytes).toEqual(new Uint8Array([97, 98]))
+    })
+
+    test("rejects unsupported chunk types and cancels the stream", async () => {
+      let cancelled = false
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(123)
+        },
+        cancel() {
+          cancelled = true
+        },
+      })
+      let error: unknown
+      try {
+        await readBoundedBytes(new Response(stream), 100, () => "overflow")
+      } catch (err) {
+        error = err
+      }
+      expect(error).toBeInstanceOf(Error)
+      if (error instanceof Error) expect(error.message).toBe("Unsupported response body chunk type")
+      expect(cancelled).toBe(true)
+    })
+
     test("cancels response body when declared content-length exceeds cap", async () => {
       let cancelled = false
       const stream = new ReadableStream({
