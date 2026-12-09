@@ -567,6 +567,161 @@ describe("network safety", () => {
       }
     })
 
+    test("guardedFetch replays method and string body faithfully on a 308 redirect", async () => {
+      let seen: { method?: string; body?: string } = {}
+      const server = Bun.serve({
+        port: 0,
+        async fetch(req) {
+          const url = new URL(req.url)
+          if (url.pathname === "/hop1") {
+            return new Response(null, { status: 308, headers: { location: "/landed" } })
+          }
+          seen = { method: req.method, body: await req.text() }
+          return new Response("landed")
+        },
+      })
+      try {
+        const response = await guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+          allowLocalhost: true,
+          method: "PUT",
+          body: "payload",
+        })
+        expect(await response.text()).toBe("landed")
+        expect(seen).toEqual({ method: "PUT", body: "payload" })
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetch buffers string and ArrayBuffer stream chunks without corruption", async () => {
+      let seen: { method?: string; body?: string } = {}
+      const server = Bun.serve({
+        port: 0,
+        async fetch(req) {
+          const url = new URL(req.url)
+          if (url.pathname === "/hop1") {
+            return new Response(null, { status: 307, headers: { location: "/landed" } })
+          }
+          seen = { method: req.method, body: await req.text() }
+          return new Response("landed")
+        },
+      })
+      try {
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue("hel" as unknown as Uint8Array)
+            controller.enqueue(new TextEncoder().encode("lo").buffer as ArrayBuffer)
+            controller.close()
+          },
+        })
+        const response = await guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+          allowLocalhost: true,
+          method: "POST",
+          body: stream,
+        })
+        expect(await response.text()).toBe("landed")
+        expect(seen).toEqual({ method: "POST", body: "hello" })
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetch aborts promptly while buffering a hanging streamed body", async () => {
+      let hits = 0
+      const server = Bun.serve({
+        port: 0,
+        fetch() {
+          hits++
+          return new Response("ok")
+        },
+      })
+      try {
+        const controller = new AbortController()
+        const stream = new ReadableStream({
+          start(c) {
+            c.enqueue(new TextEncoder().encode("partial"))
+            // Never closes: buffering must stop on abort, not hang.
+          },
+        })
+        const pending = guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+          allowLocalhost: true,
+          method: "POST",
+          body: stream,
+          signal: controller.signal,
+        })
+        setTimeout(() => controller.abort(), 50)
+        let error: unknown
+        try {
+          await pending
+        } catch (e) {
+          error = e
+        }
+        expect(error).toBeDefined()
+        expect(hits).toBe(0)
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetch strips Cookie and Proxy-Authorization on a cross-origin redirect hop", async () => {
+      let seen: { cookie?: string | null; proxyAuth?: string | null; custom?: string | null } = {}
+      let port = 0
+      const server = Bun.serve({
+        port: 0,
+        fetch(req) {
+          const url = new URL(req.url)
+          if (url.pathname === "/hop1") {
+            return new Response(null, {
+              status: 307,
+              headers: { location: `http://127.0.0.1:${port}/landed` },
+            })
+          }
+          seen = {
+            cookie: req.headers.get("cookie"),
+            proxyAuth: req.headers.get("proxy-authorization"),
+            custom: req.headers.get("x-custom"),
+          }
+          return new Response("landed")
+        },
+      })
+      port = server.port ?? 0
+      try {
+        const response = await guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+          allowLocalhost: true,
+          method: "POST",
+          headers: { cookie: "session=abc", "proxy-authorization": "Basic p", "x-custom": "kept" },
+          body: "{}",
+        })
+        expect(await response.text()).toBe("landed")
+        expect(seen.cookie).toBeNull()
+        expect(seen.proxyAuth).toBeNull()
+        // Non-credential custom headers are forwarded by design.
+        expect(seen.custom).toBe("kept")
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetch throws a clear error on an invalid redirect Location", async () => {
+      const server = Bun.serve({
+        port: 0,
+        fetch(req) {
+          const url = new URL(req.url)
+          if (url.pathname === "/hop1") {
+            return new Response(null, { status: 302, headers: { location: "http://[invalid" } })
+          }
+          return new Response("landed")
+        },
+      })
+      try {
+        await expect(
+          guardedFetch(`http://localhost:${server.port}/hop1`, "test", { allowLocalhost: true }),
+        ).rejects.toThrow("invalid redirect location for test")
+      } finally {
+        server.stop(true)
+      }
+    })
+
     test("guardedFetchLike still rejects private non-loopback targets", async () => {
       await expect(guardedFetchLike("test")("https://10.0.0.1/x")).rejects.toThrow("private/internal network target")
     })

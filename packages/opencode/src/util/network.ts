@@ -200,24 +200,54 @@ function isStreamBody(body: RequestInit["body"]): body is ReadableStream<Uint8Ar
   return !!body && typeof (body as ReadableStream<Uint8Array>).getReader === "function"
 }
 
-async function bufferStreamBody(body: ReadableStream<Uint8Array>, what: string): Promise<Uint8Array<ArrayBuffer>> {
+async function bufferStreamBody(
+  body: ReadableStream<Uint8Array>,
+  what: string,
+  signal?: AbortSignal,
+): Promise<Uint8Array<ArrayBuffer>> {
   const reader = body.getReader()
   const chunks: Uint8Array[] = []
+  const encoder = new TextEncoder()
   let total = 0
+  // Honor the caller's AbortSignal while buffering: fetch() would, so a
+  // hanging stream must not block past an abort (or the size cap).
+  const onAbort = () => {
+    void reader.cancel().catch(() => {})
+  }
+  signal?.addEventListener("abort", onAbort, { once: true })
   try {
+    signal?.throwIfAborted()
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
-      total += value.byteLength
+      signal?.throwIfAborted()
+      // Streams are typed Uint8Array but may yield other chunk types at
+      // runtime (Bun accepts them on hop 1); normalize before counting/copying.
+      const chunk: unknown = value
+      const bytes =
+        chunk instanceof Uint8Array
+          ? chunk
+          : chunk instanceof ArrayBuffer
+            ? new Uint8Array(chunk)
+            : ArrayBuffer.isView(chunk)
+              ? new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+              : typeof chunk === "string"
+                ? encoder.encode(chunk)
+                : (() => {
+                    throw new TypeError(`Cannot fetch ${what}: unsupported streamed request body chunk type`)
+                  })()
+      total += bytes.byteLength
       if (total > MAX_STREAMED_BODY_BYTES) {
         await reader.cancel()
         throw new Error(
           `Cannot fetch ${what}: streamed request body exceeds maximum replayable size of ${MAX_STREAMED_BODY_BYTES} bytes`,
         )
       }
-      chunks.push(value)
+      chunks.push(bytes)
     }
+    signal?.throwIfAborted()
   } finally {
+    signal?.removeEventListener("abort", onAbort)
     reader.releaseLock?.()
   }
   const out = new Uint8Array(total)
@@ -319,14 +349,20 @@ export async function validateFetchTarget(
  *
  * Redirect policy follows the Fetch spec's HTTP-redirect fetch:
  * - 301/302/303 downgrade any non-GET/HEAD method to GET with no body and no
- *   Content-Type/Content-Length; GET/HEAD pass through unchanged.
+ *   body headers (Content-Type/Content-Length/Content-Encoding/
+ *   Content-Language/Content-Location); GET/HEAD pass through unchanged.
+ *   This is broader than the spec for 301/302 (which only converts POST),
+ *   per #767: replaying PUT/DELETE bodies after a 301/302 breaks MCP-style
+ *   POST endpoints that redirect e.g. `/mcp` -> `/mcp/`.
  * - 307/308 replay the method and body faithfully. Replayable bodies (string,
  *   URLSearchParams, FormData, Blob, ArrayBuffer/views) are re-sent as-is;
  *   streamed bodies are buffered (bounded by MAX_STREAMED_BODY_BYTES) before
  *   the first hop so they survive replay instead of throwing mid-loop.
- * - Cross-origin hops strip the Authorization header (matching browser
- *   fetch); the strip is sticky for the rest of the chain. There is no cookie
- *   jar, so manually-set headers are the only credential surface.
+ * - Cross-origin hops strip Authorization, Proxy-Authorization, and Cookie
+ *   (matching browser fetch for Authorization); the strip is sticky for the
+ *   rest of the chain. There is no cookie jar, so manually-set headers are
+ *   the only credential surface; other custom headers are forwarded
+ *   cross-origin by design.
  */
 export async function guardedFetch(
   url: string,
@@ -340,9 +376,15 @@ export async function guardedFetch(
   let current = new URL(url)
   let method = (options?.method ?? "GET").toUpperCase()
   let body: BodyInit | undefined = options?.body ?? undefined
-  if (isStreamBody(body)) body = await bufferStreamBody(body, what)
-  // Persistent header state across hops: redirects may drop Authorization
-  // (cross-origin) or Content-Type/Content-Length (downgraded to GET).
+  if (isStreamBody(body)) {
+    // Mirror fetch(): GET/HEAD cannot carry a body. Reject before draining
+    // the caller's stream into the replay buffer.
+    if (method === "GET" || method === "HEAD")
+      throw new TypeError(`Cannot fetch ${what}: ${method} method cannot have a body`)
+    body = await bufferStreamBody(body, what, options?.signal ?? undefined)
+  }
+  // Persistent header state across hops: redirects may drop credential
+  // headers (cross-origin) or body headers (downgraded to GET).
   // Normalize via Headers: spreading a Headers instance (what the MCP SDK
   // sends) into a plain object would silently drop every header.
   const headersState = new Headers(options?.headers)
@@ -358,8 +400,17 @@ export async function guardedFetch(
     })
     const location = response.headers.get("location")
     if (!REDIRECT_STATUSES.has(response.status) || !location || hop >= maxRedirects) return response
-    const next = new URL(location, current)
-    if (next.origin !== current.origin) headersState.delete("authorization")
+    let next: URL
+    try {
+      next = new URL(location, current)
+    } catch {
+      throw new Error(`invalid redirect location for ${what}: ${location}`)
+    }
+    if (next.origin !== current.origin) {
+      headersState.delete("authorization")
+      headersState.delete("proxy-authorization")
+      headersState.delete("cookie")
+    }
     if (
       (response.status === 301 || response.status === 302 || response.status === 303) &&
       method !== "GET" &&
@@ -369,6 +420,9 @@ export async function guardedFetch(
       body = undefined
       headersState.delete("content-type")
       headersState.delete("content-length")
+      headersState.delete("content-encoding")
+      headersState.delete("content-language")
+      headersState.delete("content-location")
     }
     // Release the redirect response before following it; the caller never
     // sees this body.
