@@ -1,6 +1,6 @@
-import { describe, expect } from "bun:test"
+import { afterAll, describe, expect } from "bun:test"
 import { Cause, Effect, Exit, Option } from "effect"
-import { Database } from "../../src/storage/db"
+import { Database, eq } from "../../src/storage/db"
 import { ProjectTable } from "../../src/project/project.sql"
 import { SessionTable } from "../../src/session/session.sql"
 import { ProjectID } from "../../src/project/schema"
@@ -12,36 +12,12 @@ import { MessageID, SessionID } from "../../src/session/schema"
 import { getModel, currentModel, lastAssistant } from "../../src/session/loop/model"
 import type { MessageV2 } from "../../src/session/message-v2"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
+import { model, modelID, providerID } from "../fixture/loop"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(CrossSpawnSpawner.defaultLayer)
 
-const providerID = ProviderID.make("test")
-const modelID = ModelID.make("test-model")
 const sessionID = SessionID.make("ses_model_unit")
-
-const model = (id: string): Provider.Model =>
-  ({
-    id: ModelID.make(id),
-    providerID,
-    name: id,
-    api: { id, url: "http://localhost:1/v1", npm: "@ai-sdk/openai-compatible" },
-    status: "active",
-    capabilities: {
-      temperature: false,
-      reasoning: false,
-      attachment: false,
-      toolcall: true,
-      input: { text: true, audio: false, image: false, video: false, pdf: false },
-      output: { text: true, audio: false, image: false, video: false, pdf: false },
-      interleaved: false,
-    },
-    cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-    limit: { context: 100_000, output: 10_000 },
-    options: {},
-    headers: {},
-    release_date: "2025-01-01",
-  }) as Provider.Model
 
 const message = (role: "user" | "assistant", id = MessageID.ascending()): MessageV2.WithParts => ({
   info:
@@ -72,8 +48,11 @@ const message = (role: "user" | "assistant", id = MessageID.ascending()): Messag
   parts: [],
 })
 
+const seeded: { sessionID: SessionID; projectID: ProjectID }[] = []
+
 function seedSession(input: { id: SessionID; model?: { id: string; providerID: string; variant?: string } }) {
   const projectID = ProjectID.make(`prj_${input.id}`)
+  seeded.push({ sessionID: input.id, projectID })
   Database.use((db) =>
     db.insert(ProjectTable).values({ id: projectID, worktree: "/tmp", sandboxes: [] }).onConflictDoNothing().run(),
   )
@@ -93,6 +72,15 @@ function seedSession(input: { id: SessionID; model?: { id: string; providerID: s
       .run(),
   )
 }
+
+// Seeded rows live in the process-wide in-memory DB; remove them so later
+// test files in the same process do not observe these sessions/projects.
+afterAll(() => {
+  for (const row of seeded) {
+    Database.use((db) => db.delete(SessionTable).where(eq(SessionTable.id, row.sessionID)).run())
+    Database.use((db) => db.delete(ProjectTable).where(eq(ProjectTable.id, row.projectID)).run())
+  }
+})
 
 describe("session.loop.model.getModel", () => {
   it.live("returns the resolved model without publishing an error", () =>

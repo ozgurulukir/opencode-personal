@@ -8,53 +8,13 @@ import type { LLM } from "../../src/session/llm"
 import type { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { title, type TitleDeps } from "../../src/session/loop/title"
+import { loopMessages, model, modelID, providerID, titleAgent as agent } from "../fixture/loop"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(Layer.empty)
 
 const sessionID = SessionID.make("ses_title")
-const providerID = ProviderID.make("test")
-const modelID = ModelID.make("test-model")
-
-const model = (id: string): Provider.Model => ({
-  id: ModelID.make(id),
-  providerID,
-  name: id,
-  api: { id, url: "http://localhost:1/v1", npm: "@ai-sdk/openai-compatible" },
-  status: "active",
-  capabilities: {
-    temperature: false,
-    reasoning: false,
-    attachment: false,
-    toolcall: true,
-    input: { text: true, audio: false, image: false, video: false, pdf: false },
-    output: { text: true, audio: false, image: false, video: false, pdf: false },
-    interleaved: false,
-  },
-  cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-  limit: { context: 100_000, output: 10_000 },
-  options: {},
-  headers: {},
-  release_date: "2025-01-01",
-})
-
-const agent = (overrides: Partial<Agent.Info> = {}): Agent.Info =>
-  ({
-    name: "title",
-    mode: "subagent",
-    permission: [],
-    options: {},
-    ...overrides,
-  }) as Agent.Info
-
-const textPart = (messageID: MessageID, text: string, synthetic?: boolean): MessageV2.TextPart => ({
-  id: PartID.ascending(),
-  sessionID,
-  messageID,
-  type: "text",
-  text,
-  ...(synthetic === undefined ? {} : { synthetic }),
-})
+const { textPart, userMessage, assistantMessage } = loopMessages(sessionID)
 
 const subtaskPart = (messageID: MessageID, prompt: string): MessageV2.SubtaskPart => ({
   id: PartID.ascending(),
@@ -64,37 +24,6 @@ const subtaskPart = (messageID: MessageID, prompt: string): MessageV2.SubtaskPar
   prompt,
   description: prompt,
   agent: "general",
-})
-
-const userMessage = (parts: MessageV2.Part[], id = MessageID.ascending()): MessageV2.WithParts => ({
-  info: {
-    id,
-    sessionID,
-    role: "user",
-    time: { created: 0 },
-    agent: "build",
-    model: { providerID, modelID },
-    tools: {},
-  } as unknown as MessageV2.User,
-  parts,
-})
-
-const assistantMessage = (parentID: MessageID): MessageV2.WithParts => ({
-  info: {
-    id: MessageID.ascending(),
-    sessionID,
-    role: "assistant",
-    time: { created: 0, completed: 1 },
-    parentID,
-    modelID,
-    providerID,
-    mode: "",
-    agent: "build",
-    path: { cwd: "/", root: "/" },
-    cost: 0,
-    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-  } as unknown as MessageV2.Assistant,
-  parts: [],
 })
 
 const session = (overrides: Partial<Session.Info> = {}): Session.Info =>
@@ -193,7 +122,7 @@ describe("session.loop.title (ensureTitle)", () => {
       const id = MessageID.ascending()
       yield* run(deps, {
         session: session(),
-        history: [userMessage([textPart(id, "synthetic context", true)]), assistantMessage(id)],
+        history: [userMessage([textPart(id, "synthetic context", true)]), assistantMessage({ parentID: id })],
         providerID,
         modelID,
       })
@@ -224,7 +153,7 @@ describe("session.loop.title (ensureTitle)", () => {
         session: session(),
         history: [
           userMessage([textPart(MessageID.ascending(), "first")]),
-          assistantMessage(MessageID.ascending()),
+          assistantMessage({ parentID: MessageID.ascending() }),
           userMessage([textPart(MessageID.ascending(), "second")]),
         ],
         providerID,
@@ -244,7 +173,7 @@ describe("session.loop.title (ensureTitle)", () => {
         history: [
           userMessage([textPart(MessageID.ascending(), "synthetic preamble", true)]),
           userMessage([textPart(id, "real question")], id),
-          assistantMessage(id),
+          assistantMessage({ parentID: id }),
           userMessage([textPart(MessageID.ascending(), "later turn", true)]),
         ],
         providerID,
