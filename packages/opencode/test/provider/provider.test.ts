@@ -1,4 +1,4 @@
-import { test, expect, mock } from "bun:test"
+import { afterAll, test, expect, mock } from "bun:test"
 import { generateText } from "ai"
 import { createOpenAI } from "@ai-sdk/openai"
 import { mkdir, unlink } from "fs/promises"
@@ -22,6 +22,17 @@ import { makeRuntime } from "../../src/effect/run-service"
 
 const env = makeRuntime(Env.Service, Env.defaultLayer)
 const set = (k: string, v: string) => env.runSync((svc) => svc.set(k, v))
+
+// Env.set mutates process.env. Restore it afterwards so API keys set here do not
+// leak into later test files (e.g. structured-output-integration gates on
+// ANTHROPIC_API_KEY at module load).
+const initialEnv = { ...process.env }
+afterAll(() => {
+  for (const key of Object.keys(process.env)) {
+    if (!(key in initialEnv)) delete process.env[key]
+  }
+  Object.assign(process.env, initialEnv)
+})
 
 async function run<A, E>(fn: (provider: Provider.Interface) => Effect.Effect<A, E, never>) {
   return AppRuntime.runPromise(

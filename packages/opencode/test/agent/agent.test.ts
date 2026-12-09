@@ -784,7 +784,9 @@ test("defaultAgent respects default_agent config set to custom agent with mode a
   })
 })
 
-test("defaultAgent throws when default_agent points to subagent", async () => {
+// #359 made an invalid default_agent a warn-and-fall-back instead of an error:
+// subagent, hidden, and unknown names all resolve to "build" when it is visible.
+test("defaultAgent falls back to build when default_agent points to subagent", async () => {
   await using tmp = await tmpdir({
     config: {
       default_agent: "explore",
@@ -793,12 +795,12 @@ test("defaultAgent throws when default_agent points to subagent", async () => {
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      await expect(load(tmp.path, (svc) => svc.defaultAgent())).rejects.toThrow('default agent "explore" is a subagent')
+      await expect(load(tmp.path, (svc) => svc.defaultAgent())).resolves.toBe("build")
     },
   })
 })
 
-test("defaultAgent throws when default_agent points to hidden agent", async () => {
+test("defaultAgent falls back to build when default_agent points to hidden agent", async () => {
   await using tmp = await tmpdir({
     config: {
       default_agent: "compaction",
@@ -807,12 +809,12 @@ test("defaultAgent throws when default_agent points to hidden agent", async () =
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      await expect(load(tmp.path, (svc) => svc.defaultAgent())).rejects.toThrow('default agent "compaction" is hidden')
+      await expect(load(tmp.path, (svc) => svc.defaultAgent())).resolves.toBe("build")
     },
   })
 })
 
-test("defaultAgent throws when default_agent points to non-existent agent", async () => {
+test("defaultAgent falls back to build when default_agent points to non-existent agent", async () => {
   await using tmp = await tmpdir({
     config: {
       default_agent: "does_not_exist",
@@ -821,9 +823,7 @@ test("defaultAgent throws when default_agent points to non-existent agent", asyn
   await WithInstance.provide({
     directory: tmp.path,
     fn: async () => {
-      await expect(load(tmp.path, (svc) => svc.defaultAgent())).rejects.toThrow(
-        'default agent "does_not_exist" not found',
-      )
+      await expect(load(tmp.path, (svc) => svc.defaultAgent())).resolves.toBe("build")
     },
   })
 })

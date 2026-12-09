@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { readdir, readFile } from "fs/promises"
+import { builtinModules } from "node:module"
 import path from "path"
 
 // Regression guard for the mock.module leak fix (Step 2 of the refactoring blueprint).
@@ -44,6 +45,20 @@ function usesMockModule(src: string): boolean {
   return /(?:^|\n)\s*(?:void\s+)?mock\.module\s*\(/.test(src)
 }
 
+// First string argument of every mock.module(...) call.
+function mockModuleSpecifiers(src: string): string[] {
+  return [...src.matchAll(/(?:^|\n)\s*(?:void\s+)?mock\.module\s*\(\s*["'`]([^"'`]+)["'`]/g)].map((match) => match[1])
+}
+
+const BUILTINS = new Set(builtinModules)
+
+// Node builtins (dns, fs, ...) and relative source paths are process-global
+// modules: mocking them with mock.module() leaks into every later test file,
+// because bun does not undo module mocks on mock.restore().
+function isProcessGlobalSpecifier(specifier: string): boolean {
+  return specifier.startsWith(".") || specifier.startsWith("node:") || BUILTINS.has(specifier)
+}
+
 describe("mock.module hygiene guard", () => {
   test("every file using mock.module() also restores via afterAll/afterEach", async () => {
     const violators: string[] = []
@@ -57,6 +72,21 @@ describe("mock.module hygiene guard", () => {
     expect(
       violators,
       `Files with mock.module() but no afterAll/afterEach restore hook:\n${violators.join("\n")}`,
+    ).toEqual([])
+  })
+
+  test("opencode tests do not mock.module() process-global modules", async () => {
+    const violators: string[] = []
+    const root = path.resolve(import.meta.dir, "..")
+    for await (const file of walk(root)) {
+      const src = await readFile(file, "utf-8")
+      for (const specifier of mockModuleSpecifiers(src)) {
+        if (isProcessGlobalSpecifier(specifier)) violators.push(`${path.relative(REPO_ROOT, file)} -> ${specifier}`)
+      }
+    }
+    expect(
+      violators,
+      `Files mocking process-global modules (mock.module persists across test files even after mock.restore()):\n${violators.join("\n")}`,
     ).toEqual([])
   })
 })

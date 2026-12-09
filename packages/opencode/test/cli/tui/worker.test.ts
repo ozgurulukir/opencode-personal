@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, mock, spyOn, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, mock, spyOn, test } from "bun:test"
 import { rpc } from "../../../src/cli/cmd/tui/worker"
+import { restore as restoreStderr } from "../../../src/cli/cmd/tui/stderr-capture"
 import { Server } from "../../../src/server/server"
 import { ServerAuth } from "../../../src/server/auth"
 import { InstanceRuntime } from "../../../src/project/instance-runtime"
@@ -12,6 +13,10 @@ describe("cli/cmd/tui/worker rpc", () => {
   afterEach(() => {
     mock.restore()
   })
+
+  // worker.ts captures stderr/console at import time (it normally runs as a
+  // Bun Worker). Release the capture so later test files see the real console.
+  afterAll(() => restoreStderr())
 
   test("GlobalBus event listener forwards events via Rpc.emit", () => {
     const emitSpy = spyOn(Rpc, "emit").mockImplementation(() => {})
