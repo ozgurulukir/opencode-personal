@@ -96,10 +96,7 @@ const userMessage = (parts: MessageV2.Part[], id = MessageID.ascending()): Messa
   parts,
 })
 
-const assistantMessage = (
-  parts: MessageV2.Part[] = [],
-  completed: number | null = 1,
-): MessageV2.WithParts => ({
+const assistantMessage = (parts: MessageV2.Part[] = [], completed: number | null = 1): MessageV2.WithParts => ({
   info: {
     id: MessageID.ascending(),
     sessionID,
@@ -246,7 +243,6 @@ describe("session.loop.predict", () => {
   it.live("falls back to the provider small model when the assistant model is missing", () =>
     Effect.gen(function* () {
       const { deps, calls } = setup({
-        model: model({ id: ModelID.make("assistant-model") }),
         getModel: () => Effect.die(new Error("missing")),
         smallModel: model({ id: ModelID.make("small-model") }),
         history: [userMessage([textPart(MessageID.ascending(), "hi")]), assistantMessage()],
@@ -334,7 +330,10 @@ describe("session.loop.predict", () => {
     Effect.gen(function* () {
       const mock = languageModel(textStream("next step"))
       const { deps } = setup({
-        history: [userMessage([textPart(MessageID.ascending(), "look at this"), imagePart(MessageID.ascending())]), assistantMessage()],
+        history: [
+          userMessage([textPart(MessageID.ascending(), "look at this"), imagePart(MessageID.ascending())]),
+          assistantMessage(),
+        ],
         language: mock,
       })
       yield* run(deps)
@@ -364,7 +363,10 @@ describe("session.loop.predict", () => {
     Effect.gen(function* () {
       const openai = languageModel(textStream("next step"))
       const { deps } = setup({
-        model: model({ providerID: ProviderID.make("openai"), capabilities: { ...model().capabilities, temperature: true } }),
+        model: model({
+          providerID: ProviderID.make("openai"),
+          capabilities: { ...model().capabilities, temperature: true },
+        }),
         history: [userMessage([textPart(MessageID.ascending(), "hi")]), assistantMessage()],
         language: openai,
       })

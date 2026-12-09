@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { Effect, Exit, Option } from "effect"
+import { Cause, Effect, Exit, Option } from "effect"
 import { Database } from "../../src/storage/db"
 import { ProjectTable } from "../../src/project/project.sql"
 import { SessionTable } from "../../src/session/session.sql"
@@ -12,7 +12,6 @@ import { MessageID, SessionID } from "../../src/session/schema"
 import { getModel, currentModel, lastAssistant } from "../../src/session/loop/model"
 import type { MessageV2 } from "../../src/session/message-v2"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
-import { provideTmpdirInstance } from "../fixture/fixture"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(CrossSpawnSpawner.defaultLayer)
@@ -76,11 +75,7 @@ const message = (role: "user" | "assistant", id = MessageID.ascending()): Messag
 function seedSession(input: { id: SessionID; model?: { id: string; providerID: string; variant?: string } }) {
   const projectID = ProjectID.make(`prj_${input.id}`)
   Database.use((db) =>
-    db
-      .insert(ProjectTable)
-      .values({ id: projectID, worktree: "/tmp", sandboxes: [] })
-      .onConflictDoNothing()
-      .run(),
+    db.insert(ProjectTable).values({ id: projectID, worktree: "/tmp", sandboxes: [] }).onConflictDoNothing().run(),
   )
   Database.use((db) =>
     db
@@ -142,6 +137,7 @@ describe("session.loop.model.getModel", () => {
       const exit = yield* getModel(deps, providerID, modelID, sessionID).pipe(Effect.exit)
       expect(Exit.isFailure(exit)).toBe(true)
       expect(published).toHaveLength(1)
+      expect((published[0].def as { type: string }).type).toBe("session.error")
       expect(published[0].properties.sessionID).toBe(sessionID)
       const error = published[0].properties.error as { name: string; data: { message: string } }
       expect(error.name).toBe("UnknownError")
@@ -155,8 +151,7 @@ describe("session.loop.model.getModel", () => {
       const errors: { name: string; data: { message: string } }[] = []
       const deps = {
         provider: {
-          getModel: () =>
-            Effect.die(new Provider.ModelNotFoundError({ providerID, modelID })),
+          getModel: () => Effect.die(new Provider.ModelNotFoundError({ providerID, modelID })),
         } as unknown as Provider.Interface,
         bus: {
           publish: (_def: unknown, properties: { error?: unknown }) => {
@@ -192,98 +187,90 @@ describe("session.loop.model.getModel", () => {
 
 describe("session.loop.model.currentModel", () => {
   it.live("prefers the session row model and keeps a non-default variant", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const id = SessionID.make("ses_model_row_variant")
-        seedSession({ id, model: { id: "row-model", providerID: "row-provider", variant: "high" } })
-        const deps = {
-          sessions: {
-            findMessage: () => Effect.die("should not fall back to message search"),
-          } as unknown as Session.Interface,
-          provider: { defaultModel: () => Effect.die("should not fall back to default model") } as unknown as Provider.Interface,
-        }
-        const result = yield* currentModel(deps, id)
-        expect(result.providerID).toBe(ProviderID.make("row-provider"))
-        expect(result.modelID).toBe(ModelID.make("row-model"))
-        expect("variant" in result && result.variant).toBe("high")
-      }),
-    ),
+    Effect.gen(function* () {
+      const id = SessionID.make("ses_model_row_variant")
+      seedSession({ id, model: { id: "row-model", providerID: "row-provider", variant: "high" } })
+      const deps = {
+        sessions: {
+          findMessage: () => Effect.die("should not fall back to message search"),
+        } as unknown as Session.Interface,
+        provider: {
+          defaultModel: () => Effect.die("should not fall back to default model"),
+        } as unknown as Provider.Interface,
+      }
+      const result = yield* currentModel(deps, id)
+      expect(result.providerID).toBe(ProviderID.make("row-provider"))
+      expect(result.modelID).toBe(ModelID.make("row-model"))
+      expect("variant" in result && result.variant).toBe("high")
+    }),
   )
 
   it.live("drops the variant when it is the default", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const id = SessionID.make("ses_model_row_default_variant")
-        seedSession({ id, model: { id: "row-model", providerID: "row-provider", variant: "default" } })
-        const deps = {
-          sessions: { findMessage: () => Effect.die("unexpected") } as unknown as Session.Interface,
-          provider: { defaultModel: () => Effect.die("unexpected") } as unknown as Provider.Interface,
-        }
-        const result = yield* currentModel(deps, id)
-        expect(result).toEqual({ providerID: ProviderID.make("row-provider"), modelID: ModelID.make("row-model") })
-        expect("variant" in result).toBe(false)
-      }),
-    ),
+    Effect.gen(function* () {
+      const id = SessionID.make("ses_model_row_default_variant")
+      seedSession({ id, model: { id: "row-model", providerID: "row-provider", variant: "default" } })
+      const deps = {
+        sessions: { findMessage: () => Effect.die("unexpected") } as unknown as Session.Interface,
+        provider: { defaultModel: () => Effect.die("unexpected") } as unknown as Provider.Interface,
+      }
+      const result = yield* currentModel(deps, id)
+      expect(result).toEqual({ providerID: ProviderID.make("row-provider"), modelID: ModelID.make("row-model") })
+      expect("variant" in result).toBe(false)
+    }),
   )
 
   it.live("falls back to the newest user message model when the session row has none", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const id = SessionID.make("ses_model_message_fallback")
-        seedSession({ id })
-        const deps = {
-          sessions: {
-            findMessage: (_id: SessionID, predicate: (m: MessageV2.WithParts) => boolean) => {
-              const msg = message("user")
-              expect(predicate(msg)).toBe(true)
-              expect(predicate(message("assistant"))).toBe(false)
-              return Effect.succeed(Option.some(msg))
-            },
-          } as unknown as Session.Interface,
-          provider: { defaultModel: () => Effect.die("unexpected") } as unknown as Provider.Interface,
-        }
-        const result = yield* currentModel(deps, id)
-        expect(result).toEqual({ providerID, modelID })
-      }),
-    ),
+    Effect.gen(function* () {
+      const id = SessionID.make("ses_model_message_fallback")
+      seedSession({ id })
+      const deps = {
+        sessions: {
+          findMessage: (_id: SessionID, predicate: (m: MessageV2.WithParts) => boolean) => {
+            const msg = message("user")
+            expect(predicate(msg)).toBe(true)
+            expect(predicate(message("assistant"))).toBe(false)
+            return Effect.succeed(Option.some(msg))
+          },
+        } as unknown as Session.Interface,
+        provider: { defaultModel: () => Effect.die("unexpected") } as unknown as Provider.Interface,
+      }
+      const result = yield* currentModel(deps, id)
+      expect(result).toEqual({ providerID, modelID })
+    }),
   )
 
   it.live("falls back to the provider default model when no user message model exists", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const id = SessionID.make("ses_model_default_fallback")
-        seedSession({ id })
-        const deps = {
-          sessions: {
-            findMessage: () => Effect.succeed(Option.none()),
-          } as unknown as Session.Interface,
-          provider: {
-            defaultModel: () => Effect.succeed({ providerID, modelID }),
-          } as unknown as Provider.Interface,
-        }
-        const result = yield* currentModel(deps, id)
-        expect(result).toEqual({ providerID, modelID })
-      }),
-    ),
+    Effect.gen(function* () {
+      const id = SessionID.make("ses_model_default_fallback")
+      seedSession({ id })
+      const deps = {
+        sessions: {
+          findMessage: () => Effect.succeed(Option.none()),
+        } as unknown as Session.Interface,
+        provider: {
+          defaultModel: () => Effect.succeed({ providerID, modelID }),
+        } as unknown as Provider.Interface,
+      }
+      const result = yield* currentModel(deps, id)
+      expect(result).toEqual({ providerID, modelID })
+    }),
   )
 
   it.live("ignores a non-user match from findMessage", () =>
-    provideTmpdirInstance(() =>
-      Effect.gen(function* () {
-        const id = SessionID.make("ses_model_non_user_match")
-        seedSession({ id })
-        const deps = {
-          sessions: {
-            findMessage: () => Effect.succeed(Option.some(message("assistant"))),
-          } as unknown as Session.Interface,
-          provider: {
-            defaultModel: () => Effect.succeed({ providerID, modelID }),
-          } as unknown as Provider.Interface,
-        }
-        const result = yield* currentModel(deps, id)
-        expect(result).toEqual({ providerID, modelID })
-      }),
-    ),
+    Effect.gen(function* () {
+      const id = SessionID.make("ses_model_non_user_match")
+      seedSession({ id })
+      const deps = {
+        sessions: {
+          findMessage: () => Effect.succeed(Option.some(message("assistant"))),
+        } as unknown as Session.Interface,
+        provider: {
+          defaultModel: () => Effect.succeed({ providerID, modelID }),
+        } as unknown as Provider.Interface,
+      }
+      const result = yield* currentModel(deps, id)
+      expect(result).toEqual({ providerID, modelID })
+    }),
   )
 })
 
@@ -335,6 +322,7 @@ describe("session.loop.model.lastAssistant", () => {
       }
       const exit = yield* lastAssistant(deps, sessionID).pipe(Effect.exit)
       expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) expect(Cause.hasDies(exit.cause)).toBe(true)
     }),
   )
 })

@@ -1,5 +1,5 @@
 import { describe, expect } from "bun:test"
-import { Effect, Exit, Layer, Stream } from "effect"
+import { Cause, Effect, Exit, Layer, Stream } from "effect"
 import type { Agent } from "../../src/agent/agent"
 import type { Provider } from "../../src/provider/provider"
 import { ModelID, ProviderID } from "../../src/provider/schema"
@@ -106,8 +106,7 @@ const session = (overrides: Partial<Session.Info> = {}): Session.Info =>
     ...overrides,
   }) as Session.Info
 
-const delta = (text: string): LLM.Event =>
-  ({ type: "text-delta", id: "txt-0", delta: text, text }) as LLM.Event
+const delta = (text: string): LLM.Event => ({ type: "text-delta", id: "txt-0", delta: text, text }) as LLM.Event
 
 type Setup = {
   agent?: Agent.Info | undefined
@@ -194,10 +193,7 @@ describe("session.loop.title (ensureTitle)", () => {
       const id = MessageID.ascending()
       yield* run(deps, {
         session: session(),
-        history: [
-          userMessage([textPart(id, "synthetic context", true)]),
-          assistantMessage(id),
-        ],
+        history: [userMessage([textPart(id, "synthetic context", true)]), assistantMessage(id)],
         providerID,
         modelID,
       })
@@ -471,6 +467,7 @@ describe("session.loop.title (ensureTitle)", () => {
         modelID,
       }).pipe(Effect.exit)
       expect(Exit.isFailure(exit)).toBe(true)
+      if (Exit.isFailure(exit)) expect(Cause.hasDies(exit.cause)).toBe(true)
     }),
   )
 })

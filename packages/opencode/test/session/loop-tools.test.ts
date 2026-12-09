@@ -18,6 +18,7 @@ import type { Truncate } from "../../src/tool/truncate"
 import type { Tool } from "../../src/tool/tool"
 import { SessionEvent } from "../../src/v2/session-event"
 import { resolveTools, type CachedToolSchema, type ResolveToolsDeps } from "../../src/session/loop/tools"
+import type { TaskPromptOps } from "../../src/tool/task"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(Layer.empty)
@@ -160,6 +161,7 @@ function setup(opts: Setup = {}) {
     updated: [] as { callID: string; part: MessageV2.ToolPart }[],
   }
 
+  // Safe stub: resolveTools never hands the bridge an effect that yields services.
   const bridge: EffectBridge.Shape = {
     promise: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.runPromise(effect as Effect.Effect<A>),
     fork: () => {
@@ -197,9 +199,7 @@ function setup(opts: Setup = {}) {
     truncate: {
       output: (text: string, _options: unknown, toolAgent?: Agent.Info) => {
         calls.truncate.push({ text, agent: toolAgent?.name ?? "" })
-        return (opts.truncate ?? ((t: string) => Effect.succeed({ content: t, truncated: false as const })))(
-          text,
-        )
+        return (opts.truncate ?? ((t: string) => Effect.succeed({ content: t, truncated: false as const })))(text)
       },
     } as unknown as Truncate.Interface,
     runner: () => {
@@ -208,7 +208,7 @@ function setup(opts: Setup = {}) {
     },
     ops: () => {
       calls.ops++
-      return Effect.succeed({} as never)
+      return Effect.succeed({} as unknown as TaskPromptOps)
     },
     cachedToolSchema: ((source, _model, toolID, getSchema) => {
       calls.schemas.push(`${source}:${toolID}`)
@@ -327,9 +327,10 @@ describe("session.loop.tools (resolveTools)", () => {
         bypassAgentCheck: true,
         messages: metadataMessages,
       })
-      const output = (yield* Effect.promise(() =>
-        executeTool(tools, "echo")({ q: "hello" }, executionOptions()),
-      )) as { output: string; attachments: { id: string; sessionID: string; messageID: string }[] }
+      const output = (yield* Effect.promise(() => executeTool(tools, "echo")({ q: "hello" }, executionOptions()))) as {
+        output: string
+        attachments: { id: string; sessionID: string; messageID: string }[]
+      }
 
       expect(output.output).toBe("hello")
       expect(output.attachments).toHaveLength(1)
@@ -468,7 +469,7 @@ describe("session.loop.tools (resolveTools)", () => {
   it.live("skips MCP tools that have no execute function", () =>
     Effect.gen(function* () {
       const { deps, processor } = setup({
-        mcpTools: { "mcp__server__noop": { description: "no execute", inputSchema: jsonSchema({ type: "object" }) } },
+        mcpTools: { mcp__server__noop: { description: "no execute", inputSchema: jsonSchema({ type: "object" }) } },
       })
       const tools = yield* resolveTools(deps, {
         agent: agent(),
@@ -486,7 +487,7 @@ describe("session.loop.tools (resolveTools)", () => {
     Effect.gen(function* () {
       const { deps, calls, processor } = setup({
         mcpTools: {
-          "mcp__server__fetch": {
+          mcp__server__fetch: {
             description: "Fetch a thing",
             inputSchema: jsonSchema({ type: "object", properties: { path: { type: "string" } } }),
             execute: async (args: { path: string }) => ({
@@ -522,13 +523,23 @@ describe("session.loop.tools (resolveTools)", () => {
       const controller = new AbortController()
       controller.abort()
       const output = (yield* Effect.promise(() =>
-        executeTool(tools, "mcp__server__fetch")({ path: "/tmp/x" }, executionOptions({ abortSignal: controller.signal })),
+        executeTool(tools, "mcp__server__fetch")(
+          { path: "/tmp/x" },
+          executionOptions({ abortSignal: controller.signal }),
+        ),
       )) as {
         title: string
         metadata: Record<string, unknown>
         output: string
         content: unknown[]
-        attachments: { mime: string; url: string; filename?: string; id: string; sessionID: string; messageID: string }[]
+        attachments: {
+          mime: string
+          url: string
+          filename?: string
+          id: string
+          sessionID: string
+          messageID: string
+        }[]
       }
 
       expect(calls.schemas).toEqual(["mcp:mcp__server__fetch"])
@@ -543,12 +554,7 @@ describe("session.loop.tools (resolveTools)", () => {
       })
       expect(calls.truncate).toHaveLength(1)
       expect(calls.truncate[0].text).toBe(
-        [
-          "hello",
-          "resource text",
-          "[Resource: file:///link]",
-          JSON.stringify({ ok: true }, null, 2),
-        ].join("\n\n"),
+        ["hello", "resource text", "[Resource: file:///link]", JSON.stringify({ ok: true }, null, 2)].join("\n\n"),
       )
       expect(calls.truncate[0].agent).toBe("build")
       expect(output.title).toBe("")
@@ -576,7 +582,7 @@ describe("session.loop.tools (resolveTools)", () => {
     Effect.gen(function* () {
       const { deps, processor } = setup({
         mcpTools: {
-          "mcp__server__plain": {
+          mcp__server__plain: {
             inputSchema: jsonSchema({ type: "object" }),
             execute: async () => ({ content: [{ type: "text", text: "short" }], metadata: { source: "mcp" } }),
           },
@@ -602,7 +608,7 @@ describe("session.loop.tools (resolveTools)", () => {
     Effect.gen(function* () {
       const { deps, processor } = setup({
         mcpTools: {
-          "mcp__server__nodesc": {
+          mcp__server__nodesc: {
             inputSchema: jsonSchema({ type: "object" }),
             execute: async () => ({ content: [] }),
           },
@@ -625,7 +631,7 @@ describe("session.loop.tools (resolveTools)", () => {
       const { deps, processor } = setup({
         registryTools: [registryTool()],
         mcpTools: {
-          "mcp__server__echo": {
+          mcp__server__echo: {
             inputSchema: jsonSchema({ type: "object" }),
             execute: async () => ({ content: [] }),
           },

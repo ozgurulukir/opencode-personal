@@ -1,6 +1,6 @@
 import { afterEach, describe, expect } from "bun:test"
 import path from "path"
-import { Effect } from "effect"
+import { Cause, Effect, Exit } from "effect"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import type { Agent } from "../../src/agent/agent"
@@ -318,7 +318,8 @@ describe("session.loop.reminders (insertReminders)", () => {
             agent: agentInfo("plan"),
             session: sessionInfo("plan-error"),
           }).pipe(Effect.exit)
-          expect(exit._tag).toBe("Failure")
+          expect(Exit.isFailure(exit)).toBe(true)
+          if (Exit.isFailure(exit)) expect(Cause.hasDies(exit.cause)).toBe(true)
         }),
       ),
     )
