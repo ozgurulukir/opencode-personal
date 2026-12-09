@@ -12,37 +12,13 @@ import type { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { PREDICT_NUDGE, PREDICT_SYSTEM } from "../../src/session/prompt/predict"
 import { predict, type PredictDeps } from "../../src/session/loop/predict"
+import { loopMessages, model, providerID, titleAgent } from "../fixture/loop"
 import { testEffect } from "../lib/effect"
 
 const it = testEffect(Layer.empty)
 
 const sessionID = SessionID.make("ses_predict")
-const providerID = ProviderID.make("test")
-const modelID = ModelID.make("test-model")
-
-const model = (overrides: Partial<Provider.Model> = {}): Provider.Model =>
-  ({
-    id: modelID,
-    providerID,
-    name: "Test Model",
-    api: { id: "test-model", url: "http://localhost:1/v1", npm: "@ai-sdk/openai-compatible" },
-    status: "active",
-    capabilities: {
-      temperature: false,
-      reasoning: false,
-      attachment: false,
-      toolcall: true,
-      input: { text: true, audio: false, image: false, video: false, pdf: false },
-      output: { text: true, audio: false, image: false, video: false, pdf: false },
-      interleaved: false,
-    },
-    cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-    limit: { context: 100_000, output: 10_000 },
-    options: {},
-    headers: {},
-    release_date: "2025-01-01",
-    ...overrides,
-  }) as Provider.Model
+const { textPart, userMessage, assistantMessage } = loopMessages(sessionID)
 
 const usage = () => ({
   inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
@@ -65,14 +41,6 @@ const textStream = (text: string) => ({
 
 const languageModel = (result: ReturnType<typeof textStream>) => new MockLanguageModelV3({ doStream: result })
 
-const textPart = (messageID: MessageID, text: string): MessageV2.TextPart => ({
-  id: PartID.ascending(),
-  sessionID,
-  messageID,
-  type: "text",
-  text,
-})
-
 const imagePart = (messageID: MessageID): MessageV2.FilePart => ({
   id: PartID.ascending(),
   sessionID,
@@ -82,40 +50,6 @@ const imagePart = (messageID: MessageID): MessageV2.FilePart => ({
   filename: "pic.png",
   url: "data:image/png;base64,AAAA",
 })
-
-const userMessage = (parts: MessageV2.Part[], id = MessageID.ascending()): MessageV2.WithParts => ({
-  info: {
-    id,
-    sessionID,
-    role: "user",
-    time: { created: 0 },
-    agent: "build",
-    model: { providerID, modelID },
-    tools: {},
-  } as unknown as MessageV2.User,
-  parts,
-})
-
-const assistantMessage = (parts: MessageV2.Part[] = [], completed: number | null = 1): MessageV2.WithParts => ({
-  info: {
-    id: MessageID.ascending(),
-    sessionID,
-    role: "assistant",
-    time: { created: 0, ...(completed === null ? {} : { completed }) },
-    parentID: MessageID.ascending(),
-    modelID,
-    providerID,
-    mode: "",
-    agent: "build",
-    path: { cwd: "/", root: "/" },
-    cost: 0,
-    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-  } as unknown as MessageV2.Assistant,
-  parts,
-})
-
-const titleAgent = (overrides: Partial<Agent.Info> = {}): Agent.Info =>
-  ({ name: "title", mode: "subagent", permission: [], options: {}, ...overrides }) as Agent.Info
 
 type Setup = {
   config?: Config.Info
@@ -206,7 +140,7 @@ describe("session.loop.predict", () => {
   it.live("returns empty while the assistant reply is still running", () =>
     Effect.gen(function* () {
       const { deps } = setup({
-        history: [userMessage([textPart(MessageID.ascending(), "hi")]), assistantMessage([], null)],
+        history: [userMessage([textPart(MessageID.ascending(), "hi")]), assistantMessage({ completed: null })],
       })
       expect(yield* run(deps)).toBe("")
     }),
@@ -308,11 +242,11 @@ describe("session.loop.predict", () => {
       const mock = languageModel(textStream("next step"))
       const history = [
         userMessage([textPart(MessageID.ascending(), "query one")]),
-        assistantMessage([textPart(MessageID.ascending(), "old assistant answer")]),
+        assistantMessage({ parts: [textPart(MessageID.ascending(), "old assistant answer")] }),
         userMessage([textPart(MessageID.ascending(), "query two")]),
         userMessage([textPart(MessageID.ascending(), "query three")]),
         userMessage([textPart(MessageID.ascending(), "query four")]),
-        assistantMessage([textPart(MessageID.ascending(), "latest assistant answer")]),
+        assistantMessage({ parts: [textPart(MessageID.ascending(), "latest assistant answer")] }),
       ]
       const { deps } = setup({ history, language: mock })
       expect(yield* run(deps)).toBe("next step")

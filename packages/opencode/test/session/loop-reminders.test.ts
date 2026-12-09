@@ -3,13 +3,13 @@ import path from "path"
 import { Cause, Effect, Exit } from "effect"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
-import type { Agent } from "../../src/agent/agent"
 import { InstanceState } from "../../src/effect/instance-state"
 import { Session } from "../../src/session/session"
 import { insertReminders, type RemindersDeps } from "../../src/session/loop/reminders"
 import type { MessageV2 } from "../../src/session/message-v2"
-import { MessageID, PartID, SessionID } from "../../src/session/schema"
+import { MessageID, SessionID } from "../../src/session/schema"
 import { provideTmpdirInstance } from "../fixture/fixture"
+import { agentInfo, loopMessages } from "../fixture/loop"
 import { testEffect } from "../lib/effect"
 import PROMPT_PLAN from "../../src/session/prompt/plan.txt"
 import BUILD_SWITCH from "../../src/session/prompt/build-switch.txt"
@@ -17,6 +17,7 @@ import BUILD_SWITCH from "../../src/session/prompt/build-switch.txt"
 const it = testEffect(CrossSpawnSpawner.defaultLayer)
 
 const sessionID = SessionID.make("ses_reminders")
+const { textPart, userMessage, assistantMessage } = loopMessages(sessionID)
 const originalFlag = Flag.OPENCODE_EXPERIMENTAL_PLAN_MODE
 
 afterEach(() => {
@@ -26,47 +27,6 @@ afterEach(() => {
 function setExperimentalPlanMode(value: boolean) {
   ;(Flag as { OPENCODE_EXPERIMENTAL_PLAN_MODE: boolean }).OPENCODE_EXPERIMENTAL_PLAN_MODE = value
 }
-
-const textPart = (messageID: MessageID, text: string): MessageV2.TextPart => ({
-  id: PartID.ascending(),
-  sessionID,
-  messageID,
-  type: "text",
-  text,
-})
-
-const userMessage = (parts: MessageV2.Part[], id = MessageID.ascending()): MessageV2.WithParts => ({
-  info: {
-    id,
-    sessionID,
-    role: "user",
-    time: { created: 0 },
-    agent: "build",
-    model: { providerID: "test", modelID: "test-model" },
-    tools: {},
-  } as unknown as MessageV2.User,
-  parts,
-})
-
-const assistantMessage = (agent: string): MessageV2.WithParts => ({
-  info: {
-    id: MessageID.ascending(),
-    sessionID,
-    role: "assistant",
-    time: { created: 0, completed: 1 },
-    parentID: MessageID.ascending(),
-    modelID: "test-model",
-    providerID: "test",
-    mode: agent,
-    agent,
-    path: { cwd: "/", root: "/" },
-    cost: 0,
-    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
-  } as unknown as MessageV2.Assistant,
-  parts: [],
-})
-
-const agentInfo = (name: string): Agent.Info => ({ name, mode: "primary", permission: [], options: {} }) as Agent.Info
 
 const sessionInfo = (slug: string): Session.Info =>
   ({ id: sessionID, slug, time: { created: 1_700_000_000_000 } }) as Session.Info
@@ -100,7 +60,7 @@ describe("session.loop.reminders (insertReminders)", () => {
       Effect.gen(function* () {
         setExperimentalPlanMode(false)
         const { deps } = setup()
-        const messages = [assistantMessage("build")]
+        const messages = [assistantMessage({ agent: "build" })]
         const result = yield* insertReminders(deps, {
           messages,
           agent: agentInfo("build"),
@@ -153,7 +113,7 @@ describe("session.loop.reminders (insertReminders)", () => {
         const { deps } = setup()
         const user = userMessage([textPart(MessageID.ascending(), "go")])
         const result = yield* insertReminders(deps, {
-          messages: [user, assistantMessage("plan")],
+          messages: [user, assistantMessage({ agent: "plan" })],
           agent: agentInfo("build"),
           session: sessionInfo("plain"),
         })
@@ -172,7 +132,7 @@ describe("session.loop.reminders (insertReminders)", () => {
         const { deps } = setup()
         const first = userMessage([textPart(MessageID.ascending(), "first")])
         const second = userMessage([textPart(MessageID.ascending(), "second")])
-        const tail = assistantMessage("build")
+        const tail = assistantMessage({ agent: "build" })
         const result = yield* insertReminders(deps, {
           messages: [first, second, tail],
           agent: agentInfo("plan"),
@@ -192,7 +152,7 @@ describe("session.loop.reminders (insertReminders)", () => {
         Effect.gen(function* () {
           setExperimentalPlanMode(true)
           const { deps, calls } = setup({ exists: false })
-          const messages = [userMessage([textPart(MessageID.ascending(), "go")]), assistantMessage("plan")]
+          const messages = [userMessage([textPart(MessageID.ascending(), "go")]), assistantMessage({ agent: "plan" })]
           const result = yield* insertReminders(deps, {
             messages,
             agent: agentInfo("build"),
@@ -211,7 +171,7 @@ describe("session.loop.reminders (insertReminders)", () => {
           const { deps, calls } = setup({ exists: true })
           const session = sessionInfo("switch-with-file")
           const result = yield* insertReminders(deps, {
-            messages: [userMessage([textPart(MessageID.ascending(), "go")]), assistantMessage("plan")],
+            messages: [userMessage([textPart(MessageID.ascending(), "go")]), assistantMessage({ agent: "plan" })],
             agent: agentInfo("build"),
             session,
           })
@@ -233,7 +193,7 @@ describe("session.loop.reminders (insertReminders)", () => {
         Effect.gen(function* () {
           setExperimentalPlanMode(true)
           const { deps, calls } = setup({ exists: false })
-          const messages = [userMessage([textPart(MessageID.ascending(), "keep planning")]), assistantMessage("plan")]
+          const messages = [userMessage([textPart(MessageID.ascending(), "keep planning")]), assistantMessage({ agent: "plan" })]
           const result = yield* insertReminders(deps, {
             messages,
             agent: agentInfo("plan"),

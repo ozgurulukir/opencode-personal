@@ -28,7 +28,6 @@ class ScenarioBuilder<S = undefined> {
       request: (ctx) => ({ path, headers: ctx.headers() }),
       authProbe: undefined,
       capture: "full",
-      mutates: false,
       reset: true,
       auth,
     }
@@ -52,10 +51,6 @@ class ScenarioBuilder<S = undefined> {
 
   probe(authProbe: RequestSpec) {
     return this.clone({ authProbe })
-  }
-
-  mutating() {
-    return this.clone({ mutates: true })
   }
 
   preserveDatabase() {
@@ -164,7 +159,6 @@ class ScenarioBuilder<S = undefined> {
       expect: (ctx, seeded, result) => expect({ ...ctx, state: seeded as S }, result),
       compare,
       capture: state.capture,
-      mutates: state.mutates,
       reset: state.reset,
       auth: state.auth,
     }

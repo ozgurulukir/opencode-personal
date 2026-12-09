@@ -18,6 +18,7 @@ import type { Truncate } from "../../src/tool/truncate"
 import type { Tool } from "../../src/tool/tool"
 import { SessionEvent } from "../../src/v2/session-event"
 import { resolveTools, type CachedToolSchema, type ResolveToolsDeps } from "../../src/session/loop/tools"
+import { agent, model as loopModel, modelID, providerID } from "../fixture/loop"
 import type { TaskPromptOps } from "../../src/tool/task"
 import { testEffect } from "../lib/effect"
 
@@ -25,41 +26,14 @@ const it = testEffect(Layer.empty)
 
 const sessionID = SessionID.make("ses_tools")
 const messageID = MessageID.make("msg_tools")
-const providerID = ProviderID.make("test")
-const modelID = ModelID.make("test-model")
 
+// loop-tools asserts the registry receives model.api.id ("api-test-model"),
+// which differs from the shared fixture default.
 const model = (overrides: Partial<Provider.Model> = {}): Provider.Model =>
-  ({
-    id: modelID,
-    providerID,
-    name: "Test Model",
+  loopModel({
     api: { id: "api-test-model", url: "http://localhost:1/v1", npm: "@ai-sdk/openai-compatible" },
-    status: "active",
-    capabilities: {
-      temperature: false,
-      reasoning: false,
-      attachment: false,
-      toolcall: true,
-      input: { text: true, audio: false, image: false, video: false, pdf: false },
-      output: { text: true, audio: false, image: false, video: false, pdf: false },
-      interleaved: false,
-    },
-    cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
-    limit: { context: 100_000, output: 10_000 },
-    options: {},
-    headers: {},
-    release_date: "2025-01-01",
     ...overrides,
-  }) as Provider.Model
-
-const agent = (overrides: Partial<Agent.Info> = {}): Agent.Info =>
-  ({
-    name: "build",
-    mode: "primary",
-    permission: [{ permission: "edit", pattern: "*", action: "allow" }],
-    options: {},
-    ...overrides,
-  }) as Agent.Info
+  })
 
 const session = (overrides: Partial<Session.Info> = {}): Session.Info =>
   ({
