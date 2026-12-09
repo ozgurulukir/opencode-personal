@@ -33,6 +33,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { zod as effectZod } from "@opencode-ai/core/effect-zod"
 import { withStatics } from "@opencode-ai/core/schema"
+import { guardedFetchLike } from "@/util/network"
 
 const log = Log.create({ service: "mcp" })
 const DEFAULT_TIMEOUT = MCP_DEFAULTS.timeout
@@ -479,6 +480,7 @@ export const layer = Layer.effect(
           transport: new StreamableHTTPClientTransport(url, {
             authProvider,
             requestInit: filterTransportHeaders(mcp.headers),
+            fetch: guardedFetchLike("MCP server URL"),
           }),
         },
         {
@@ -486,6 +488,7 @@ export const layer = Layer.effect(
           transport: new SSEClientTransport(url, {
             authProvider,
             requestInit: filterTransportHeaders(mcp.headers),
+            fetch: guardedFetchLike("MCP server URL"),
           }),
         },
       ]
@@ -1044,7 +1047,10 @@ export const layer = Layer.effect(
         auth,
       )
 
-      const transport = new StreamableHTTPClientTransport(url, { authProvider })
+      const transport = new StreamableHTTPClientTransport(url, {
+        authProvider,
+        fetch: guardedFetchLike("MCP server URL"),
+      })
 
       return yield* Effect.tryPromise({
         try: () => {
