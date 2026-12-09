@@ -20,6 +20,8 @@
 import { Effect } from "effect"
 import { OpenApi } from "effect/unstable/httpapi"
 import { TestLLMServer } from "../../lib/llm-server"
+import type { SessionID } from "../../../src/session/schema"
+import type { MessageV2 } from "../../../src/session/message-v2"
 import path from "path"
 import { array, boolean, check, isRecord, message, object, stable } from "./assertions"
 import { controlledPtyInput, http, route } from "./dsl"
@@ -37,6 +39,22 @@ import { runtime } from "./runtime"
 import { type Scenario, type TodoInfo } from "./types"
 
 void (await import("@opencode-ai/core/util/log")).init({ print: false })
+
+// prompt_async returns 204 before its run completes. Wait for the assistant
+// message to persist so a lingering loop cannot consume the next scenario's
+// queued LLM replies.
+const settleAsyncRun = (
+  ctx: { messages: (sessionID: SessionID) => Effect.Effect<MessageV2.WithParts[]> },
+  sessionID: SessionID,
+) =>
+  Effect.gen(function* () {
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const messages = yield* ctx.messages(sessionID)
+      if (messages.some((message) => message.info.role === "assistant")) return
+      yield* Effect.sleep("50 millis")
+    }
+    throw new Error("prompt_async did not persist an assistant message")
+  })
 
 function cursor(input: Record<string, unknown>) {
   return Buffer.from(JSON.stringify(input)).toString("base64url")
@@ -933,7 +951,9 @@ const scenarios: Scenario[] = [
   http.protected
     .get("/api/session/status", "v2.session.status")
     .seeded((ctx) => ctx.session({ title: "V2 status session" }))
-    .json(200, object),
+    .json(200, (body) => {
+      check(isRecord(body) && Object.keys(body).length === 0, "an idle session should report no active status")
+    }),
   http.protected
     .post("/api/session/{sessionID}/abort", "v2.session.abort")
     .mutating()
@@ -969,7 +989,9 @@ const scenarios: Scenario[] = [
       path: route("/api/session/{sessionID}/diff", { sessionID: ctx.state.id }),
       headers: ctx.headers(),
     }))
-    .json(200, array),
+    .json(200, (body) => {
+      check(Array.isArray(body) && body.length === 0, "a session without changes should have an empty diff")
+    }),
   http.protected
     .get("/api/session/{sessionID}/message/{messageID}", "v2.session.message")
     .seeded((ctx) =>
@@ -1122,6 +1144,7 @@ const scenarios: Scenario[] = [
       (ctx) =>
         Effect.gen(function* () {
           yield* ctx.llmWait(1)
+          yield* settleAsyncRun(ctx, ctx.state.id)
         }),
       "status",
     ),
@@ -1658,6 +1681,7 @@ const scenarios: Scenario[] = [
     .status(204, (ctx) =>
       Effect.gen(function* () {
         yield* ctx.llmWait(1)
+        yield* settleAsyncRun(ctx, ctx.state.id)
       }),
     ),
   http.protected
