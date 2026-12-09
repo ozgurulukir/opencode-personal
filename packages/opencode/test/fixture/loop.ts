@@ -66,7 +66,7 @@ export const titleAgent = (overrides: Partial<Agent.Info> = {}): Agent.Info => (
 })
 
 /** Positional-name agent used by loop-reminders tests. */
-export const agentInfo = (name: string): Agent.Info => ({ name, mode: "primary", permission: [], options: {} })
+export const namedAgent = (name: string): Agent.Info => ({ name, mode: "primary", permission: [], options: {} })
 
 export type AssistantMessageOptions = {
   parts?: MessageV2.Part[]

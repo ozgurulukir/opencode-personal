@@ -10,13 +10,29 @@ import { original } from "./environment"
 import { runtime } from "./runtime"
 import type { ActiveScenario, Options, ProjectOptions, Result, Scenario, ScenarioContext, SeededContext } from "./types"
 
+type Trace = (phase: string) => Effect.Effect<void>
+
 export function runScenario(options: Options) {
   return (scenario: Scenario) => {
     if (scenario.kind === "todo") return Effect.succeed({ status: "skip", scenario } as Result)
-    return runActive(options, scenario).pipe(
+    const started = performance.now()
+    const lastPhase = { current: "start" }
+    const trace: Trace = (phase) =>
+      Effect.sync(() => {
+        lastPhase.current = phase
+        if (options.trace)
+          console.log(`[trace] ${scenario.name}: ${phase} (+${Math.round(performance.now() - started)}ms)`)
+      })
+    return runActive(options, scenario, trace).pipe(
       Effect.timeoutOrElse({
         duration: options.scenarioTimeout,
-        orElse: () => Effect.die(new Error(`scenario timed out after ${Duration.format(options.scenarioTimeout)}`)),
+        orElse: () =>
+          Effect.die(
+            new Error(
+              `scenario timed out after ${Duration.format(options.scenarioTimeout)} ` +
+                `(last phase: ${lastPhase.current}, elapsed ${Math.round(performance.now() - started)}ms)`,
+            ),
+          ),
       }),
       Effect.as({ status: "pass", scenario } as Result),
       Effect.catchCause((cause) => Effect.succeed({ status: "fail" as const, scenario, message: Cause.pretty(cause) })),
@@ -25,17 +41,17 @@ export function runScenario(options: Options) {
   }
 }
 
-function runActive(options: Options, scenario: ActiveScenario) {
+function runActive(options: Options, scenario: ActiveScenario, trace: Trace) {
   if (options.mode === "auth") return runAuth(scenario)
 
-  return withContext(options, scenario, "shared", (ctx) =>
+  return withContext(options, scenario, "shared", trace, (ctx) =>
     Effect.gen(function* () {
-      yield* trace(options, scenario, "effect request start")
+      yield* trace("effect request start")
       const effect = yield* call("effect", scenario, ctx)
-      yield* trace(options, scenario, `effect response ${effect.status}`)
-      yield* trace(options, scenario, "effect expect start")
+      yield* trace(`effect response ${effect.status}`)
+      yield* trace("effect expect start")
       yield* scenario.expect(ctx, ctx.state, effect)
-      yield* trace(options, scenario, "effect expect done")
+      yield* trace("effect expect done")
     }),
   )
 }
@@ -59,36 +75,37 @@ function withContext<A, E>(
   options: Options,
   scenario: ActiveScenario,
   label: string,
+  trace: Trace,
   use: (ctx: SeededContext<unknown>) => Effect.Effect<A, E>,
 ) {
   return Effect.acquireRelease(
     Effect.gen(function* () {
-      yield* trace(options, scenario, `${label} context acquire start`)
+      yield* trace(`${label} context acquire start`)
       const llm = scenario.project?.llm ? yield* TestLLMServer : undefined
       const project = scenario.project
       const dir = project
         ? yield* Effect.promise(async () => (await runtime()).tmpdir(projectOptions(project, llm?.url)))
         : undefined
-      yield* trace(options, scenario, `${label} context acquire done`)
+      yield* trace(`${label} context acquire done`)
       return { dir, llm }
     }),
     (ctx) =>
       Effect.gen(function* () {
-        yield* trace(options, scenario, `${label} tmpdir cleanup start`)
+        yield* trace(`${label} tmpdir cleanup start`)
         yield* Effect.promise(async () => {
           await ctx.dir?.[Symbol.asyncDispose]()
         }).pipe(Effect.ignore)
-        yield* trace(options, scenario, `${label} tmpdir cleanup done`)
+        yield* trace(`${label} tmpdir cleanup done`)
       }),
   ).pipe(
     Effect.flatMap((context) =>
       Effect.gen(function* () {
-        yield* trace(options, scenario, `${label} runtime start`)
+        yield* trace(`${label} runtime start`)
         const modules = yield* Effect.promise(() => runtime())
-        yield* trace(options, scenario, `${label} runtime done`)
+        yield* trace(`${label} runtime done`)
         const path = context.dir?.path
         const instance = path
-          ? yield* trace(options, scenario, `${label} instance load start`).pipe(
+          ? yield* trace(`${label} instance load start`).pipe(
               Effect.andThen(
                 modules.InstanceStore.Service.use((store) => store.load({ directory: path })).pipe(
                   Effect.provide(modules.AppLayer),
@@ -104,7 +121,7 @@ function withContext<A, E>(
                   ),
                 ),
               ),
-              Effect.tap(() => trace(options, scenario, `${label} instance load done`)),
+              Effect.tap(() => trace(`${label} instance load done`)),
             )
           : undefined
         const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -177,24 +194,17 @@ function withContext<A, E>(
           llmWait: (count) => Effect.suspend(() => llm().wait(count)),
           tuiRequest: (request) => Effect.sync(() => modules.Tui.submitTuiRequest(request)),
         }
-        yield* trace(options, scenario, `${label} seed start`)
+        yield* trace(`${label} seed start`)
         const state = yield* scenario.seed(base)
-        yield* trace(options, scenario, `${label} seed done`)
-        yield* trace(options, scenario, `${label} use start`)
+        yield* trace(`${label} seed done`)
+        yield* trace(`${label} use start`)
         const result = yield* use({ ...base, state })
-        yield* trace(options, scenario, `${label} use done`)
+        yield* trace(`${label} use done`)
         return result
       }).pipe(Effect.ensuring(context.llm ? context.llm.reset : Effect.void)),
     ),
     Effect.ensuring(scenario.reset ? resetState : Effect.void),
   )
-}
-
-function trace(options: Options, scenario: ActiveScenario, phase: string) {
-  return Effect.sync(() => {
-    if (!options.trace) return
-    console.log(`[trace] ${scenario.name}: ${phase}`)
-  })
 }
 
 function projectOptions(

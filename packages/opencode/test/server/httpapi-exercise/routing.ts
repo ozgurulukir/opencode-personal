@@ -49,7 +49,11 @@ export function parseOptions(args: string[]): Options {
     stopAt: option(args, "--stop-at"),
     failOnMissing: args.includes("--fail-on-missing"),
     failOnSkip: args.includes("--fail-on-skip"),
-    scenarioTimeout: parseScenarioTimeout(option(args, "--scenario-timeout") ?? "30 seconds"),
+    // Legitimate effect-mode scenarios measure 23-29s in isolation (first
+    // backend layer build plus per-directory service materialization), so
+    // the previous 30s default left <7s headroom and flaked under load
+    // (#778). 120s still bounds a genuinely hung scenario.
+    scenarioTimeout: parseScenarioTimeout(option(args, "--scenario-timeout") ?? "120 seconds"),
     progress: args.includes("--progress"),
     trace: args.includes("--trace"),
   }
