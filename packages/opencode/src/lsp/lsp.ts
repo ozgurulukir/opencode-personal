@@ -453,7 +453,10 @@ export const layer = Layer.effect(
             textDocument: { uri: pathToFileURL(input.file).href },
             position: { line: input.line, character: input.character },
           })
-          .catch(() => null),
+          .catch((error) => {
+            log.warn("hover request failed", { file: input.file, error })
+            return null
+          }),
       )
     })
 
@@ -464,7 +467,10 @@ export const layer = Layer.effect(
             textDocument: { uri: pathToFileURL(input.file).href },
             position: { line: input.line, character: input.character },
           })
-          .catch(() => null),
+          .catch((error) => {
+            log.warn("definition request failed", { file: input.file, error })
+            return null
+          }),
       )
       return results.flat().filter(Boolean)
     })
@@ -477,7 +483,10 @@ export const layer = Layer.effect(
             position: { line: input.line, character: input.character },
             context: { includeDeclaration: true },
           })
-          .catch(() => []),
+          .catch((error) => {
+            log.warn("references request failed", { file: input.file, error })
+            return []
+          }),
       )
       return results.flat().filter(Boolean)
     })
@@ -489,7 +498,10 @@ export const layer = Layer.effect(
             textDocument: { uri: pathToFileURL(input.file).href },
             position: { line: input.line, character: input.character },
           })
-          .catch(() => null),
+          .catch((error) => {
+            log.warn("implementation request failed", { file: input.file, error })
+            return null
+          }),
       )
       return results.flat().filter(Boolean)
     })
@@ -497,7 +509,10 @@ export const layer = Layer.effect(
     const documentSymbol = Effect.fn("LSP.documentSymbol")(function* (uri: string) {
       const file = fileURLToPath(uri)
       const results = yield* run(file, (client) =>
-        client.connection.sendRequest("textDocument/documentSymbol", { textDocument: { uri } }).catch(() => []),
+        client.connection.sendRequest("textDocument/documentSymbol", { textDocument: { uri } }).catch((error) => {
+          log.warn("documentSymbol request failed", { file, error })
+          return []
+        }),
       )
       return (results.flat() as (DocumentSymbol | Symbol)[]).filter(Boolean)
     })
@@ -507,7 +522,10 @@ export const layer = Layer.effect(
         client.connection
           .sendRequest<Symbol[]>("workspace/symbol", { query })
           .then((result) => result.filter((x) => kinds.includes(x.kind)).slice(0, 10))
-          .catch(() => [] as Symbol[]),
+          .catch((error) => {
+            log.warn("workspaceSymbol request failed", { query, error })
+            return [] as Symbol[]
+          }),
       )
       return results.flat()
     })
@@ -519,7 +537,10 @@ export const layer = Layer.effect(
             textDocument: { uri: pathToFileURL(input.file).href },
             position: { line: input.line, character: input.character },
           })
-          .catch(() => []),
+          .catch((error) => {
+            log.warn("prepareCallHierarchy request failed", { file: input.file, error })
+            return []
+          }),
       )
       return results.flat().filter(Boolean)
     })
@@ -534,9 +555,15 @@ export const layer = Layer.effect(
             textDocument: { uri: pathToFileURL(input.file).href },
             position: { line: input.line, character: input.character },
           })
-          .catch(() => [] as unknown[])
+          .catch((error) => {
+            log.warn("prepareCallHierarchy request failed", { file: input.file, error })
+            return [] as unknown[]
+          })
         if (!items?.length) return []
-        return client.connection.sendRequest(direction, { item: items[0] }).catch(() => [])
+        return client.connection.sendRequest(direction, { item: items[0] }).catch((error) => {
+          log.warn(`${direction} request failed`, { file: input.file, error })
+          return []
+        })
       })
       return results.flat().filter(Boolean)
     })

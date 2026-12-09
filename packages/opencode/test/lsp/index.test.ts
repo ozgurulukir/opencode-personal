@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, mock, spyOn } from "bun:test"
 import path from "path"
 import { Effect, Layer } from "effect"
+import * as Log from "@opencode-ai/core/util/log"
 import { LSP, brokenConfig } from "@/lsp/lsp"
+import * as LSPClient from "@/lsp/client"
 import * as LSPServer from "@/lsp/server"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { provideTmpdirInstance } from "../fixture/fixture"
@@ -288,6 +290,69 @@ describe("lsp.backoff", () => {
           Effect.gen(function* () {
             const missingFile = path.join(dir, "src", "missing.ts")
             yield* lsp.touchFile(missingFile)
+          }),
+        ),
+      { config: { lsp: true } },
+    ),
+  )
+})
+
+describe("lsp.request-errors", () => {
+  it.live("logs warnings when hover and call hierarchy requests fail", () =>
+    provideTmpdirInstance(
+      (dir) =>
+        LSP.Service.use((lsp) =>
+          Effect.gen(function* () {
+            const logger = Log._internal.loggers.get("lsp")
+            if (!logger) throw new Error("lsp logger not found")
+            const warnings: { message?: unknown; data?: Record<string, unknown> }[] = []
+            const warnSpy = spyOn(logger, "warn").mockImplementation((message, data) => {
+              warnings.push({ message, data })
+            })
+            const spawnSpy = spyOn(LSPServer.Typescript, "spawn").mockResolvedValue({
+              process: { kill() {} } as unknown as LSPServer.Handle["process"],
+            })
+            let failPrepare = true
+            const clientSpy = spyOn(LSPClient, "create").mockImplementation(async (input) => ({
+              serverID: input.serverID,
+              root: input.root,
+              connection: {
+                sendRequest: async (method: string) => {
+                  if (method === "textDocument/prepareCallHierarchy" && !failPrepare) {
+                    return [{ name: "fn" }]
+                  }
+                  throw new Error("lsp crashed")
+                },
+              } as unknown as LSPClient.Info["connection"],
+              notify: { open: async () => 0 } as unknown as LSPClient.Info["notify"],
+              diagnostics: new Map(),
+              waitForDiagnostics: async () => {},
+              shutdown: async () => {},
+            }))
+
+            try {
+              const file = path.join(dir, "src", "inside.ts")
+              const hover = yield* lsp.hover({ file, line: 0, character: 0 })
+              const incomingPrepare = yield* lsp.incomingCalls({ file, line: 0, character: 0 })
+              failPrepare = false
+              const incomingCall = yield* lsp.incomingCalls({ file, line: 0, character: 0 })
+              expect(hover).toEqual([null])
+              expect(incomingPrepare).toEqual([])
+              expect(incomingCall).toEqual([])
+              expect(warnings.some((w) => w.message === "hover request failed" && w.data?.file === file)).toBe(true)
+              expect(
+                warnings.some((w) => w.message === "prepareCallHierarchy request failed" && w.data?.file === file),
+              ).toBe(true)
+              expect(
+                warnings.some(
+                  (w) => w.message === "callHierarchy/incomingCalls request failed" && w.data?.file === file,
+                ),
+              ).toBe(true)
+            } finally {
+              clientSpy.mockRestore()
+              spawnSpy.mockRestore()
+              warnSpy.mockRestore()
+            }
           }),
         ),
       { config: { lsp: true } },
