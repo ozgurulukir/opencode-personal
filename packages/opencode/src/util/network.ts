@@ -119,6 +119,74 @@ export interface SafeUrlOptions {
   allowLocalhost?: boolean
 }
 
+function concatBytes(chunks: Uint8Array[], total: number): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return out
+}
+
+function normalizeStreamChunk(chunk: unknown, unsupportedMessage: string, encoder: TextEncoder): Uint8Array {
+  // Streams are typed Uint8Array but may yield other chunk types at runtime
+  // (Bun accepts them on fetch hop 1); normalize before counting/copying.
+  if (chunk instanceof Uint8Array) return chunk
+  if (chunk instanceof ArrayBuffer) return new Uint8Array(chunk)
+  if (ArrayBuffer.isView(chunk)) return new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+  if (typeof chunk === "string") return encoder.encode(chunk)
+  throw new TypeError(unsupportedMessage)
+}
+
+async function collectBoundedStream(
+  reader: ReadableStreamDefaultReader<unknown>,
+  maxBytes: number,
+  describeOverflow: () => string,
+  options?: { signal?: AbortSignal; unsupportedChunkMessage?: string },
+): Promise<Uint8Array<ArrayBuffer>> {
+  const chunks: Uint8Array[] = []
+  const encoder = new TextEncoder()
+  const signal = options?.signal
+  const unsupportedMessage = options?.unsupportedChunkMessage ?? "Unsupported stream chunk type"
+  let total = 0
+  // Honor the caller's AbortSignal while buffering: fetch() would, so a
+  // hanging stream must not block past an abort (or the size cap).
+  const onAbort = () => {
+    void reader.cancel().catch(() => {})
+  }
+  signal?.addEventListener("abort", onAbort, { once: true })
+  try {
+    if (signal?.aborted) {
+      await reader.cancel().catch(() => {})
+      signal.throwIfAborted()
+    }
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      signal?.throwIfAborted()
+      let bytes: Uint8Array
+      try {
+        bytes = normalizeStreamChunk(value, unsupportedMessage, encoder)
+      } catch (error) {
+        await reader.cancel().catch(() => {})
+        throw error
+      }
+      total += bytes.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {})
+        throw new Error(describeOverflow())
+      }
+      chunks.push(bytes)
+    }
+    signal?.throwIfAborted()
+  } finally {
+    signal?.removeEventListener("abort", onAbort)
+    reader.releaseLock?.()
+  }
+  return concatBytes(chunks, total)
+}
+
 /**
  * Reads a response body into bytes, cancelling the stream once the cap is
  * crossed. Chunked responses have no content-length, so the header check alone
@@ -133,6 +201,7 @@ export async function readBoundedBytes(
   if (contentLength) {
     const declared = parseInt(contentLength, 10)
     if (Number.isFinite(declared) && declared > maxBytes) {
+      void response.body?.cancel().catch(() => {})
       throw new Error(describeOverflow(declared))
     }
   }
@@ -144,30 +213,9 @@ export async function readBoundedBytes(
     return bytes
   }
 
-  const chunks: Uint8Array[] = []
-  let total = 0
-  try {
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      total += value.byteLength
-      if (total > maxBytes) {
-        await reader.cancel()
-        throw new Error(describeOverflow())
-      }
-      chunks.push(value)
-    }
-  } finally {
-    reader.releaseLock?.()
-  }
-
-  const out = new Uint8Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    out.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return out
+  return collectBoundedStream(reader, maxBytes, () => describeOverflow(), {
+    unsupportedChunkMessage: "Unsupported response body chunk type",
+  })
 }
 
 export async function safeFetchJson<T = unknown>(
@@ -200,63 +248,21 @@ function isStreamBody(body: RequestInit["body"]): body is ReadableStream<Uint8Ar
   return !!body && typeof (body as ReadableStream<Uint8Array>).getReader === "function"
 }
 
-async function bufferStreamBody(
+function bufferStreamBody(
   body: ReadableStream<Uint8Array>,
   what: string,
   signal?: AbortSignal,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const reader = body.getReader()
-  const chunks: Uint8Array[] = []
-  const encoder = new TextEncoder()
-  let total = 0
-  // Honor the caller's AbortSignal while buffering: fetch() would, so a
-  // hanging stream must not block past an abort (or the size cap).
-  const onAbort = () => {
-    void reader.cancel().catch(() => {})
-  }
-  signal?.addEventListener("abort", onAbort, { once: true })
-  try {
-    signal?.throwIfAborted()
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      signal?.throwIfAborted()
-      // Streams are typed Uint8Array but may yield other chunk types at
-      // runtime (Bun accepts them on hop 1); normalize before counting/copying.
-      const chunk: unknown = value
-      const bytes =
-        chunk instanceof Uint8Array
-          ? chunk
-          : chunk instanceof ArrayBuffer
-            ? new Uint8Array(chunk)
-            : ArrayBuffer.isView(chunk)
-              ? new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
-              : typeof chunk === "string"
-                ? encoder.encode(chunk)
-                : (() => {
-                    throw new TypeError(`Cannot fetch ${what}: unsupported streamed request body chunk type`)
-                  })()
-      total += bytes.byteLength
-      if (total > MAX_STREAMED_BODY_BYTES) {
-        await reader.cancel()
-        throw new Error(
-          `Cannot fetch ${what}: streamed request body exceeds maximum replayable size of ${MAX_STREAMED_BODY_BYTES} bytes`,
-        )
-      }
-      chunks.push(bytes)
-    }
-    signal?.throwIfAborted()
-  } finally {
-    signal?.removeEventListener("abort", onAbort)
-    reader.releaseLock?.()
-  }
-  const out = new Uint8Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    out.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return out
+  return collectBoundedStream(
+    body.getReader(),
+    MAX_STREAMED_BODY_BYTES,
+    () =>
+      `Cannot fetch ${what}: streamed request body exceeds maximum replayable size of ${MAX_STREAMED_BODY_BYTES} bytes`,
+    {
+      signal,
+      unsupportedChunkMessage: `Cannot fetch ${what}: unsupported streamed request body chunk type`,
+    },
+  )
 }
 
 export interface FetchTarget {
@@ -370,6 +376,10 @@ export async function guardedFetch(
   options?: RequestInit & SafeUrlOptions & { allowHttp?: boolean; maxRedirects?: number },
 ): Promise<Response> {
   const maxRedirects = options?.maxRedirects ?? MAX_REDIRECTS
+  if (options?.signal?.aborted) {
+    if (isStreamBody(options.body)) void options.body.cancel().catch(() => {})
+    options.signal.throwIfAborted()
+  }
   let target = await validateFetchTarget(url, what, options)
   // Logical (pre-pin) URL of the current hop: redirect resolution and origin
   // comparison must use the host the caller/server see, not the pinned IP.
@@ -470,11 +480,5 @@ export const readBoundedResponseBytes = (
         Stream.runDrain,
       )
       .pipe(Effect.mapError((error) => new Error(error instanceof Error ? error.message : String(error))))
-    const out = new Uint8Array(total)
-    let offset = 0
-    for (const chunk of chunks) {
-      out.set(chunk, offset)
-      offset += chunk.byteLength
-    }
-    return out
+    return concatBytes(chunks, total)
   })

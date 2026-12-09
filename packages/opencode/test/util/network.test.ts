@@ -6,6 +6,7 @@ import {
   guardedFetchLike,
   isLoopbackHostname,
   isPrivateIP,
+  readBoundedBytes,
   safeFetchJson,
   validateFetchTarget,
 } from "@/util/network"
@@ -724,6 +725,567 @@ describe("network safety", () => {
 
     test("guardedFetchLike still rejects private non-loopback targets", async () => {
       await expect(guardedFetchLike("test")("https://10.0.0.1/x")).rejects.toThrow("private/internal network target")
+    })
+
+    test("guardedFetch preserves HEAD across 301, 302, and 303 redirects", async () => {
+      for (const status of [301, 302, 303] as const) {
+        let seenMethod: string | undefined
+        const server = Bun.serve({
+          port: 0,
+          fetch(req) {
+            const url = new URL(req.url)
+            if (url.pathname === "/hop1") {
+              return new Response(null, { status, headers: { location: "/landed" } })
+            }
+            seenMethod = req.method
+            return new Response(null, { status: 200 })
+          },
+        })
+        try {
+          const response = await guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+            allowLocalhost: true,
+            method: "HEAD",
+          })
+          expect(response.status).toBe(200)
+          expect(seenMethod).toBe("HEAD")
+        } finally {
+          server.stop(true)
+        }
+      }
+    })
+
+    test("guardedFetch keeps cross-origin credential stripping sticky across A -> B -> A chains", async () => {
+      const seen: Array<{
+        host: string
+        auth: string | null
+        proxyAuth: string | null
+        cookie: string | null
+        custom: string | null
+      }> = []
+      let port = 0
+      const server = Bun.serve({
+        port: 0,
+        fetch(req) {
+          const url = new URL(req.url)
+          seen.push({
+            host: url.hostname,
+            auth: req.headers.get("authorization"),
+            proxyAuth: req.headers.get("proxy-authorization"),
+            cookie: req.headers.get("cookie"),
+            custom: req.headers.get("x-custom"),
+          })
+          if (url.pathname === "/hop1") {
+            return new Response(null, {
+              status: 307,
+              headers: { location: `http://127.0.0.1:${port}/hop2` },
+            })
+          }
+          if (url.pathname === "/hop2") {
+            return new Response(null, {
+              status: 307,
+              headers: { location: `http://localhost:${port}/landed` },
+            })
+          }
+          return new Response("landed")
+        },
+      })
+      port = server.port ?? 0
+      try {
+        const response = await guardedFetch(`http://localhost:${port}/hop1`, "test", {
+          allowLocalhost: true,
+          method: "POST",
+          headers: {
+            authorization: "Bearer secret",
+            "proxy-authorization": "Basic p",
+            cookie: "session=abc",
+            "x-custom": "kept",
+          },
+          body: "payload",
+        })
+        expect(await response.text()).toBe("landed")
+        expect(seen).toEqual([
+          { host: "localhost", auth: "Bearer secret", proxyAuth: "Basic p", cookie: "session=abc", custom: "kept" },
+          { host: "127.0.0.1", auth: null, proxyAuth: null, cookie: null, custom: "kept" },
+          { host: "localhost", auth: null, proxyAuth: null, cookie: null, custom: "kept" },
+        ])
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetch strips credentials from a Headers instance cross-origin without mutating caller headers", async () => {
+      let seenAtHop2:
+        { auth: string | null; proxyAuth: string | null; cookie: string | null; custom: string | null } | undefined
+      let port = 0
+      const server = Bun.serve({
+        port: 0,
+        fetch(req) {
+          const url = new URL(req.url)
+          if (url.pathname === "/hop1") {
+            return new Response(null, {
+              status: 307,
+              headers: { location: `http://127.0.0.1:${port}/landed` },
+            })
+          }
+          seenAtHop2 = {
+            auth: req.headers.get("authorization"),
+            proxyAuth: req.headers.get("proxy-authorization"),
+            cookie: req.headers.get("cookie"),
+            custom: req.headers.get("x-custom"),
+          }
+          return new Response("landed")
+        },
+      })
+      port = server.port ?? 0
+      const callerHeaders = new Headers({
+        Authorization: "Bearer instance-secret",
+        "Proxy-Authorization": "Basic instance-proxy",
+        Cookie: "sid=instance",
+        "X-Custom": "kept",
+      })
+      try {
+        const response = await guardedFetch(`http://localhost:${port}/hop1`, "test", {
+          allowLocalhost: true,
+          method: "POST",
+          headers: callerHeaders,
+          body: "{}",
+        })
+        expect(await response.text()).toBe("landed")
+        expect(seenAtHop2).toEqual({ auth: null, proxyAuth: null, cookie: null, custom: "kept" })
+        expect(callerHeaders.get("authorization")).toBe("Bearer instance-secret")
+        expect(callerHeaders.get("proxy-authorization")).toBe("Basic instance-proxy")
+        expect(callerHeaders.get("cookie")).toBe("sid=instance")
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetch handles https -> http downgrade (rejects without allowHttp, strips credentials with it)", async () => {
+      const originalLookup = dns.promises.lookup
+      const originalFetch = globalThis.fetch
+      dns.promises.lookup = (async () => [
+        { address: "93.184.216.34", family: 4 },
+      ]) as unknown as typeof dns.promises.lookup
+
+      try {
+        let fetchCalls = 0
+        globalThis.fetch = Object.assign(
+          async () => {
+            fetchCalls++
+            return new Response(null, { status: 302, headers: { location: "http://example.com/downgrade" } })
+          },
+          { preconnect: originalFetch.preconnect },
+        )
+
+        await expect(guardedFetch("https://example.com/start", "test")).rejects.toThrow("must use https://")
+        expect(fetchCalls).toBe(1)
+
+        const hops: Array<{
+          url: string
+          host: string | null
+          auth: string | null
+          proxyAuth: string | null
+          cookie: string | null
+        }> = []
+        globalThis.fetch = Object.assign(
+          async (input: string | URL | Request, init?: RequestInit) => {
+            const headers = new Headers(init?.headers)
+            hops.push({
+              url: input.toString(),
+              host: headers.get("host"),
+              auth: headers.get("authorization"),
+              proxyAuth: headers.get("proxy-authorization"),
+              cookie: headers.get("cookie"),
+            })
+            if (hops.length === 1) {
+              return new Response(null, { status: 307, headers: { location: "http://example.com/downgrade" } })
+            }
+            return new Response("downgraded")
+          },
+          { preconnect: originalFetch.preconnect },
+        )
+
+        const response = await guardedFetch("https://example.com/start", "test", {
+          allowHttp: true,
+          method: "POST",
+          headers: {
+            authorization: "Bearer top-secret",
+            "proxy-authorization": "Basic proxy-secret",
+            cookie: "session=secret",
+          },
+          body: "hello",
+        })
+        expect(await response.text()).toBe("downgraded")
+        expect(hops).toEqual([
+          {
+            url: "https://example.com/start",
+            host: null,
+            auth: "Bearer top-secret",
+            proxyAuth: "Basic proxy-secret",
+            cookie: "session=secret",
+          },
+          {
+            url: "http://93.184.216.34/downgrade",
+            host: "example.com",
+            auth: null,
+            proxyAuth: null,
+            cookie: null,
+          },
+        ])
+      } finally {
+        dns.promises.lookup = originalLookup
+        globalThis.fetch = originalFetch
+      }
+    })
+
+    test("guardedFetch propagates streamed-body read errors mid-buffer without sending any HTTP request", async () => {
+      let hits = 0
+      const server = Bun.serve({
+        port: 0,
+        fetch() {
+          hits++
+          return new Response("ok")
+        },
+      })
+      try {
+        let pulls = 0
+        const stream = new ReadableStream({
+          pull(controller) {
+            pulls++
+            if (pulls === 1) {
+              controller.enqueue(new TextEncoder().encode("first-chunk"))
+              return
+            }
+            controller.error(new Error("mid-stream boom"))
+          },
+        })
+        await expect(
+          guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+            allowLocalhost: true,
+            method: "POST",
+            body: stream,
+          }),
+        ).rejects.toThrow("mid-stream boom")
+        expect(hits).toBe(0)
+        expect(stream.locked).toBe(false)
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetch allows an exact 10 MiB streamed body and rejects multi-chunk cumulative overflow", async () => {
+      let seen: { method?: string; length?: number } = {}
+      let hits = 0
+      const server = Bun.serve({
+        port: 0,
+        async fetch(req) {
+          hits++
+          const url = new URL(req.url)
+          if (url.pathname === "/hop1") {
+            return new Response(null, { status: 307, headers: { location: "/landed" } })
+          }
+          const buf = await req.arrayBuffer()
+          seen = { method: req.method, length: buf.byteLength }
+          return new Response("landed")
+        },
+      })
+      try {
+        const sixMiB = 6 * 1024 * 1024
+        const fourMiB = 4 * 1024 * 1024
+        const exactStream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(sixMiB).fill(65))
+            controller.enqueue(new Uint8Array(fourMiB).fill(66))
+            controller.close()
+          },
+        })
+        const ok = await guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+          allowLocalhost: true,
+          method: "POST",
+          body: exactStream,
+        })
+        expect(await ok.text()).toBe("landed")
+        expect(seen).toEqual({ method: "POST", length: 10 * 1024 * 1024 })
+
+        hits = 0
+        let cancelled = false
+        let chunkIndex = 0
+        const overflowStream = new ReadableStream({
+          pull(controller) {
+            chunkIndex++
+            if (chunkIndex === 1) controller.enqueue(new Uint8Array(sixMiB))
+            else if (chunkIndex === 2) controller.enqueue(new Uint8Array(fourMiB))
+            else controller.enqueue(new Uint8Array(1))
+          },
+          cancel() {
+            cancelled = true
+          },
+        })
+        await expect(
+          guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+            allowLocalhost: true,
+            method: "POST",
+            body: overflowStream,
+          }),
+        ).rejects.toThrow("streamed request body exceeds maximum replayable size")
+        expect(hits).toBe(0)
+        expect(cancelled).toBe(true)
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetch replays FormData, Blob, URLSearchParams, and ArrayBuffer bodies on 307 and 308 redirects", async () => {
+      for (const status of [307, 308] as const) {
+        const seen: Array<{ kind: string; method: string; value: string }> = []
+        const server = Bun.serve({
+          port: 0,
+          async fetch(req) {
+            const url = new URL(req.url)
+            if (url.pathname === "/hop1") {
+              return new Response(null, { status, headers: { location: `/landed${url.search}` } })
+            }
+            const kind = url.searchParams.get("kind") ?? ""
+            if (kind === "formdata") {
+              const form = await req.formData()
+              const file = form.get("file")
+              const fileText = file instanceof File ? `${file.name}:${await file.text()}` : String(file)
+              seen.push({ kind, method: req.method, value: `${form.get("field")}|${fileText}` })
+            } else if (kind === "arraybuffer") {
+              seen.push({ kind, method: req.method, value: new TextDecoder().decode(await req.arrayBuffer()) })
+            } else {
+              seen.push({ kind, method: req.method, value: await req.text() })
+            }
+            return new Response("landed")
+          },
+        })
+        try {
+          const form = new FormData()
+          form.set("field", "alpha")
+          form.set("file", new File(["file-bytes"], "note.txt", { type: "text/plain" }))
+
+          const cases: Array<{ kind: string; method: string; body: BodyInit }> = [
+            { kind: "formdata", method: "POST", body: form },
+            { kind: "blob", method: "PUT", body: new Blob(["blob-body"], { type: "text/plain" }) },
+            { kind: "params", method: "POST", body: new URLSearchParams({ a: "1", b: "two" }) },
+            { kind: "arraybuffer", method: "PATCH", body: new TextEncoder().encode("ab-bytes").slice().buffer },
+          ]
+
+          for (const item of cases) {
+            const response = await guardedFetch(`http://localhost:${server.port}/hop1?kind=${item.kind}`, "test", {
+              allowLocalhost: true,
+              method: item.method,
+              body: item.body,
+            })
+            expect(await response.text()).toBe("landed")
+          }
+
+          expect(seen).toEqual([
+            { kind: "formdata", method: "POST", value: "alpha|note.txt:file-bytes" },
+            { kind: "blob", method: "PUT", value: "blob-body" },
+            { kind: "params", method: "POST", value: "a=1&b=two" },
+            { kind: "arraybuffer", method: "PATCH", value: "ab-bytes" },
+          ])
+        } finally {
+          server.stop(true)
+        }
+      }
+    })
+
+    test("guardedFetch sends buffered streamed body on hop 1 and downgrades to bodyless GET on 302", async () => {
+      const seen: Array<{
+        path: string
+        method: string
+        body: string
+        contentType: string | null
+        contentLength: string | null
+        contentEncoding: string | null
+        contentLanguage: string | null
+        contentLocation: string | null
+      }> = []
+      const server = Bun.serve({
+        port: 0,
+        async fetch(req) {
+          const url = new URL(req.url)
+          seen.push({
+            path: url.pathname,
+            method: req.method,
+            body: await req.text(),
+            contentType: req.headers.get("content-type"),
+            contentLength: req.headers.get("content-length"),
+            contentEncoding: req.headers.get("content-encoding"),
+            contentLanguage: req.headers.get("content-language"),
+            contentLocation: req.headers.get("content-location"),
+          })
+          if (url.pathname === "/hop1") {
+            return new Response(null, { status: 302, headers: { location: "/landed" } })
+          }
+          return new Response("landed")
+        },
+      })
+      try {
+        const stream = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("streamed-"))
+            controller.enqueue(new TextEncoder().encode("payload"))
+            controller.close()
+          },
+        })
+        const response = await guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+          allowLocalhost: true,
+          method: "POST",
+          headers: {
+            "content-type": "text/plain",
+            "content-encoding": "identity",
+            "content-language": "en",
+            "content-location": "/doc",
+          },
+          body: stream,
+        })
+        expect(await response.text()).toBe("landed")
+        expect(seen).toEqual([
+          {
+            path: "/hop1",
+            method: "POST",
+            body: "streamed-payload",
+            contentType: "text/plain",
+            contentLength: "16",
+            contentEncoding: "identity",
+            contentLanguage: "en",
+            contentLocation: "/doc",
+          },
+          {
+            path: "/landed",
+            method: "GET",
+            body: "",
+            contentType: null,
+            contentLength: null,
+            contentEncoding: null,
+            contentLanguage: null,
+            contentLocation: null,
+          },
+        ])
+      } finally {
+        server.stop(true)
+      }
+    })
+
+    test("guardedFetch rejects GET/HEAD streamed bodies and cancels pre-aborted or invalid streams", async () => {
+      let hits = 0
+      const server = Bun.serve({
+        port: 0,
+        fetch() {
+          hits++
+          return new Response("ok")
+        },
+      })
+      try {
+        for (const method of ["GET", "HEAD"] as const) {
+          let pulls = 0
+          const stream = new ReadableStream({
+            pull(controller) {
+              pulls++
+              controller.enqueue(new Uint8Array([1]))
+              if (pulls >= 2) controller.close()
+            },
+          })
+          await expect(
+            guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+              allowLocalhost: true,
+              method,
+              body: stream,
+            }),
+          ).rejects.toThrow(`${method} method cannot have a body`)
+          expect(stream.locked).toBe(false)
+          expect(pulls).toBe(1)
+          const reader = stream.getReader()
+          expect((await reader.read()).value).toEqual(new Uint8Array([1]))
+          await reader.cancel()
+        }
+
+        const preAborted = new AbortController()
+        preAborted.abort(new Error("already aborted"))
+        let preAbortedCancelled = false
+        const abortedStream = new ReadableStream({
+          cancel() {
+            preAbortedCancelled = true
+          },
+        })
+        await expect(
+          guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+            allowLocalhost: true,
+            method: "POST",
+            body: abortedStream,
+            signal: preAborted.signal,
+          }),
+        ).rejects.toThrow("already aborted")
+        expect(preAbortedCancelled).toBe(true)
+
+        let badCancelled = false
+        const badStream = new ReadableStream({
+          pull(controller) {
+            controller.enqueue(123)
+          },
+          cancel() {
+            badCancelled = true
+          },
+        })
+        await expect(
+          guardedFetch(`http://localhost:${server.port}/hop1`, "test", {
+            allowLocalhost: true,
+            method: "POST",
+            body: badStream,
+          }),
+        ).rejects.toThrow("unsupported streamed request body chunk type")
+        expect(badCancelled).toBe(true)
+        expect(hits).toBe(0)
+      } finally {
+        server.stop(true)
+      }
+    })
+  })
+
+  describe("readBoundedBytes", () => {
+    test("normalizes string, ArrayBuffer, and non-Uint8Array view chunks without corruption and enforces cap", async () => {
+      const u16 = new Uint16Array([0x4241])
+      const okStream = new ReadableStream({
+        start(controller) {
+          controller.enqueue("ab")
+          controller.enqueue(new TextEncoder().encode("cd").buffer)
+          controller.enqueue(u16)
+          controller.close()
+        },
+      })
+      const bytes = await readBoundedBytes(new Response(okStream), 10, () => "overflow")
+      expect(bytes).toEqual(new Uint8Array([97, 98, 99, 100, ...new Uint8Array(u16.buffer)]))
+
+      let cancelled = false
+      let chunk = 0
+      const overStream = new ReadableStream({
+        pull(controller) {
+          chunk++
+          if (chunk === 1) controller.enqueue("1234")
+          else controller.enqueue("567")
+        },
+        cancel() {
+          cancelled = true
+          return Promise.reject(new Error("cancel error should not mask overflow"))
+        },
+      })
+      await expect(readBoundedBytes(new Response(overStream), 5, () => "overflow")).rejects.toThrow("overflow")
+      expect(cancelled).toBe(true)
+    })
+
+    test("cancels response body when declared content-length exceeds cap", async () => {
+      let cancelled = false
+      const stream = new ReadableStream({
+        cancel() {
+          cancelled = true
+        },
+      })
+      const response = new Response(stream, { headers: { "content-length": "500" } })
+      await expect(readBoundedBytes(response, 100, (size) => `declared ${size}`)).rejects.toThrow("declared 500")
+      expect(cancelled).toBe(true)
     })
   })
 
