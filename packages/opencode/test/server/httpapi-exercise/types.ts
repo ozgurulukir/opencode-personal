@@ -85,7 +85,6 @@ export type ActiveScenario = {
   expect: (ctx: ScenarioContext, state: unknown, result: CallResult) => Effect.Effect<void>
   compare: Comparison
   capture: CaptureMode
-  mutates: boolean
   reset: boolean
   auth: AuthPolicy
 }
@@ -99,7 +98,6 @@ export type BuilderState<S> = {
   request: (ctx: SeededContext<S>) => RequestSpec
   authProbe: RequestSpec | undefined
   capture: CaptureMode
-  mutates: boolean
   reset: boolean
   auth: AuthPolicy
 }
