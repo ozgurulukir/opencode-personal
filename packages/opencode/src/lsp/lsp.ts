@@ -256,8 +256,10 @@ export const layer = Layer.effect(
           const handle = await server
             .spawn(root, ctx)
             .then((value) => {
-              if (!value)
+              if (!value) {
                 s.broken.set(key, { attempts: (s.broken.get(key)?.attempts ?? 0) + 1, lastAttempt: Date.now() })
+                log.warn("LSP server spawn returned no handle", { serverID: server.id, root })
+              }
               return value
             })
             .catch((err) => {

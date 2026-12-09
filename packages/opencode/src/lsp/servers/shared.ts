@@ -47,6 +47,37 @@ export const pathExists = async (p: string) =>
 export const run = (cmd: string[], opts: Process.RunOptions = {}) => Process.run(cmd, { ...opts, nothrow: true })
 export const output = (cmd: string[], opts: Process.RunOptions = {}) => Process.text(cmd, { ...opts, nothrow: true })
 
+// Linked worktrees share .git objects but not node_modules, so project-local
+// module resolution fails there even though the main checkout has deps installed.
+export const mainWorktree = async (dir: string): Promise<string | undefined> => {
+  let current = dir
+  while (true) {
+    const gitPath = path.join(current, ".git")
+    const stat = await fs.stat(gitPath).catch(() => undefined)
+    if (stat?.isDirectory()) return undefined
+    if (stat?.isFile()) {
+      const content = await fs.readFile(gitPath, "utf8").catch(() => "")
+      const gitdir = content.match(/^gitdir:\s*(.+)$/m)?.[1]?.trim()
+      if (!gitdir) return undefined
+      const base = path.resolve(current, gitdir)
+      const common = (await fs.readFile(path.join(base, "commondir"), "utf8").catch(() => "")).trim()
+      if (!common) return undefined
+      return path.dirname(path.resolve(base, common))
+    }
+    const parent = path.dirname(current)
+    if (parent === current) return undefined
+    current = parent
+  }
+}
+
+export const resolveModule = async (id: string, dir: string): Promise<string | undefined> => {
+  const local = Module.resolve(id, dir)
+  if (local) return local
+  const main = await mainWorktree(dir)
+  if (!main || main === dir) return undefined
+  return Module.resolve(id, main)
+}
+
 export interface Handle {
   process: ChildProcessWithoutNullStreams
   initialization?: Record<string, any>

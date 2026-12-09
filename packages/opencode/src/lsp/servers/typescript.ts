@@ -1,4 +1,4 @@
-import { type Info, NearestRoot, spawn, log, Module, Npm } from "./shared"
+import { type Info, NearestRoot, spawn, log, resolveModule, Npm } from "./shared"
 
 export const Typescript: Info = {
   id: "typescript",
@@ -8,7 +8,7 @@ export const Typescript: Info = {
   ),
   extensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"],
   async spawn(root, ctx) {
-    const tsserver = Module.resolve("typescript/lib/tsserver.js", ctx.directory)
+    const tsserver = await resolveModule("typescript/lib/tsserver.js", ctx.directory)
     log.info("typescript server", { tsserver })
     if (!tsserver) return
     const bin = await Npm.which("typescript-language-server")

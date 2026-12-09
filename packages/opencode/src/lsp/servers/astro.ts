@@ -1,11 +1,11 @@
-import { type Info, NearestRoot, spawn, which, path, log, Flag, Module, Npm } from "./shared"
+import { type Info, NearestRoot, spawn, which, path, log, Flag, resolveModule, Npm } from "./shared"
 
 export const Astro: Info = {
   id: "astro",
   extensions: [".astro"],
   root: NearestRoot(["package-lock.json", "bun.lockb", "bun.lock", "pnpm-lock.yaml", "yarn.lock"]),
   async spawn(root, ctx) {
-    const tsserver = Module.resolve("typescript/lib/tsserver.js", ctx.directory)
+    const tsserver = await resolveModule("typescript/lib/tsserver.js", ctx.directory)
     if (!tsserver) {
       log.info("typescript not found, required for Astro language server")
       return

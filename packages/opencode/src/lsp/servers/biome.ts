@@ -1,4 +1,4 @@
-import { type Info, NearestRoot, spawn, which, path, Filesystem, Module, Npm } from "./shared"
+import { type Info, NearestRoot, spawn, which, path, Filesystem, resolveModule, Npm } from "./shared"
 
 export const Biome: Info = {
   id: "biome",
@@ -42,7 +42,7 @@ export const Biome: Info = {
     let args = ["lsp-proxy", "--stdio"]
 
     if (!bin) {
-      const resolved = Module.resolve("biome", root)
+      const resolved = await resolveModule("biome", root)
       if (!resolved) return
       bin = await Npm.which("biome")
       if (!bin) return

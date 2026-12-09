@@ -10,7 +10,7 @@ import {
   Flag,
   Global,
   Archive,
-  Module,
+  resolveModule,
 } from "./shared"
 
 export const ESLint: Info = {
@@ -18,7 +18,7 @@ export const ESLint: Info = {
   root: NearestRoot(["package-lock.json", "bun.lockb", "bun.lock", "pnpm-lock.yaml", "yarn.lock"]),
   extensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts", ".vue"],
   async spawn(root, ctx) {
-    const eslint = Module.resolve("eslint", ctx.directory)
+    const eslint = await resolveModule("eslint", ctx.directory)
     if (!eslint) return
     log.info("spawning eslint server")
     const serverPath = path.join(Global.Path.bin, "vscode-eslint", "server", "out", "eslintServer.js")
