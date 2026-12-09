@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
+import { deflateRawSync } from "node:zlib"
 import { tmpdir } from "../fixture/fixture"
 import { Archive } from "../../src/util/archive"
 
@@ -22,41 +23,91 @@ function crc32(data: Buffer): number {
   return (crc ^ 0xffffffff) >>> 0
 }
 
-function storedZip(entries: Array<{ name: string; data: string }>): Buffer {
+type ZipEntrySpec = {
+  name: string
+  data: string
+  /** Unix mode including file type, e.g. 0o120777 for a symlink. */
+  mode?: number
+  method?: 0 | 8
+  /** Store sizes as zip64 sentinels with a zip64 extra field. */
+  zip64Entry?: boolean
+}
+
+function storedZip(entries: ZipEntrySpec[], options?: { zip64?: boolean }): Buffer {
   const locals: Buffer[] = []
   const centrals: Buffer[] = []
   let offset = 0
   for (const entry of entries) {
     const name = Buffer.from(entry.name, "utf8")
-    const data = Buffer.from(entry.data, "utf8")
-    const crc = crc32(data)
+    const raw = Buffer.from(entry.data, "utf8")
+    const data = entry.method === 8 ? deflateRawSync(raw) : raw
+    const crc = crc32(raw)
+    const method = entry.method ?? 0
+    const zip64Extra = (withOffset: boolean) => {
+      const extra = Buffer.alloc(4 + 16 + (withOffset ? 8 : 0))
+      extra.writeUInt16LE(0x0001, 0)
+      extra.writeUInt16LE(extra.length - 4, 2)
+      extra.writeBigUInt64LE(BigInt(raw.length), 4)
+      extra.writeBigUInt64LE(BigInt(data.length), 12)
+      if (withOffset) extra.writeBigUInt64LE(BigInt(offset), 20)
+      return extra
+    }
 
+    const localExtra = entry.zip64Entry ? zip64Extra(false) : Buffer.alloc(0)
     const local = Buffer.alloc(30)
     local.writeUInt32LE(0x04034b50, 0)
-    local.writeUInt16LE(20, 4) // version needed
+    local.writeUInt16LE(entry.zip64Entry ? 45 : 20, 4) // version needed
     local.writeUInt16LE(0, 6) // flags
-    local.writeUInt16LE(0, 8) // stored
+    local.writeUInt16LE(method, 8)
     local.writeUInt32LE(crc, 14)
-    local.writeUInt32LE(data.length, 18)
-    local.writeUInt32LE(data.length, 22)
+    local.writeUInt32LE(entry.zip64Entry ? 0xffffffff : data.length, 18)
+    local.writeUInt32LE(entry.zip64Entry ? 0xffffffff : raw.length, 22)
     local.writeUInt16LE(name.length, 26)
+    local.writeUInt16LE(localExtra.length, 28)
 
+    const centralExtra = entry.zip64Entry ? zip64Extra(false) : Buffer.alloc(0)
     const central = Buffer.alloc(46)
     central.writeUInt32LE(0x02014b50, 0)
-    central.writeUInt16LE(20, 4)
-    central.writeUInt16LE(20, 6)
+    central.writeUInt16LE(entry.mode === undefined ? 20 : (3 << 8) | 20, 4) // version made by (3 = Unix)
+    central.writeUInt16LE(entry.zip64Entry ? 45 : 20, 6)
+    central.writeUInt16LE(0, 8) // flags
+    central.writeUInt16LE(method, 10)
     central.writeUInt32LE(crc, 16)
-    central.writeUInt32LE(data.length, 20)
-    central.writeUInt32LE(data.length, 24)
+    central.writeUInt32LE(entry.zip64Entry ? 0xffffffff : data.length, 20)
+    central.writeUInt32LE(entry.zip64Entry ? 0xffffffff : raw.length, 24)
     central.writeUInt16LE(name.length, 28)
+    central.writeUInt16LE(centralExtra.length, 30)
+    central.writeUInt32LE(((entry.mode ?? 0) << 16) >>> 0, 38) // external attributes
     central.writeUInt32LE(offset, 42)
 
-    locals.push(local, name, data)
-    centrals.push(central, name)
-    offset += local.length + name.length + data.length
+    locals.push(local, name, localExtra, data)
+    centrals.push(central, name, centralExtra)
+    offset += local.length + name.length + localExtra.length + data.length
   }
 
   const centralDirectory = Buffer.concat(centrals)
+  if (options?.zip64) {
+    const record = Buffer.alloc(56)
+    record.writeUInt32LE(0x06064b50, 0)
+    record.writeBigUInt64LE(44n, 4) // size of record after this field
+    record.writeUInt16LE(45, 12)
+    record.writeUInt16LE(45, 14)
+    record.writeBigUInt64LE(BigInt(entries.length), 32)
+    record.writeBigUInt64LE(BigInt(centralDirectory.length), 40)
+    record.writeBigUInt64LE(BigInt(offset), 48)
+    const locator = Buffer.alloc(20)
+    locator.writeUInt32LE(0x07064b50, 0)
+    locator.writeBigUInt64LE(BigInt(offset + centralDirectory.length), 8)
+    locator.writeUInt32LE(1, 16)
+    const eocd = Buffer.alloc(22)
+    eocd.writeUInt32LE(0x06054b50, 0)
+    eocd.writeUInt16LE(0xffff, 8)
+    eocd.writeUInt16LE(0xffff, 10)
+    eocd.writeUInt32LE(0xffffffff, 12)
+    eocd.writeUInt32LE(0xffffffff, 16)
+    return Buffer.concat([...locals, centralDirectory, record, locator, eocd])
+  }
+
   const eocd = Buffer.alloc(22)
   eocd.writeUInt32LE(0x06054b50, 0)
   eocd.writeUInt16LE(entries.length, 8)
@@ -113,5 +164,135 @@ describe("Archive.extractZip", () => {
 
     expect(await fs.readdir(dest)).toEqual([])
     await expect(fs.access(path.join(tmp.path, "escape.txt"))).rejects.toThrow()
+  })
+
+  test("refuses a symlink entry resolving outside the destination before extracting anything", async () => {
+    await using tmp = await tmpdir()
+    const zip = path.join(tmp.path, "evil.zip")
+    const dest = path.join(tmp.path, "out")
+    await fs.mkdir(dest, { recursive: true })
+    await fs.writeFile(
+      zip,
+      storedZip([
+        { name: "link", data: "../escape", mode: 0o120777 },
+        { name: "link/pwned.txt", data: "pwned" },
+        { name: "real.txt", data: "real" },
+      ]),
+    )
+
+    await expect(Archive.extractZip(zip, dest)).rejects.toThrow('unsafe symlink entry "link" -> "../escape"')
+
+    expect(await fs.readdir(dest)).toEqual([])
+    await expect(fs.access(path.join(tmp.path, "escape", "pwned.txt"))).rejects.toThrow()
+  })
+
+  test("refuses an absolute symlink entry pointing outside the destination", async () => {
+    await using tmp = await tmpdir()
+    const zip = path.join(tmp.path, "evil.zip")
+    const dest = path.join(tmp.path, "out")
+    await fs.mkdir(dest, { recursive: true })
+    const target = path.join(tmp.path, "outside")
+    await fs.writeFile(
+      zip,
+      storedZip([
+        { name: "link", data: target, mode: 0o120777 },
+        { name: "real.txt", data: "real" },
+      ]),
+    )
+
+    await expect(Archive.extractZip(zip, dest)).rejects.toThrow("unsafe symlink entry")
+    expect(await fs.readdir(dest)).toEqual([])
+  })
+
+  test("refuses a symlink chain that escapes through another symlink", async () => {
+    await using tmp = await tmpdir()
+    const zip = path.join(tmp.path, "evil.zip")
+    const dest = path.join(tmp.path, "out")
+    await fs.mkdir(dest, { recursive: true })
+    await fs.writeFile(
+      zip,
+      storedZip([
+        { name: "sub/link1", data: "..", mode: 0o120777 },
+        { name: "link2", data: "sub/link1/../../outside", mode: 0o120777 },
+      ]),
+    )
+
+    await expect(Archive.extractZip(zip, dest)).rejects.toThrow('unsafe symlink entry "link2"')
+    expect(await fs.readdir(dest)).toEqual([])
+  })
+
+  test("refuses a deflated symlink entry resolving outside the destination", async () => {
+    await using tmp = await tmpdir()
+    const zip = path.join(tmp.path, "evil.zip")
+    const dest = path.join(tmp.path, "out")
+    await fs.mkdir(dest, { recursive: true })
+    await fs.writeFile(
+      zip,
+      storedZip([
+        { name: "link", data: "../escape", mode: 0o120777, method: 8 },
+        { name: "real.txt", data: "real" },
+      ]),
+    )
+
+    await expect(Archive.extractZip(zip, dest)).rejects.toThrow('unsafe symlink entry "link" -> "../escape"')
+    expect(await fs.readdir(dest)).toEqual([])
+  })
+
+  test("refuses a zip64 symlink entry resolving outside the destination", async () => {
+    await using tmp = await tmpdir()
+    const zip = path.join(tmp.path, "evil.zip")
+    const dest = path.join(tmp.path, "out")
+    await fs.mkdir(dest, { recursive: true })
+    await fs.writeFile(
+      zip,
+      storedZip(
+        [
+          { name: "link", data: "../escape", mode: 0o120777, zip64Entry: true },
+          { name: "real.txt", data: "real" },
+        ],
+        { zip64: true },
+      ),
+    )
+
+    await expect(Archive.extractZip(zip, dest)).rejects.toThrow('unsafe symlink entry "link" -> "../escape"')
+    expect(await fs.readdir(dest)).toEqual([])
+  })
+
+  test("refuses non-regular unix entries such as fifos", async () => {
+    await using tmp = await tmpdir()
+    const zip = path.join(tmp.path, "evil.zip")
+    const dest = path.join(tmp.path, "out")
+    await fs.mkdir(dest, { recursive: true })
+    await fs.writeFile(
+      zip,
+      storedZip([
+        { name: "pipe", data: "", mode: 0o010644 },
+        { name: "real.txt", data: "real" },
+      ]),
+    )
+
+    await expect(Archive.extractZip(zip, dest)).rejects.toThrow('unsafe entry "pipe" with an unsupported file type')
+    expect(await fs.readdir(dest)).toEqual([])
+  })
+
+  test("extracts legitimate in-tree symlinks", async () => {
+    if (process.platform === "win32") return
+    await using tmp = await tmpdir()
+    const zip = path.join(tmp.path, "ok.zip")
+    const dest = path.join(tmp.path, "out")
+    await fs.writeFile(
+      zip,
+      storedZip([
+        { name: "real.txt", data: "real content" },
+        { name: ".bin/tool", data: "../real.txt", mode: 0o120777 },
+        { name: "alias.txt", data: "real.txt", mode: 0o120777 },
+      ]),
+    )
+
+    await Archive.extractZip(zip, dest)
+
+    expect((await fs.lstat(path.join(dest, ".bin/tool"))).isSymbolicLink()).toBe(true)
+    expect(await fs.readlink(path.join(dest, ".bin/tool"))).toBe("../real.txt")
+    expect(await fs.readFile(path.join(dest, "alias.txt"), "utf8")).toBe("real content")
   })
 })

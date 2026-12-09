@@ -1,4 +1,6 @@
 import path from "path"
+import { open } from "fs/promises"
+import { inflateRawSync } from "node:zlib"
 import * as Process from "./process"
 
 /**
@@ -39,6 +41,207 @@ async function listZipEntries(zipPath: string): Promise<string[]> {
     .filter((entry) => entry.length > 0)
 }
 
+type SymlinkEntry = {
+  name: string
+  target: string
+}
+
+type UnsafeZipEntry =
+  | { entry: string; kind: "symlink"; target: string }
+  | { entry: string; kind: "type" }
+
+// A symlink target is a short path; anything larger is not a legitimate link.
+const MAX_SYMLINK_BYTES = 1024 * 1024
+
+function normalizeEntryName(entry: string): string {
+  return entry.replaceAll("\\", "/").replace(/\/+$/, "")
+}
+
+/**
+ * Finds the first symlink entry whose target cannot stay inside the
+ * destination. A target is unsafe when it resolves (lexically, from the
+ * directory containing the link) above the destination root, is absolute and
+ * outside the destination, or traverses another symlink entry. The traversal
+ * rule closes chain escapes that per-entry lexical checks miss, e.g.
+ * `a -> sub/link` where `sub/link -> ..` and a later `../../outside` climbs
+ * out through the redirected prefix. Rejecting those chains outright is
+ * fail-closed: legitimate in-tree links (node_modules `.bin` style) point at
+ * plain files or directories and keep working.
+ */
+function findUnsafeSymlink(symlinks: SymlinkEntry[], destDir: string): SymlinkEntry | undefined {
+  const links = new Map(symlinks.map((link) => [normalizeEntryName(link.name), link.target]))
+  const destAbs = path.resolve(destDir)
+  for (const link of symlinks) {
+    const name = normalizeEntryName(link.name)
+    const target = link.target
+    if (target.length === 0 || target.includes("\0")) return link
+    // A link stored underneath another link extracts through wherever the
+    // outer link points, which this entry's own target cannot account for.
+    const parts = name.split("/")
+    for (let i = 1; i < parts.length; i++) {
+      if (links.has(parts.slice(0, i).join("/"))) return link
+    }
+    if (/^[a-zA-Z]:/.test(target)) return link
+    if (target.startsWith("/")) {
+      const rel = path.relative(destAbs, path.resolve(target))
+      if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return link
+      const stack: string[] = []
+      for (const part of rel.split(path.sep)) {
+        if (part === "" || part === ".") continue
+        stack.push(part)
+        if (links.has(stack.join("/"))) return link
+      }
+      continue
+    }
+    const stack = parts.slice(0, -1)
+    for (const part of target.split("/")) {
+      if (part === "" || part === ".") continue
+      if (part === "..") {
+        if (stack.length === 0) return link
+        stack.pop()
+        continue
+      }
+      stack.push(part)
+      if (links.has(stack.join("/"))) return link
+    }
+  }
+  return undefined
+}
+
+async function readExact(handle: Awaited<ReturnType<typeof open>>, position: number, length: number) {
+  const buffer = Buffer.alloc(length)
+  let offset = 0
+  while (offset < length) {
+    const { bytesRead } = await handle.read(buffer, offset, length - offset, position + offset)
+    if (bytesRead === 0) throw new Error("unexpected end of zip archive")
+    offset += bytesRead
+  }
+  return buffer
+}
+
+/**
+ * Reads the central directory and returns the first entry that must not be
+ * extracted: a symlink resolving outside the destination, or a non-regular
+ * Unix file type (device, fifo, socket) that extractors may materialize
+ * specially. Parsing the central directory directly keeps this check
+ * independent of the platform extractor (`unzip` restores symlinks on Unix;
+ * `Expand-Archive` does not create them, but rejecting escaping links there
+ * too costs nothing).
+ */
+async function findUnsafeZipEntry(zipPath: string, destDir: string): Promise<UnsafeZipEntry | undefined> {
+  const invalid = () =>
+    new Error(
+      `Cannot extract ${zipPath} because it is not a valid zip archive. ` +
+        `To fix, download the archive from a trusted source.`,
+    )
+  const handle = await open(zipPath, "r")
+  try {
+    const { size } = await handle.stat()
+    if (size < 22) throw invalid()
+    const tailLength = Math.min(size, 22 + 65_535)
+    const tail = await readExact(handle, size - tailLength, tailLength)
+    let eocd = -1
+    for (let i = tail.length - 22; i >= 0; i--) {
+      if (tail.readUInt32LE(i) === 0x06054b50 && i + 22 + tail.readUInt16LE(i + 20) === tail.length) {
+        eocd = i
+        break
+      }
+    }
+    if (eocd === -1) throw invalid()
+    const eocdPosition = size - tailLength + eocd
+    let count = tail.readUInt16LE(eocd + 10)
+    let cdSize = tail.readUInt32LE(eocd + 12)
+    let cdOffset = tail.readUInt32LE(eocd + 16)
+    let cdEnd = eocdPosition
+    if (count === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
+      if (eocdPosition < 20) throw invalid()
+      const locator = await readExact(handle, eocdPosition - 20, 20)
+      if (locator.readUInt32LE(0) !== 0x07064b50) throw invalid()
+      const recordOffset = Number(locator.readBigUInt64LE(8))
+      const record = await readExact(handle, recordOffset, 56)
+      if (record.readUInt32LE(0) !== 0x06064b50) throw invalid()
+      count = Number(record.readBigUInt64LE(32))
+      cdSize = Number(record.readBigUInt64LE(40))
+      cdOffset = Number(record.readBigUInt64LE(48))
+      cdEnd = recordOffset
+    }
+    // Self-extracting archives prepend a stub, shifting every stored offset.
+    const delta = cdEnd - cdSize - cdOffset
+    if (delta < 0 || cdOffset + delta + cdSize > size) throw invalid()
+    const directory = await readExact(handle, cdOffset + delta, cdSize)
+
+    const symlinks: SymlinkEntry[] = []
+    let offset = 0
+    for (let index = 0; index < count; index++) {
+      if (offset + 46 > directory.length || directory.readUInt32LE(offset) !== 0x02014b50) throw invalid()
+      const flags = directory.readUInt16LE(offset + 8)
+      const method = directory.readUInt16LE(offset + 10)
+      let compressedSize = directory.readUInt32LE(offset + 20)
+      let localOffset = directory.readUInt32LE(offset + 42)
+      const externalAttrs = directory.readUInt32LE(offset + 38)
+      const nameLength = directory.readUInt16LE(offset + 28)
+      const extraLength = directory.readUInt16LE(offset + 30)
+      const commentLength = directory.readUInt16LE(offset + 32)
+      const name = directory.subarray(offset + 46, offset + 46 + nameLength).toString("utf8")
+      if (compressedSize === 0xffffffff || localOffset === 0xffffffff) {
+        // Zip64 extra field (tag 0x0001) carries the real values in field order.
+        let extra = offset + 46 + nameLength
+        const extraEnd = extra + extraLength
+        while (extra + 4 <= extraEnd) {
+          const tag = directory.readUInt16LE(extra)
+          const dataLength = directory.readUInt16LE(extra + 2)
+          if (tag === 0x0001) {
+            let p = extra + 4
+            if (directory.readUInt32LE(offset + 24) === 0xffffffff) p += 8
+            if (compressedSize === 0xffffffff) {
+              compressedSize = Number(directory.readBigUInt64LE(p))
+              p += 8
+            }
+            if (localOffset === 0xffffffff) localOffset = Number(directory.readBigUInt64LE(p))
+            break
+          }
+          extra += 4 + dataLength
+        }
+      }
+      offset += 46 + nameLength + extraLength + commentLength
+
+      const fileType = (externalAttrs >>> 16) & 0o170000
+      if (fileType !== 0 && fileType !== 0o100000 && fileType !== 0o040000 && fileType !== 0o120000) {
+        return { entry: name, kind: "type" }
+      }
+      if (fileType !== 0o120000) continue
+      if ((flags & 0x1) !== 0 || compressedSize > MAX_SYMLINK_BYTES) return { entry: name, kind: "symlink", target: "" }
+      const local = await readExact(handle, localOffset + delta, 30).catch(() => {
+        throw invalid()
+      })
+      if (local.readUInt32LE(0) !== 0x04034b50) throw invalid()
+      const dataStart = localOffset + delta + 30 + local.readUInt16LE(26) + local.readUInt16LE(28)
+      const data = await readExact(handle, dataStart, compressedSize).catch(() => {
+        throw invalid()
+      })
+      let targetBytes: Buffer
+      if (method === 0) {
+        targetBytes = data
+      } else if (method === 8) {
+        try {
+          targetBytes = inflateRawSync(data, { maxOutputLength: MAX_SYMLINK_BYTES })
+        } catch {
+          return { entry: name, kind: "symlink", target: "" }
+        }
+      } else {
+        return { entry: name, kind: "symlink", target: "" }
+      }
+      symlinks.push({ name, target: targetBytes.toString("utf8") })
+    }
+
+    const unsafe = findUnsafeSymlink(symlinks, destDir)
+    if (unsafe) return { entry: unsafe.name, kind: "symlink", target: unsafe.target }
+    return undefined
+  } finally {
+    await handle.close().catch(() => undefined)
+  }
+}
+
 export async function extractZip(zipPath: string, destDir: string) {
   // Defense-in-depth: Info-ZIP and Expand-Archive already strip `../` members,
   // but never rely on an extractor's defaults for untrusted upstream archives.
@@ -47,6 +250,19 @@ export async function extractZip(zipPath: string, destDir: string) {
   if (unsafe !== undefined) {
     throw new Error(
       `Cannot extract ${zipPath} because it contains an unsafe entry "${unsafe}". ` +
+        `To fix, download the archive from a trusted source.`,
+    )
+  }
+  const unsafeEntry = await findUnsafeZipEntry(zipPath, destDir)
+  if (unsafeEntry?.kind === "symlink") {
+    throw new Error(
+      `Cannot extract ${zipPath} because it contains an unsafe symlink entry "${unsafeEntry.entry}" -> "${unsafeEntry.target}". ` +
+        `To fix, download the archive from a trusted source.`,
+    )
+  }
+  if (unsafeEntry?.kind === "type") {
+    throw new Error(
+      `Cannot extract ${zipPath} because it contains an unsafe entry "${unsafeEntry.entry}" with an unsupported file type. ` +
         `To fix, download the archive from a trusted source.`,
     )
   }
