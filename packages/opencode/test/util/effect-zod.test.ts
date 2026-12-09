@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { Effect, Schema, SchemaGetter } from "effect"
 import z from "zod"
 
-import { zod, ZodOverride } from "@opencode-ai/core/effect-zod"
+import { toJsonSchema, zod, ZodOverride } from "@opencode-ai/core/effect-zod"
 
 function json(schema: z.ZodTypeAny) {
   const { $schema: _, ...rest } = z.toJSONSchema(schema)
@@ -115,7 +115,7 @@ describe("util.effect-zod", () => {
     expect((out as any).parse({ id: "per_abc", name: "test" })).toEqual({ id: "per_abc", name: "test" })
 
     const schema = json(out) as any
-    expect(schema.properties.id).toEqual({ type: "string", pattern: "^per.*" })
+    expect(schema.properties.id).toEqual({ type: "string", pattern: "^per.*", format: "starts_with" })
   })
 
   test("Schema.Class nested in a parent preserves ref via identifier", () => {
@@ -162,7 +162,7 @@ describe("util.effect-zod", () => {
     }) {}
 
     const schema = json(zod(Request)) as any
-    expect(schema.properties.id).toEqual({ type: "string", pattern: "^per.*" })
+    expect(schema.properties.id).toEqual({ type: "string", pattern: "^per.*", format: "starts_with" })
     expect(schema.properties.name).toEqual({ type: "string" })
   })
 
@@ -187,14 +187,14 @@ describe("util.effect-zod", () => {
     }) {}
 
     const bridged = json(zod(Request)) as any
-    expect(bridged.properties.id).toEqual({ type: "string", pattern: "^per.*" })
-    expect(bridged.properties.sessionID).toEqual({ type: "string", pattern: "^ses.*" })
+    expect(bridged.properties.id).toEqual({ type: "string", pattern: "^per.*", format: "starts_with" })
+    expect(bridged.properties.sessionID).toEqual({ type: "string", pattern: "^ses.*", format: "starts_with" })
     expect(bridged.properties.permission).toEqual({ type: "string" })
     expect(bridged.required?.sort()).toEqual(["id", "sessionID", "permission", "patterns", "metadata", "always"].sort())
 
     // Tool field is present with the ref from Schema.Class identifier
     const toolSchema = json(zod(Tool)) as any
-    expect(toolSchema.properties.messageID).toEqual({ type: "string", pattern: "^msg.*" })
+    expect(toolSchema.properties.messageID).toEqual({ type: "string", pattern: "^msg.*", format: "starts_with" })
     expect(toolSchema.properties.callID).toEqual({ type: "string" })
   })
 
@@ -208,7 +208,7 @@ describe("util.effect-zod", () => {
     }) {}
 
     const schema = json(zod(Parent)) as any
-    expect(schema.properties.sessionID).toEqual({ type: "string", pattern: "^ses.*" })
+    expect(schema.properties.sessionID).toEqual({ type: "string", pattern: "^ses.*", format: "starts_with" })
   })
 
   describe("Schema.check translation", () => {
@@ -749,6 +749,21 @@ describe("util.effect-zod", () => {
       const schema = zod(Schema.Struct({ foo: Schema.optional(Schema.String) }))
       expect(schema.parse({})).toEqual({})
       expect(schema.parse({ foo: "hi" })).toEqual({ foo: "hi" })
+    })
+  })
+
+  describe("toJsonSchema", () => {
+    test("drops the Standard Schema metadata zod attaches to its output", () => {
+      const out = toJsonSchema(Schema.Struct({ id: Schema.String }))
+      // zod >= 4.6 attaches `~standard` (with function values) as a
+      // non-enumerable, non-configurable property; wire schemas must not carry it.
+      expect(Object.getOwnPropertyNames(out)).not.toContain("~standard")
+      expect(out).toEqual({
+        $schema: "https://json-schema.org/draft/2020-12/schema",
+        type: "object",
+        properties: { id: { type: "string" } },
+        required: ["id"],
+      } as any)
     })
   })
 })
