@@ -1366,6 +1366,20 @@ describe("network safety", () => {
       }
       expect(error).toBeInstanceOf(BoundedStreamOverflowError)
       if (error instanceof Error) expect(error.message).toBe("overflow")
+
+      // The declared content-length path must classify identically: skill
+      // discovery maps only BoundedStreamOverflowError to its permanent
+      // retry class, so a plain Error here would silently re-enable retries.
+      const declared = new Response(new ReadableStream({ start: () => {} }), {
+        headers: { "content-length": "500" },
+      })
+      let declaredError: unknown
+      try {
+        await readBoundedBytes(declared, 100, (size) => `declared ${size}`)
+      } catch (err) {
+        declaredError = err
+      }
+      expect(declaredError).toBeInstanceOf(BoundedStreamOverflowError)
     })
   })
 

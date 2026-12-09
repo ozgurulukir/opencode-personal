@@ -267,6 +267,34 @@ describe("skill.discovery.pull security", () => {
       expect(indexHits).toBe(3)
     }),
   )
+
+  it.live("does not retry fetch-stage failures rejected by the guard wrap", () =>
+    Effect.gen(function* () {
+      let hits = 0
+      const originalFetch = globalThis.fetch
+      const originalLookup = dns.promises.lookup
+      globalThis.fetch = (async () => {
+        hits++
+        throw new TypeError("fetch failed")
+      }) as unknown as typeof fetch
+      dns.promises.lookup = (async () => [{ address: PUBLIC_IP, family: 4 }]) as unknown as typeof dns.promises.lookup
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          globalThis.fetch = originalFetch
+          dns.promises.lookup = originalLookup
+        }),
+      )
+
+      const discovery = yield* Discovery.Service
+      const dirs = yield* discovery.pull(SKILL_BASE)
+
+      expect(dirs).toEqual([])
+      // fetchBytes wraps every guardedFetch failure as permanent (the guard
+      // rejection class), so a fetch-stage failure gets exactly one attempt.
+      // Mid-stream failures after a successful fetch still retry (above).
+      expect(hits).toBe(1)
+    }),
+  )
 })
 
 describe("skill.discovery.pull normal operation", () => {
