@@ -107,6 +107,10 @@ This is an early release. If you encounter issues or have feedback, please creat
 
 ## Development
 
+This directory is outside the Bun workspace: its dependencies are vendored as
+concrete versions in `package.json`. Run `bun install` here once before
+running `index.ts` locally.
+
 To test locally:
 
 1. Navigate to a test repo (e.g. `hello-world`):
