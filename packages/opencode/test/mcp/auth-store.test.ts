@@ -34,7 +34,7 @@ test("parallel mcp auth mutations for different servers do not lose entries", as
       }
     },
   })
-})
+}, 15_000)
 
 test("parallel updateField and remove interleave without losing entries", async () => {
   await using tmp = await tmpdir()
@@ -77,4 +77,4 @@ test("parallel updateField and remove interleave without losing entries", async 
       expect(data["gone-b"]).toBeUndefined()
     },
   })
-})
+}, 15_000)

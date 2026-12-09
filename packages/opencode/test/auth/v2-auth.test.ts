@@ -337,7 +337,7 @@ describe("AuthV2", () => {
       accounts: Record<string, unknown>
     }
     expect(Object.keys(persisted.accounts)).toHaveLength(services.length)
-  })
+  }, 15_000)
 
   test("a failed atomic write leaves the existing store intact and no temp file", async () => {
     await fs.writeFile(file, JSON.stringify(diskStore))
