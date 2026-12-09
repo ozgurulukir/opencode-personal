@@ -32,6 +32,7 @@ import { Database, eq } from "@/storage/db"
 import { SessionTable } from "../session.sql"
 import { PromptInput } from "./types"
 import { currentModel } from "./model"
+import { requireAgent } from "./require-agent"
 import { Tool } from "@/tool/tool"
 
 const log = Log.create({ service: "session.prompt" })
@@ -57,14 +58,7 @@ export const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(fu
   input: PromptInput,
 ) {
   const agentName = input.agent || (yield* deps.agents.defaultAgent())
-  const ag = yield* deps.agents.get(agentName)
-  if (!ag) {
-    const available = (yield* deps.agents.list()).filter((a) => !a.hidden).map((a) => a.name)
-    const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
-    const error = new NamedError.Unknown({ message: `Agent not found: "${agentName}".${hint}` })
-    yield* deps.bus.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
-    throw error
-  }
+  const ag = yield* requireAgent(deps, agentName, input.sessionID)
 
   const current = Database.use((db) =>
     db
@@ -150,7 +144,17 @@ export const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(fu
         const exit = yield* deps.mcp.readResource(clientName, uri).pipe(Effect.exit)
         if (Exit.isSuccess(exit)) {
           const content = exit.value
-          if (!content) throw new Error(`Resource not found: ${clientName}/${uri}`)
+          if (!content) {
+            log.error("MCP resource not found", { clientName, uri })
+            pieces.push({
+              messageID: info.id,
+              sessionID: input.sessionID,
+              type: "text",
+              synthetic: true,
+              text: `Failed to read MCP resource ${part.filename}: not found`,
+            })
+            return pieces
+          }
           const items = Array.isArray(content.contents) ? content.contents : [content.contents]
           for (const c of items) {
             if ("text" in c && c.text) {
@@ -352,22 +356,46 @@ export const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(fu
             ]
           }
 
+          const contents = yield* deps.fsys.readFile(filepath).pipe(Effect.exit)
+          if (Exit.isFailure(contents)) {
+            const error = Cause.squash(contents.cause)
+            log.error("failed to read file", { error, filepath })
+            const message = error instanceof Error ? error.message : String(error)
+            yield* deps.bus.publish(Session.Event.Error, {
+              sessionID: input.sessionID,
+              error: new NamedError.Unknown({ message }).toObject(),
+            })
+            return [
+              {
+                messageID: info.id,
+                sessionID: input.sessionID,
+                type: "text",
+                synthetic: true,
+                text: `Called the Read tool with the following input: ${JSON.stringify({ filePath: filepath })}`,
+              },
+              {
+                messageID: info.id,
+                sessionID: input.sessionID,
+                type: "text",
+                synthetic: true,
+                text: `Read tool failed to read ${filepath} with the following error: ${message}`,
+              },
+            ]
+          }
           return [
             {
               messageID: info.id,
               sessionID: input.sessionID,
               type: "text",
               synthetic: true,
-              text: `Called the Read tool with the following input: {"filePath":"${filepath}"}`,
+              text: `Called the Read tool with the following input: ${JSON.stringify({ filePath: filepath })}`,
             },
             {
               id: part.id,
               messageID: info.id,
               sessionID: input.sessionID,
               type: "file",
-              url:
-                `data:${mime};base64,` +
-                Buffer.from(yield* deps.fsys.readFile(filepath).pipe(Effect.catch(Effect.die))).toString("base64"),
+              url: `data:${mime};base64,` + Buffer.from(contents.value).toString("base64"),
               mime,
               filename: part.filename!,
               source: part.source,
@@ -416,6 +444,9 @@ export const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(fu
 
   const parts = resolvedParts
 
+  // Validation below is diagnostic, not a gate: the prompt is persisted
+  // fail-open so a shape regression can never lose a user message, and the
+  // V2 projectors re-decode rows fail-open (session/projectors-next.ts).
   const parsed = MessageV2.Info.zod.safeParse(info)
   if (!parsed.success) {
     log.error("invalid user message before save", {

@@ -31,7 +31,6 @@ import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { EffectBridge } from "@/effect/bridge"
 import { type TaskPromptOps } from "@/tool/task"
 import { SyncEvent } from "@/sync"
-import { NamedError } from "@opencode-ai/core/util/error"
 import { wrapMessageContinuation } from "../message-continuation"
 import { createStructuredOutputTool } from "../prompt/structured-output"
 import MAX_STEPS from "../prompt/max-steps.txt"
@@ -40,6 +39,7 @@ import { LLM } from "../llm"
 import { InstanceState } from "@/effect/instance-state"
 import { title } from "./title"
 import { getModel, lastAssistant } from "./model"
+import { requireAgent } from "./require-agent"
 import { handleSubtask } from "./subtask"
 import { resolveTools, type CachedToolSchema } from "./tools"
 import { insertReminders } from "./reminders"
@@ -208,14 +208,7 @@ export const runLoop: (deps: RunLoopDeps, sessionID: SessionID) => Effect.Effect
         if (compacted) continue
       }
 
-      const agent = yield* deps.agents.get(lastUser.agent)
-      if (!agent) {
-        const available = (yield* deps.agents.list()).filter((a) => !a.hidden).map((a) => a.name)
-        const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
-        const error = new NamedError.Unknown({ message: `Agent not found: "${lastUser.agent}".${hint}` })
-        yield* deps.bus.publish(Session.Event.Error, { sessionID, error: error.toObject() })
-        throw error
-      }
+      const agent = yield* requireAgent(deps, lastUser.agent, sessionID)
       const maxSteps = agent.steps ?? Infinity
       const isLastStep = step >= maxSteps
       msgs = yield* insertReminders({ sessions: deps.sessions, fsys: deps.fsys }, { messages: msgs, agent, session })

@@ -21,6 +21,7 @@ import { MessageV2 } from "../message-v2"
 import { Session } from "../session"
 import { bashRegex, argsRegex, placeholderRegex, quoteTrimRegex } from "../prompt/command-regex"
 import { currentModel, getModel } from "./model"
+import { requireAgent } from "./require-agent"
 import type { CommandInput, PromptInput } from "./types"
 
 const elog = EffectLogger.create({ service: "session.prompt" })
@@ -107,14 +108,7 @@ export const command = Effect.fn("SessionPrompt.command")(function* (deps: Comma
 
   yield* getModel({ provider: deps.provider, bus: deps.bus }, taskModel.providerID, taskModel.modelID, input.sessionID)
 
-  const agent = yield* deps.agents.get(agentName)
-  if (!agent) {
-    const available = (yield* deps.agents.list()).filter((a) => !a.hidden).map((a) => a.name)
-    const hint = available.length ? ` Available agents: ${available.join(", ")}` : ""
-    const error = new NamedError.Unknown({ message: `Agent not found: "${agentName}".${hint}` })
-    yield* deps.bus.publish(Session.Event.Error, { sessionID: input.sessionID, error: error.toObject() })
-    throw error
-  }
+  const agent = yield* requireAgent(deps, agentName, input.sessionID)
 
   const templateParts = yield* deps.resolvePromptParts(template)
   const isSubtask = (agent.mode === "subagent" && cmd.subtask !== false) || cmd.subtask === true
