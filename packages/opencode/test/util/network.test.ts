@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import dns from "node:dns"
 import { Effect, Stream } from "effect"
 import {
+  BoundedStreamOverflowError,
   guardedFetch,
   guardedFetchLike,
   isLoopbackHostname,
@@ -1331,6 +1332,54 @@ describe("network safety", () => {
       const response = new Response(stream, { headers: { "content-length": "500" } })
       await expect(readBoundedBytes(response, 100, (size) => `declared ${size}`)).rejects.toThrow("declared 500")
       expect(cancelled).toBe(true)
+    })
+
+    test("awaits the declared content-length cancel before rejecting", async () => {
+      let cancelSettled = false
+      const stream = new ReadableStream({
+        cancel() {
+          return new Promise<void>((resolve) =>
+            setTimeout(() => {
+              cancelSettled = true
+              resolve()
+            }, 20),
+          )
+        },
+      })
+      const response = new Response(stream, { headers: { "content-length": "500" } })
+      await expect(readBoundedBytes(response, 100, (size) => `declared ${size}`)).rejects.toThrow("declared 500")
+      expect(cancelSettled).toBe(true)
+    })
+
+    test("throws BoundedStreamOverflowError on overflow so callers can classify retryability", async () => {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1, 2, 3, 4, 5, 6]))
+          controller.close()
+        },
+      })
+      let error: unknown
+      try {
+        await readBoundedBytes(new Response(stream), 5, () => "overflow")
+      } catch (err) {
+        error = err
+      }
+      expect(error).toBeInstanceOf(BoundedStreamOverflowError)
+      if (error instanceof Error) expect(error.message).toBe("overflow")
+
+      // The declared content-length path must classify identically: skill
+      // discovery maps only BoundedStreamOverflowError to its permanent
+      // retry class, so a plain Error here would silently re-enable retries.
+      const declared = new Response(new ReadableStream({ start: () => {} }), {
+        headers: { "content-length": "500" },
+      })
+      let declaredError: unknown
+      try {
+        await readBoundedBytes(declared, 100, (size) => `declared ${size}`)
+      } catch (err) {
+        declaredError = err
+      }
+      expect(declaredError).toBeInstanceOf(BoundedStreamOverflowError)
     })
   })
 

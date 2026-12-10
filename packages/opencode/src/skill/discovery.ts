@@ -4,7 +4,7 @@ import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { Global } from "@opencode-ai/core/global"
 import { strictlyContains } from "@opencode-ai/core/util/path-node"
 import * as Log from "@opencode-ai/core/util/log"
-import { guardedFetch } from "@/util/network"
+import { BoundedStreamOverflowError, FetchTargetError, guardedFetch, readBoundedBytes } from "@/util/network"
 
 const skillConcurrency = 4
 const fileConcurrency = 8
@@ -49,10 +49,13 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Path.Pat
       try {
         res = await guardedFetch(url, what)
       } catch (error) {
-        // SSRF/scheme/DNS rejections from the guard are permanent — never retry them.
-        throw new PermanentFetchError(
-          `fetch guard rejected ${what} from ${url}: ${error instanceof Error ? error.message : String(error)}`,
-        )
+        // Policy rejections from the guard (SSRF/scheme/private target) are
+        // permanent — never retry them. Transport failures (connection
+        // reset/refused) and DNS resolution failures stay retryable.
+        if (error instanceof FetchTargetError) {
+          throw new PermanentFetchError(`fetch guard rejected ${what} from ${url}: ${error.message}`)
+        }
+        throw error
       }
       if (!res.ok) {
         const err = `failed to fetch ${what} from ${url}: ${res.status}`
@@ -60,42 +63,19 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Path.Pat
         if (res.status === 408 || res.status === 429 || res.status >= 500) throw new Error(err)
         throw new PermanentFetchError(err)
       }
-      const length = res.headers.get("content-length")
-      if (length) {
-        const size = Number(length)
-        if (Number.isFinite(size) && size > maxBytes) {
-          throw new PermanentFetchError(
-            `Response size for ${what} from ${url} (${size} bytes) exceeds maximum allowed size of ${maxBytes} bytes`,
-          )
-        }
-      }
       if (!res.body) throw new PermanentFetchError(`missing response body for ${what} from ${url}`)
-      const reader = res.body.getReader()
-      const chunks: Uint8Array[] = []
-      let bytes = 0
       try {
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          bytes += value.byteLength
-          if (bytes > maxBytes) {
-            await reader.cancel()
-            throw new PermanentFetchError(
-              `Response size for ${what} from ${url} exceeds maximum allowed size of ${maxBytes} bytes`,
-            )
-          }
-          chunks.push(value)
-        }
-      } finally {
-        reader.releaseLock?.()
+        return await readBoundedBytes(res, maxBytes, (size) =>
+          size === undefined
+            ? `Response size for ${what} from ${url} exceeds maximum allowed size of ${maxBytes} bytes`
+            : `Response size for ${what} from ${url} (${size} bytes) exceeds maximum allowed size of ${maxBytes} bytes`,
+        )
+      } catch (error) {
+        // Overflow is permanent (the size will not shrink on retry); stream
+        // read failures stay retryable, matching the predicate in `retry`.
+        if (error instanceof BoundedStreamOverflowError) throw new PermanentFetchError(error.message)
+        throw error
       }
-      const out = new Uint8Array(bytes)
-      let offset = 0
-      for (const chunk of chunks) {
-        out.set(chunk, offset)
-        offset += chunk.byteLength
-      }
-      return out
     }
 
     const retry = <A, E>(effect: Effect.Effect<A, E>) =>
@@ -115,7 +95,15 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Path.Pat
     const download = Effect.fn("Discovery.download")(function* (url: string, dest: string) {
       if (yield* fs.exists(dest).pipe(Effect.orDie)) return true
 
-      return yield* retry(Effect.tryPromise(() => fetchBytes(url, "skill file", MAX_SKILL_BYTES))).pipe(
+      // tryPromise needs an explicit catch mapper: without one it wraps
+      // thrown errors in UnknownError, and the retry predicate's
+      // `instanceof PermanentFetchError` check would never match.
+      return yield* retry(
+        Effect.tryPromise({
+          try: () => fetchBytes(url, "skill file", MAX_SKILL_BYTES),
+          catch: (error) => (error instanceof Error ? error : new Error(String(error))),
+        }),
+      ).pipe(
         Effect.flatMap((body) => fs.writeWithDirs(dest, body)),
         Effect.as(true),
         Effect.catch((err) =>
@@ -135,15 +123,18 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Path.Pat
       log.info("fetching index", { url: index })
 
       const data = yield* retry(
-        Effect.tryPromise(async () => {
-          const body = await fetchBytes(index, "skill index", MAX_SKILL_BYTES)
-          try {
-            return Schema.decodeUnknownSync(Index)(JSON.parse(new TextDecoder().decode(body)))
-          } catch (error) {
-            throw new PermanentFetchError(
-              `invalid skill index at ${index}: ${error instanceof Error ? error.message : String(error)}`,
-            )
-          }
+        Effect.tryPromise({
+          try: async () => {
+            const body = await fetchBytes(index, "skill index", MAX_SKILL_BYTES)
+            try {
+              return Schema.decodeUnknownSync(Index)(JSON.parse(new TextDecoder().decode(body)))
+            } catch (error) {
+              throw new PermanentFetchError(
+                `invalid skill index at ${index}: ${error instanceof Error ? error.message : String(error)}`,
+              )
+            }
+          },
+          catch: (error) => (error instanceof Error ? error : new Error(String(error))),
         }),
       ).pipe(
         Effect.catch((err) =>
