@@ -15,29 +15,36 @@ type Trace = (phase: string) => Effect.Effect<void>
 export function runScenario(options: Options) {
   return (scenario: Scenario) => {
     if (scenario.kind === "todo") return Effect.succeed({ status: "skip", scenario } as Result)
-    const started = performance.now()
-    const lastPhase = { current: "start" }
-    const trace: Trace = (phase) =>
-      Effect.sync(() => {
-        lastPhase.current = phase
-        if (options.trace)
-          console.log(`[trace] ${scenario.name}: ${phase} (+${Math.round(performance.now() - started)}ms)`)
-      })
-    return runActive(options, scenario, trace).pipe(
-      Effect.timeoutOrElse({
-        duration: options.scenarioTimeout,
-        orElse: () =>
-          Effect.die(
-            new Error(
-              `scenario timed out after ${Duration.format(options.scenarioTimeout)} ` +
-                `(last phase: ${lastPhase.current}, elapsed ${Math.round(performance.now() - started)}ms)`,
+    // Suspend construction so `started`/`lastPhase` initialize when the
+    // effect runs, not when it is built (a reused or retried effect would
+    // otherwise report stale elapsed/phase in timeout diagnostics).
+    return Effect.suspend(() => {
+      const started = performance.now()
+      const lastPhase = { current: "start" }
+      const trace: Trace = (phase) =>
+        Effect.sync(() => {
+          lastPhase.current = phase
+          if (options.trace)
+            console.log(`[trace] ${scenario.name}: ${phase} (+${Math.round(performance.now() - started)}ms)`)
+        })
+      return runActive(options, scenario, trace).pipe(
+        Effect.timeoutOrElse({
+          duration: options.scenarioTimeout,
+          orElse: () =>
+            Effect.die(
+              new Error(
+                `scenario timed out after ${Duration.format(options.scenarioTimeout)} ` +
+                  `(last phase: ${lastPhase.current}, elapsed ${Math.round(performance.now() - started)}ms)`,
+                ),
             ),
-          ),
-      }),
-      Effect.as({ status: "pass", scenario } as Result),
-      Effect.catchCause((cause) => Effect.succeed({ status: "fail" as const, scenario, message: Cause.pretty(cause) })),
-      Effect.scoped,
-    )
+        }),
+        Effect.as({ status: "pass", scenario } as Result),
+        Effect.catchCause((cause) =>
+          Effect.succeed({ status: "fail" as const, scenario, message: Cause.pretty(cause) }),
+        ),
+        Effect.scoped,
+      )
+    })
   }
 }
 

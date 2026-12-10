@@ -19,4 +19,14 @@ describe("httpapi-exercise parseOptions", () => {
   test("rejects an invalid --scenario-timeout", () => {
     expect(() => parseOptions(["--scenario-timeout", "soon"])).toThrow("invalid --scenario-timeout soon")
   })
+
+  test("rejects zero and negative --scenario-timeout values", () => {
+    expect(() => parseOptions(["--scenario-timeout", "0 seconds"])).toThrow("invalid --scenario-timeout 0 seconds")
+    expect(() => parseOptions(["--scenario-timeout", "-5 seconds"])).toThrow("invalid --scenario-timeout -5 seconds")
+  })
+
+  test("rejects a trailing option without a value", () => {
+    expect(() => parseOptions(["--scenario-timeout"])).toThrow("--scenario-timeout requires a value")
+    expect(() => parseOptions(["--mode"])).toThrow("--mode requires a value")
+  })
 })

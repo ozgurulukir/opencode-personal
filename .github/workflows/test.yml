@@ -70,6 +70,10 @@ jobs:
 
       - name: Run HttpApi exerciser gates
         if: runner.os == 'Linux'
+        # Bounds the worst case of the 120s per-scenario timeout (#778)
+        # across ~38 scenarios x auth+effect modes; without this the only
+        # bound is GitHub's 360-minute job default.
+        timeout-minutes: 90
         working-directory: packages/opencode
         run: bun run test:httpapi
 
