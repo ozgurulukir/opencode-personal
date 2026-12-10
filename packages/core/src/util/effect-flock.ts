@@ -1,12 +1,13 @@
 import path from "path"
 import os from "os"
 import { randomUUID } from "crypto"
-import { Context, Effect, Function, Layer, Option, Schedule, Schema } from "effect"
+import { Context, Deferred, Effect, Function, Layer, Option, Schedule, Schema } from "effect"
 import type { FileSystem, Scope } from "effect"
 import type { PlatformError } from "effect/PlatformError"
 import { AppFileSystem } from "../filesystem"
 import { Global } from "../global"
 import { Hash } from "./hash"
+import { jitterLockDelay, lockWakeupGeneration, notifyLockWaiter, subscribeLockWakeup } from "./lock-wakeups"
 
 export namespace EffectFlock {
   // ---------------------------------------------------------------------------
@@ -45,11 +46,11 @@ export namespace EffectFlock {
   const MAX_DELAY_MS = 1_000
   const HEARTBEAT_MS = Math.max(100, Math.floor(STALE_MS / 3))
 
-  const retrySchedule = Schedule.exponential(BASE_DELAY_MS, 1.5).pipe(
-    Schedule.either(Schedule.spaced(MAX_DELAY_MS)),
-    Schedule.jittered,
-    Schedule.while((meta) => meta.elapsed < TIMEOUT_MS),
-  )
+  // Contended acquires poll with exponential backoff (20ms base, 1.5x growth,
+  // 1000ms cap, ±20% jitter applied after the cap — the same timings the
+  // previous Schedule.jittered retry used) but also park on the shared
+  // wakeup registry, so a release by either lock implementation wakes the
+  // next attempt immediately. See ./lock-wakeups.
 
   // ---------------------------------------------------------------------------
   // Lock metadata schema
@@ -129,6 +130,7 @@ export namespace EffectFlock {
           Effect.catch(() =>
             Effect.gen(function* () {
               yield* forceRemove(lockDir)
+              notifyLockWaiter(lockDir)
               return yield* new LockCompromisedError({ detail })
             }),
           ),
@@ -196,6 +198,7 @@ export namespace EffectFlock {
             const recreated = yield* Effect.gen(function* () {
               if (!(yield* isStale(lockDir, heartbeatPath, metaPath))) return false
               yield* forceRemove(lockDir)
+              notifyLockWaiter(lockDir)
               return yield* atomicMkdir(lockDir)
             }).pipe(Effect.ensuring(forceRemove(breakerPath)))
 
@@ -217,14 +220,71 @@ export namespace EffectFlock {
 
       // -- retry wrapper (preserves Handle type) --
 
+      // Sleeps until the next backoff tick or a release wakeup.
+      // `seenGeneration` closes the lost-wakeup window between the failed
+      // attempt and this wait. The ensuring cleanup unsubscribes on every
+      // settle path so an interrupted or timed-out waiter never consumes a
+      // later wakeup. (Acquisition runs uninterruptible under
+      // Effect.acquireRelease, so interruption is deferred until the loop
+      // settles either way.)
+      const sleepForWakeup = (lockfile: string, ms: number, seenGeneration: number) =>
+        Effect.gen(function* () {
+          const deferred = yield* Deferred.make<"woken" | "timer">()
+          const unsubscribe = subscribeLockWakeup(
+            lockfile,
+            () => {
+              Deferred.doneUnsafe(deferred, Effect.succeed("woken" as const))
+            },
+            seenGeneration,
+          )
+          // The ensuring cleanup wraps timer creation as well as the await,
+          // so a throw between subscribing and awaiting cannot leak a
+          // queued waiter that would later consume a wakeup.
+          return yield* Effect.gen(function* () {
+            const timer = setTimeout(() => {
+              // Unsubscribe synchronously, before completing the deferred: if
+              // a release lands between the timer firing and the ensuring
+              // cleanup running, it must not be consumed by this already
+              // settled waiter.
+              unsubscribe()
+              Deferred.doneUnsafe(deferred, Effect.succeed("timer" as const))
+            }, ms)
+            return yield* Deferred.await(deferred).pipe(
+              Effect.ensuring(Effect.sync(() => clearTimeout(timer))),
+            )
+          }).pipe(Effect.ensuring(Effect.sync(() => unsubscribe())))
+        })
+
       const acquireHandle = (lockfile: string, key: string): Effect.Effect<Handle, LockError> =>
-        tryAcquireLockDir(lockfile, key).pipe(
-          Effect.retry({
-            while: (err) => err._tag === "NotAcquired",
-            schedule: retrySchedule,
-          }),
-          Effect.catchTag("NotAcquired", () => Effect.fail(new LockTimeoutError({ key }))),
-        )
+        Effect.gen(function* () {
+          const start = performance.now()
+          let delay = BASE_DELAY_MS
+          // Reason the last sleep ended. Acquisition is uninterruptible, so
+          // there is no abort-after-wake path — but a timeout or defect exit
+          // after a wakeup still hands the wakeup to the next waiter instead
+          // of leaving it asleep while the lock sits free (spurious wakes
+          // are harmless: the atomic mkdir arbitrates).
+          let lastReason: "woken" | "timer" | undefined
+          while (true) {
+            const seenGeneration = lockWakeupGeneration(lockfile)
+            const handle = yield* tryAcquireLockDir(lockfile, key).pipe(
+              Effect.catchTag("NotAcquired", () => Effect.succeed(undefined)),
+              Effect.onError(() =>
+                Effect.sync(() => {
+                  if (lastReason === "woken") notifyLockWaiter(lockfile)
+                }),
+              ),
+            )
+            if (handle) return handle
+            if (performance.now() - start >= TIMEOUT_MS) {
+              if (lastReason === "woken") notifyLockWaiter(lockfile)
+              return yield* new LockTimeoutError({ key })
+            }
+            const reason = yield* sleepForWakeup(lockfile, jitterLockDelay(delay, 0.2), seenGeneration)
+            lastReason = reason
+            delay = reason === "woken" ? BASE_DELAY_MS : Math.min(MAX_DELAY_MS, Math.floor(delay * 1.5))
+          }
+        })
 
       // -- release --
 
@@ -245,6 +305,7 @@ export namespace EffectFlock {
           if (parsed.token !== handle.token) return yield* Effect.die(new ReleaseError({ detail: "token mismatch" }))
 
           yield* forceRemove(handle.lockDir)
+          notifyLockWaiter(handle.lockDir)
         })
 
       // -- build service --
