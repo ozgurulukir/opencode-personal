@@ -158,7 +158,7 @@
     "ulid": "catalog:",
     "venice-ai-sdk-provider": "2.1.1",
     "vscode-jsonrpc": "8.2.1",
-    "web-tree-sitter": "0.26.12",
+    "web-tree-sitter": "0.27.2",
     "which": "6.0.1",
     "xdg-basedir": "5.1.0",
     "yargs": "18.2.0",
