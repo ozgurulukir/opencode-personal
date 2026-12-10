@@ -289,6 +289,20 @@ export interface FetchTarget {
 }
 
 /**
+ * A target rejected by fetch policy (bad scheme, private/internal address).
+ * Callers that classify retryability can treat this as permanent while
+ * leaving transport and DNS-resolution failures retryable. DNS lookup
+ * failures deliberately stay plain Errors: a resolver hiccup may succeed
+ * on retry, unlike a policy rejection which never will.
+ */
+export class FetchTargetError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "FetchTargetError"
+  }
+}
+
+/**
  * Validates one fetch target and returns what to fetch:
  * - scheme must be http/https (https-only unless `allowHttp`, which also
  *   requires loopback + allowLocalhost semantics to stay strict elsewhere)
@@ -310,15 +324,15 @@ export async function validateFetchTarget(
   try {
     parsed = new URL(rawUrl)
   } catch {
-    throw new Error(`invalid ${what}: ${rawUrl}`)
+    throw new FetchTargetError(`invalid ${what}: ${rawUrl}`)
   }
 
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    throw new Error(`${what} must use http:// or https://: ${rawUrl}`)
+    throw new FetchTargetError(`${what} must use http:// or https://: ${rawUrl}`)
   }
   const loopback = isLoopbackHostname(parsed.hostname)
   if (parsed.protocol === "http:" && !(options?.allowHttp || (options?.allowLocalhost && loopback))) {
-    throw new Error(`${what} must use https://: ${rawUrl}`)
+    throw new FetchTargetError(`${what} must use https://: ${rawUrl}`)
   }
 
   const bareHost = normalizeHostname(parsed.hostname)
@@ -328,7 +342,7 @@ export async function validateFetchTarget(
   // hostnames (including "localhost") are judged by what DNS resolves them to.
   const isLiteralIP = isLiteralIPHost(bareHost)
   if (isLiteralIP && !allowPrivate && isPrivateIP(bareHost)) {
-    throw new Error(`Refusing to fetch ${what} from private/internal network target (${bareHost}): ${rawUrl}`)
+    throw new FetchTargetError(`Refusing to fetch ${what} from private/internal network target (${bareHost}): ${rawUrl}`)
   }
 
   let address: string | undefined
@@ -346,7 +360,7 @@ export async function validateFetchTarget(
     }
     for (const record of addresses) {
       if (!allowPrivate && isPrivateIP(record.address)) {
-        throw new Error(`Refusing to fetch ${what} from private/internal network target (${record.address}): ${rawUrl}`)
+        throw new FetchTargetError(`Refusing to fetch ${what} from private/internal network target (${record.address}): ${rawUrl}`)
       }
     }
     address = addresses[0]?.address

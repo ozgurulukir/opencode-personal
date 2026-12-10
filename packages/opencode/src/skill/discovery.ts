@@ -4,7 +4,7 @@ import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { Global } from "@opencode-ai/core/global"
 import { strictlyContains } from "@opencode-ai/core/util/path-node"
 import * as Log from "@opencode-ai/core/util/log"
-import { BoundedStreamOverflowError, guardedFetch, readBoundedBytes } from "@/util/network"
+import { BoundedStreamOverflowError, FetchTargetError, guardedFetch, readBoundedBytes } from "@/util/network"
 
 const skillConcurrency = 4
 const fileConcurrency = 8
@@ -49,10 +49,13 @@ export const layer: Layer.Layer<Service, never, AppFileSystem.Service | Path.Pat
       try {
         res = await guardedFetch(url, what)
       } catch (error) {
-        // SSRF/scheme/DNS rejections from the guard are permanent — never retry them.
-        throw new PermanentFetchError(
-          `fetch guard rejected ${what} from ${url}: ${error instanceof Error ? error.message : String(error)}`,
-        )
+        // Policy rejections from the guard (SSRF/scheme/private target) are
+        // permanent — never retry them. Transport failures (connection
+        // reset/refused) and DNS resolution failures stay retryable.
+        if (error instanceof FetchTargetError) {
+          throw new PermanentFetchError(`fetch guard rejected ${what} from ${url}: ${error.message}`)
+        }
+        throw error
       }
       if (!res.ok) {
         const err = `failed to fetch ${what} from ${url}: ${res.status}`

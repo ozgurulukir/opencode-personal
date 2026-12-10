@@ -268,7 +268,7 @@ describe("skill.discovery.pull security", () => {
     }),
   )
 
-  it.live("does not retry fetch-stage failures rejected by the guard wrap", () =>
+  it.live("retries fetch-stage transport failures", () =>
     Effect.gen(function* () {
       let hits = 0
       const originalFetch = globalThis.fetch
@@ -289,10 +289,34 @@ describe("skill.discovery.pull security", () => {
       const dirs = yield* discovery.pull(SKILL_BASE)
 
       expect(dirs).toEqual([])
-      // fetchBytes wraps every guardedFetch failure as permanent (the guard
-      // rejection class), so a fetch-stage failure gets exactly one attempt.
-      // Mid-stream failures after a successful fetch still retry (above).
-      expect(hits).toBe(1)
+      // A transport failure from fetch() itself is transient: only guard
+      // policy rejections (FetchTargetError) are permanent, so this retries
+      // (initial attempt + 2 retries), like mid-stream failures above.
+      expect(hits).toBe(3)
+    }),
+  )
+
+  it.live("does not retry guard policy rejections", () =>
+    Effect.gen(function* () {
+      let hits = 0
+      const originalFetch = globalThis.fetch
+      globalThis.fetch = (async () => {
+        hits++
+        throw new TypeError("fetch must not be called")
+      }) as unknown as typeof fetch
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          globalThis.fetch = originalFetch
+        }),
+      )
+
+      const discovery = yield* Discovery.Service
+      // Literal private IP: validateFetchTarget rejects before any fetch,
+      // and the rejection is permanent, so pull returns without fetching.
+      const dirs = yield* discovery.pull("https://10.0.0.1/skills")
+
+      expect(dirs).toEqual([])
+      expect(hits).toBe(0)
     }),
   )
 })
