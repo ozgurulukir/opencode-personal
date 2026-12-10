@@ -10,7 +10,7 @@
   "devDependencies": {
     "@octokit/webhooks-types": "7.6.1",
     "@types/bun": "1.4.2",
-    "@typescript/native-preview": "7.0.0-dev.20251207.1"
+    "@typescript/native-preview": "7.0.0-dev.20260707.2"
   },
   "peerDependencies": {
     "typescript": "^5"
