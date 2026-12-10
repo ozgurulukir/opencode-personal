@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
-// github/ is a standalone action outside the bun workspace and cannot import
-// from packages/, so SAFE_ATTACHMENT_REGEX is intentionally duplicated between
-// the workspace CLI and the action. This check fails when the two definitions
-// drift — a one-sided update would create divergent SSRF/attachment validation.
+// github/ is a standalone action directory (cannot import from packages/ at
+// runtime in a consumer checkout), so SAFE_ATTACHMENT_REGEX is intentionally
+// duplicated between the workspace CLI and the action. This check fails when
+// the two definitions drift — a one-sided update would create divergent
+// SSRF/attachment validation.
 import fs from "node:fs"
 import path from "path"
 
