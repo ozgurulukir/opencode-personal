@@ -2,9 +2,9 @@ import { marked } from "marked"
 import markedKatex from "marked-katex-extension"
 import markedShiki from "marked-shiki"
 import katex from "katex"
-import { bundledLanguages, type BundledLanguage } from "shiki"
+import { bundledLanguages, type BundledLanguage, type ThemeRegistration } from "shiki"
 import { createSimpleContext } from "./helper"
-import { getSharedHighlighter, registerCustomTheme, ThemeRegistrationResolved } from "@pierre/diffs"
+import { getSharedHighlighter, registerCustomTheme } from "@pierre/diffs"
 
 registerCustomTheme("OpenCode", () => {
   return Promise.resolve({
@@ -373,7 +373,7 @@ registerCustomTheme("OpenCode", () => {
       "variable.constant": "var(--syntax-constant)",
       "variable.defaultLibrary": "var(--syntax-unknown)",
     },
-  } as unknown as ThemeRegistrationResolved)
+  } as unknown as ThemeRegistration)
 })
 
 function renderMathInText(text: string): string {
@@ -458,15 +458,18 @@ async function highlightCodeBlocks(html: string): Promise<string> {
     if (!(language in bundledLanguages)) {
       language = "text"
     }
-    if (!highlighter.getLoadedLanguages().includes(language)) {
-      await highlighter.loadLanguage(language as BundledLanguage)
+    if (!highlighter.hasLoadedLanguages([language])) {
+      await highlighter.loadLanguages([language as BundledLanguage])
     }
 
-    const highlighted = highlighter.codeToHtml(code, {
-      lang: language,
-      theme: "OpenCode",
-      tabindex: false,
-    })
+    // @pierre/diffs 1.7 codeToHtml always emits tabindex="0" on the <pre>;
+    // strip it to preserve the previous tabindex:false rendering.
+    const highlighted = highlighter
+      .codeToHtml(code, {
+        lang: language,
+        theme: "OpenCode",
+      })
+      .replace(' tabindex="0"', "")
     result = result.replace(fullMatch, () => highlighted)
   }
 
@@ -501,14 +504,17 @@ export const { use: useMarked, provider: MarkedProvider } = createSimpleContext(
           if (!(lang in bundledLanguages)) {
             lang = "text"
           }
-          if (!highlighter.getLoadedLanguages().includes(lang)) {
-            await highlighter.loadLanguage(lang as BundledLanguage)
+          if (!highlighter.hasLoadedLanguages([lang])) {
+            await highlighter.loadLanguages([lang as BundledLanguage])
           }
-          return highlighter.codeToHtml(code, {
-            lang: lang || "text",
-            theme: "OpenCode",
-            tabindex: false,
-          })
+          // @pierre/diffs 1.7 codeToHtml always emits tabindex="0" on the
+          // <pre>; strip it to preserve the previous tabindex:false rendering.
+          return highlighter
+            .codeToHtml(code, {
+              lang: lang || "text",
+              theme: "OpenCode",
+            })
+            .replace(' tabindex="0"', "")
         },
       }),
     )
