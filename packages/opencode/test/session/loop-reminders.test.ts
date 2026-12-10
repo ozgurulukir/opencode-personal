@@ -9,7 +9,7 @@ import { insertReminders, type RemindersDeps } from "../../src/session/loop/remi
 import type { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, SessionID } from "../../src/session/schema"
 import { provideTmpdirInstance } from "../fixture/fixture"
-import { agentInfo, loopMessages } from "../fixture/loop"
+import { namedAgent, loopMessages } from "../fixture/loop"
 import { testEffect } from "../lib/effect"
 import PROMPT_PLAN from "../../src/session/prompt/plan.txt"
 import BUILD_SWITCH from "../../src/session/prompt/build-switch.txt"
@@ -63,7 +63,7 @@ describe("session.loop.reminders (insertReminders)", () => {
         const messages = [assistantMessage({ agent: "build" })]
         const result = yield* insertReminders(deps, {
           messages,
-          agent: agentInfo("build"),
+          agent: namedAgent("build"),
           session: sessionInfo("plain"),
         })
         expect(result).toBe(messages)
@@ -77,7 +77,7 @@ describe("session.loop.reminders (insertReminders)", () => {
         const messages = [userMessage([textPart(MessageID.ascending(), "hi")])]
         const result = yield* insertReminders(deps, {
           messages,
-          agent: agentInfo("build"),
+          agent: namedAgent("build"),
           session: sessionInfo("plain"),
         })
         expect(result).toBe(messages)
@@ -92,7 +92,7 @@ describe("session.loop.reminders (insertReminders)", () => {
         const user = userMessage([textPart(MessageID.ascending(), "hi")])
         const result = yield* insertReminders(deps, {
           messages: [user],
-          agent: agentInfo("plan"),
+          agent: namedAgent("plan"),
           session: sessionInfo("plain"),
         })
         expect(result).toHaveLength(1)
@@ -114,7 +114,7 @@ describe("session.loop.reminders (insertReminders)", () => {
         const user = userMessage([textPart(MessageID.ascending(), "go")])
         const result = yield* insertReminders(deps, {
           messages: [user, assistantMessage({ agent: "plan" })],
-          agent: agentInfo("build"),
+          agent: namedAgent("build"),
           session: sessionInfo("plain"),
         })
         expect(result).toHaveLength(2)
@@ -135,7 +135,7 @@ describe("session.loop.reminders (insertReminders)", () => {
         const tail = assistantMessage({ agent: "build" })
         const result = yield* insertReminders(deps, {
           messages: [first, second, tail],
-          agent: agentInfo("plan"),
+          agent: namedAgent("plan"),
           session: sessionInfo("plain"),
         })
         expect(result).toHaveLength(3)
@@ -155,7 +155,7 @@ describe("session.loop.reminders (insertReminders)", () => {
           const messages = [userMessage([textPart(MessageID.ascending(), "go")]), assistantMessage({ agent: "plan" })]
           const result = yield* insertReminders(deps, {
             messages,
-            agent: agentInfo("build"),
+            agent: namedAgent("build"),
             session: sessionInfo("switch-no-file"),
           })
           expect(result).toBe(messages)
@@ -172,7 +172,7 @@ describe("session.loop.reminders (insertReminders)", () => {
           const session = sessionInfo("switch-with-file")
           const result = yield* insertReminders(deps, {
             messages: [userMessage([textPart(MessageID.ascending(), "go")]), assistantMessage({ agent: "plan" })],
-            agent: agentInfo("build"),
+            agent: namedAgent("build"),
             session,
           })
           const plan = Session.plan(session, yield* InstanceState.context)
@@ -196,7 +196,7 @@ describe("session.loop.reminders (insertReminders)", () => {
           const messages = [userMessage([textPart(MessageID.ascending(), "keep planning")]), assistantMessage({ agent: "plan" })]
           const result = yield* insertReminders(deps, {
             messages,
-            agent: agentInfo("plan"),
+            agent: namedAgent("plan"),
             session: sessionInfo("plan-stay"),
           })
           expect(result).toBe(messages)
@@ -214,7 +214,7 @@ describe("session.loop.reminders (insertReminders)", () => {
           const messages = [userMessage([textPart(MessageID.ascending(), "hi")])]
           const result = yield* insertReminders(deps, {
             messages,
-            agent: agentInfo("build"),
+            agent: namedAgent("build"),
             session: sessionInfo("build-no-plan"),
           })
           expect(result).toBe(messages)
@@ -231,7 +231,7 @@ describe("session.loop.reminders (insertReminders)", () => {
           const session = sessionInfo("plan-new-file")
           const result = yield* insertReminders(deps, {
             messages: [userMessage([textPart(MessageID.ascending(), "start planning")])],
-            agent: agentInfo("plan"),
+            agent: namedAgent("plan"),
             session,
           })
           const plan = Session.plan(session, yield* InstanceState.context)
@@ -255,7 +255,7 @@ describe("session.loop.reminders (insertReminders)", () => {
           const session = sessionInfo("plan-existing-file")
           yield* insertReminders(deps, {
             messages: [userMessage([textPart(MessageID.ascending(), "start planning")])],
-            agent: agentInfo("plan"),
+            agent: namedAgent("plan"),
             session,
           })
           const plan = Session.plan(session, yield* InstanceState.context)
@@ -275,7 +275,7 @@ describe("session.loop.reminders (insertReminders)", () => {
           const { deps } = setup({ exists: false, ensureDir: Effect.fail(new Error("EACCES")) })
           const exit = yield* insertReminders(deps, {
             messages: [userMessage([textPart(MessageID.ascending(), "start planning")])],
-            agent: agentInfo("plan"),
+            agent: namedAgent("plan"),
             session: sessionInfo("plan-error"),
           }).pipe(Effect.exit)
           expect(Exit.isFailure(exit)).toBe(true)

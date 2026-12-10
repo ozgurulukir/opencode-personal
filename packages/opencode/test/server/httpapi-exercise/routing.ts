@@ -49,7 +49,11 @@ export function parseOptions(args: string[]): Options {
     stopAt: option(args, "--stop-at"),
     failOnMissing: args.includes("--fail-on-missing"),
     failOnSkip: args.includes("--fail-on-skip"),
-    scenarioTimeout: parseScenarioTimeout(option(args, "--scenario-timeout") ?? "30 seconds"),
+    // Legitimate effect-mode scenarios measure 23-29s in isolation (first
+    // backend layer build plus per-directory service materialization), so
+    // the previous 30s default left <7s headroom and flaked under load
+    // (#778). 120s still bounds a genuinely hung scenario.
+    scenarioTimeout: parseScenarioTimeout(option(args, "--scenario-timeout") ?? "120 seconds"),
     progress: args.includes("--progress"),
     trace: args.includes("--trace"),
   }
@@ -82,7 +86,9 @@ function matchesName(value: string, scenario: Scenario) {
 function option(args: string[], name: string) {
   const index = args.indexOf(name)
   if (index === -1) return undefined
-  return args[index + 1]
+  const value = args[index + 1]
+  if (value === undefined) throw new Error(`${name} requires a value`)
+  return value
 }
 
 function parseScenarioTimeout(input: string) {
@@ -92,5 +98,11 @@ function parseScenarioTimeout(input: string) {
 
 function isScenarioTimeout(input: string): input is ScenarioTimeout {
   const [amount, unit, extra] = input.trim().split(/\s+/)
-  return extra === undefined && amount !== undefined && Number.isFinite(Number(amount)) && durationUnits.has(unit ?? "")
+  return (
+    extra === undefined &&
+    amount !== undefined &&
+    Number.isFinite(Number(amount)) &&
+    Number(amount) > 0 &&
+    durationUnits.has(unit ?? "")
+  )
 }
