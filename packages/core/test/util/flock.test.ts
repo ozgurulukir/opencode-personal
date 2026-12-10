@@ -492,6 +492,54 @@ describe("util.flock", () => {
     expect(performance.now() - released).toBeLessThan(1_000)
   })
 
+  test("hands the wakeup to the next waiter when a waiter aborts after a release during onWait", async () => {
+    await using tmp = await tmpdir()
+    const dir = path.join(tmp.path, "locks")
+    const key = "flock:abort-after-release"
+
+    const holder = await Flock.acquire(key, { dir, timeoutMs: 5_000 })
+    const controller = new AbortController()
+    let signalEntered!: () => void
+    const entered = new Promise<void>((resolve) => {
+      signalEntered = resolve
+    })
+    let openGate!: () => void
+    const gate = new Promise<void>((resolve) => {
+      openGate = resolve
+    })
+    // Long poll delays: only the wakeup path can resolve the healthy waiter
+    // promptly. The abortable waiter is parked inside onWait when the
+    // release lands; aborting it there must pass the wakeup on instead of
+    // consuming it.
+    const abortedWaiter = Flock.withLock(key, async () => {}, {
+      dir,
+      signal: controller.signal,
+      timeoutMs: 5_000,
+      baseDelayMs: 60_000,
+      maxDelayMs: 60_000,
+      onWait: async () => {
+        signalEntered()
+        await gate
+      },
+    })
+    const healthyWaiter = Flock.withLock(key, async () => "ok", {
+      dir,
+      timeoutMs: 5_000,
+      baseDelayMs: 60_000,
+      maxDelayMs: 60_000,
+    })
+
+    await entered
+    await holder.release()
+    controller.abort(new Error("cancelled after release"))
+    const released = performance.now()
+    openGate()
+
+    await expect(abortedWaiter).rejects.toThrow("cancelled after release")
+    expect(await healthyWaiter).toBe("ok")
+    expect(performance.now() - released).toBeLessThan(1_000)
+  }, 10_000)
+
   test("wakes a waiter when the release lands during onWait", async () => {
     await using tmp = await tmpdir()
     const dir = path.join(tmp.path, "locks")

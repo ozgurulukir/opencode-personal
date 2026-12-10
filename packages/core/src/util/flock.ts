@@ -3,7 +3,7 @@ import os from "os"
 import { randomBytes, randomUUID } from "crypto"
 import { mkdir, readFile, rm, stat, utimes, writeFile } from "fs/promises"
 import { Hash } from "./hash"
-import { lockWakeupGeneration, notifyLockWaiter, subscribeLockWakeup } from "./lock-wakeups"
+import { jitterLockDelay, lockWakeupGeneration, notifyLockWaiter, subscribeLockWakeup } from "./lock-wakeups"
 import { Effect } from "effect"
 
 export type FlockGlobal = {
@@ -119,12 +119,6 @@ export namespace Flock {
     })
   }
 
-  function jitter(ms: number) {
-    const j = Math.floor(ms * 0.3)
-    const d = Math.floor(Math.random() * (2 * j + 1)) - j
-    return Math.max(0, ms + d)
-  }
-
   function mono() {
     return performance.now()
   }
@@ -207,6 +201,10 @@ export namespace Flock {
         }
 
         await rm(lockDir, { recursive: true, force: true })
+        // The stale dir is gone (we are about to recreate it, but a waiter
+        // woken now just fails its mkdir and re-parks — harmless, and if the
+        // recreate loses a race the wakeup still lands with the next waiter).
+        notifyLockWaiter(lockDir)
 
         try {
           await mkdir(lockDir, { mode: 0o700 })
@@ -231,11 +229,13 @@ export namespace Flock {
 
     await writeFile(heartbeatPath, "", { flag: "wx" }).catch(async () => {
       await rm(lockDir, { recursive: true, force: true })
+      notifyLockWaiter(lockDir)
       throw new Error("Lock acquired but heartbeat already existed (possible compromise).")
     })
 
     await writeFile(metaPath, JSON.stringify(meta, null, 2), { flag: "wx" }).catch(async () => {
       await rm(lockDir, { recursive: true, force: true })
+      notifyLockWaiter(lockDir)
       throw new Error("Lock acquired but meta.json already existed (possible compromise).")
     })
 
@@ -305,6 +305,11 @@ export namespace Flock {
     // to the next waiter instead of letting it sleep until its timer fires
     // while the lock sits free.
     let wakePending = false
+    // Reason the last sleep ended; unlike wakePending this survives the
+    // acquire attempt, so a timeout exit after a wakeup can hand the
+    // wakeup on to the next waiter (spurious wakes are harmless: the
+    // atomic mkdir arbitrates).
+    let lastReason: "timer" | "woken" = "timer"
 
     while (true) {
       if (input.signal?.aborted) {
@@ -324,11 +329,12 @@ export namespace Flock {
 
       const now = mono()
       if (now > stop) {
+        if (lastReason === "woken") notifyLockWaiter(lockDir)
         throw new Error(`Timed out waiting for lock: ${input.key}`)
       }
 
       attempt += 1
-      const ms = jitter(delay)
+      const ms = jitterLockDelay(delay, 0.3)
       await input.onWait?.({
         key: input.key,
         attempt,
@@ -343,6 +349,7 @@ export namespace Flock {
         throw err
       })
       wakePending = reason === "woken"
+      lastReason = reason
       delay = reason === "woken" ? opts.baseDelayMs : Math.min(opts.maxDelayMs, Math.floor(delay * 1.5))
     }
   }

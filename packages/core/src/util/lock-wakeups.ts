@@ -41,6 +41,18 @@ export function lockWakeupKey(lockDir: string): string {
   }
 }
 
+/**
+ * Backoff jitter shared by both lock implementations: `ms` varied by up to
+ * `factor` in either direction, never below zero. `./flock` uses 0.3;
+ * `./effect-flock` uses 0.2 to preserve its pre-wakeup `Schedule.jittered`
+ * timings (applied after the delay cap, as before).
+ */
+export function jitterLockDelay(ms: number, factor: number): number {
+  const spread = Math.floor(ms * factor)
+  const delta = Math.floor(Math.random() * (2 * spread + 1)) - spread
+  return Math.max(0, ms + delta)
+}
+
 export function lockWakeupGeneration(lockDir: string): number {
   return generations.get(lockWakeupKey(lockDir)) ?? 0
 }
