@@ -4,12 +4,51 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # github/ is a Bun workspace member (resolved from the root lockfile), so
+    # it needs no separate Dependabot ecosystem; a `/github` entry would
+    # propose npm bumps for its concrete pins instead of the workspace catalog.
+    #
+    # Cap concurrent version PRs: every bun PR rewrites the shared root
+    # bun.lock, so an unbounded weekly batch guarantees lockfile conflicts
+    # (and Dependabot auto-rebases can land empty — see #795/#797/#798/#799,
+    # whose trees still pinned the old version). Groups below further reduce
+    # same-package PR counts by bundling families into one PR.
+    open-pull-requests-limit: 5
     allow:
       - dependency-name: "*"
         update-types: ["version-update:semver-patch", "version-update:semver-minor"]
-  # github/ is a Bun workspace member (resolved from the root lockfile), so
-  # it needs no separate Dependabot ecosystem; a `/github` entry would
-  # propose npm bumps for its concrete pins instead of the workspace catalog.
+    ignore:
+      # @opencode-ai/sdk is vendored in-repo (packages/sdk/js, workspace:*);
+      # Dependabot must never propose the npm-published upstream SDK for it
+      # (#786 proposed 1.14.48 → 1.19.6 from npm while the fork generated its
+      # own client). The workspace version is bumped by regenerating the SDK.
+      - dependency-name: "@opencode-ai/sdk"
+    groups:
+      # Families that share a lockfile subtree and release together. One PR
+      # per family instead of one conflicting PR per package. `@babel/*` has
+      # no direct pin in any manifest (pure transitive), so ungrouped it
+      # produced one empty PR per package (#795/#798/#799).
+      babel:
+        patterns:
+          - "@babel/*"
+        update-types: ["minor", "patch"]
+      aws-sdk:
+        patterns:
+          - "@aws-sdk/*"
+        update-types: ["minor", "patch"]
+      octokit:
+        patterns:
+          - "@octokit/*"
+        update-types: ["minor", "patch"]
+      types:
+        patterns:
+          - "@types/*"
+        update-types: ["minor", "patch"]
+      typescript-tooling:
+        patterns:
+          - "@typescript/*"
+          - "typescript"
+        update-types: ["minor", "patch"]
   - package-ecosystem: "cargo"
     directory: "/packages/diff-wasm"
     schedule:
