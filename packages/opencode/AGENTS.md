@@ -373,7 +373,7 @@ The in-workspace GitHub command uses that facade to start the prompt but listens
 to `SessionEvent.*.Sync` for tool and text output. `share/share-next.ts` also
 listens to V2 lifecycle events; its compatibility read is intentional because
 the external share API still receives V1-shaped message/part payloads. The
-standalone `github/` action is outside this workspace and remains on the
+`github/` action (workspace member, vendored SDK) remains on the
 legacy-compatible `client.session.*` HTTP group until the deferred deletion
 pass.
 

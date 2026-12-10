@@ -65,8 +65,8 @@ jobs:
         run: bun test
 
   consistency:
-    # Cheap structural checks that need no full install. github/ is a
-    # standalone action outside the workspace, so SAFE_ATTACHMENT_REGEX is
+    # Cheap structural checks that need no full install. github/ cannot
+    # import from packages/ (standalone action), so SAFE_ATTACHMENT_REGEX is
     # intentionally duplicated between the CLI and the action — this guard
     # fails when the two copies drift.
     runs-on: ubuntu-latest
@@ -76,15 +76,14 @@ jobs:
       - run: bun script/check-github-action.ts
 
   github-action:
-    # github/ is a standalone action outside the bun workspace, so the root
-    # typecheck never sees it. Typecheck it here to catch regressions like the
-    # undeclared isScheduleEvent reference.
+    # github/ is a workspace member, but keep this dedicated job so a failure
+    # in the action's typecheck is attributed here rather than buried in the
+    # root turbo typecheck. Installs from the root lockfile (single lockfile).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - name: Install dependencies
-        working-directory: github
         run: bun install --frozen-lockfile
       - name: Typecheck
         working-directory: github

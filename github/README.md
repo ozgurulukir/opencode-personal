@@ -107,9 +107,9 @@ This is an early release. If you encounter issues or have feedback, please creat
 
 ## Development
 
-This directory is outside the Bun workspace: its dependencies are vendored as
-concrete versions in `package.json`. Run `bun install` here once before
-running `index.ts` locally.
+This directory is a Bun workspace member: its `@opencode-ai/sdk` dependency
+resolves to the vendored `packages/sdk/js` client in this repo. Run
+`bun install` at the repo root once before running `index.ts` locally.
 
 To test locally:
 
