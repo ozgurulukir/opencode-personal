@@ -36,9 +36,15 @@ type ZipEntrySpec = {
   localMethod?: number
   /** Raw bytes stored after the local header, overriding the `method` compression. */
   localData?: Buffer
+  /** Local-header compressed size override (parser-differential tests). */
+  localCompSize?: number
+  /** Local-header uncompressed size override (parser-differential tests). */
+  localUncompSize?: number
+  /** Local-header CRC override (parser-differential tests). */
+  localCrc?: number
 }
 
-function storedZip(entries: ZipEntrySpec[], options?: { zip64?: boolean }): Buffer {
+function storedZip(entries: ZipEntrySpec[], options?: { zip64?: boolean; entryCount?: number }): Buffer {
   const locals: Buffer[] = []
   const centrals: Buffer[] = []
   let offset = 0
@@ -65,9 +71,9 @@ function storedZip(entries: ZipEntrySpec[], options?: { zip64?: boolean }): Buff
     local.writeUInt16LE(entry.zip64Entry ? 45 : 20, 4) // version needed
     local.writeUInt16LE(entry.flags ?? 0, 6) // flags
     local.writeUInt16LE(entry.localMethod ?? method, 8)
-    local.writeUInt32LE(crc, 14)
-    local.writeUInt32LE(entry.zip64Entry ? 0xffffffff : data.length, 18)
-    local.writeUInt32LE(entry.zip64Entry ? 0xffffffff : raw.length, 22)
+    local.writeUInt32LE(entry.localCrc ?? crc, 14)
+    local.writeUInt32LE(entry.localCompSize ?? (entry.zip64Entry ? 0xffffffff : data.length), 18)
+    local.writeUInt32LE(entry.localUncompSize ?? (entry.zip64Entry ? 0xffffffff : raw.length), 22)
     local.writeUInt16LE(name.length, 26)
     local.writeUInt16LE(localExtra.length, 28)
 
@@ -116,8 +122,8 @@ function storedZip(entries: ZipEntrySpec[], options?: { zip64?: boolean }): Buff
 
   const eocd = Buffer.alloc(22)
   eocd.writeUInt32LE(0x06054b50, 0)
-  eocd.writeUInt16LE(entries.length, 8)
-  eocd.writeUInt16LE(entries.length, 10)
+  eocd.writeUInt16LE(options?.entryCount ?? entries.length, 8)
+  eocd.writeUInt16LE(options?.entryCount ?? entries.length, 10)
   eocd.writeUInt32LE(centralDirectory.length, 12)
   eocd.writeUInt32LE(offset, 16)
   return Buffer.concat([...locals, centralDirectory, eocd])
@@ -353,6 +359,74 @@ describe("Archive.extractZip", () => {
     )
 
     await expect(Archive.extractZip(zip, dest)).rejects.toThrow('unsafe symlink entry "link"')
+    expect(await fs.readdir(dest)).toEqual([])
+  })
+
+  test("refuses a symlink whose local sizes disagree with the central directory", async () => {
+    await using tmp = await tmpdir()
+    const zip = path.join(tmp.path, "evil.zip")
+    const dest = path.join(tmp.path, "out")
+    await fs.mkdir(dest, { recursive: true })
+    // Central directory claims a 1-byte in-tree target; the local header
+    // (which unzip decodes from) claims the full escaping target.
+    const escape = "a/../../escape"
+    await fs.writeFile(
+      zip,
+      storedZip([
+        {
+          name: "link",
+          data: "a",
+          mode: 0o120777,
+          localData: Buffer.from(escape),
+          localCompSize: escape.length,
+          localUncompSize: escape.length,
+          localCrc: crc32(Buffer.from(escape)),
+        },
+      ]),
+    )
+
+    await expect(Archive.extractZip(zip, dest)).rejects.toThrow('unsafe symlink entry "link"')
+    expect(await fs.readdir(dest)).toEqual([])
+  })
+
+  test("refuses a symlink whose local CRC disagrees with the central directory", async () => {
+    await using tmp = await tmpdir()
+    const zip = path.join(tmp.path, "evil.zip")
+    const dest = path.join(tmp.path, "out")
+    await fs.mkdir(dest, { recursive: true })
+    await fs.writeFile(
+      zip,
+      storedZip([
+        {
+          name: "link",
+          data: "../escape",
+          mode: 0o120777,
+          localCrc: crc32(Buffer.from("a/../../escape")),
+        },
+      ]),
+    )
+
+    await expect(Archive.extractZip(zip, dest)).rejects.toThrow('unsafe symlink entry "link"')
+    expect(await fs.readdir(dest)).toEqual([])
+  })
+
+  test("refuses an archive whose entry count hides central-directory entries", async () => {
+    await using tmp = await tmpdir()
+    const zip = path.join(tmp.path, "evil.zip")
+    const dest = path.join(tmp.path, "out")
+    await fs.mkdir(dest, { recursive: true })
+    await fs.writeFile(
+      zip,
+      storedZip(
+        [
+          { name: "real.txt", data: "real" },
+          { name: "link", data: "../escape", mode: 0o120777 },
+        ],
+        { entryCount: 1 },
+      ),
+    )
+
+    await expect(Archive.extractZip(zip, dest)).rejects.toThrow()
     expect(await fs.readdir(dest)).toEqual([])
   })
 

@@ -60,11 +60,12 @@ function normalizeEntryName(entry: string): string {
   // unfiltered stack would let a `.` component absorb a `..` and hide an
   // escape). Matching is also lowercased so a chain cannot slip through
   // differently-cased spellings on case-insensitive filesystems. Entry
-  // names containing `..` are already rejected by isSafeZipEntry.
+  // names containing `..` are already rejected by isSafeZipEntry; dropping
+  // them here too keeps this helper safe if it is ever reused standalone.
   return entry
     .replaceAll("\\", "/")
     .split("/")
-    .filter((part) => part !== "" && part !== ".")
+    .filter((part) => part !== "" && part !== "." && part !== "..")
     .join("/")
     .toLowerCase()
 }
@@ -206,23 +207,34 @@ async function findUnsafeZipEntry(zipPath: string, destDir: string): Promise<Uns
       if (offset + 46 > directory.length || directory.readUInt32LE(offset) !== 0x02014b50) throw invalid()
       const flags = directory.readUInt16LE(offset + 8)
       const method = directory.readUInt16LE(offset + 10)
+      const crc = directory.readUInt32LE(offset + 16)
       let compressedSize = directory.readUInt32LE(offset + 20)
+      let uncompressedSize = directory.readUInt32LE(offset + 24)
       let localOffset = directory.readUInt32LE(offset + 42)
       const externalAttrs = directory.readUInt32LE(offset + 38)
       const nameLength = directory.readUInt16LE(offset + 28)
       const extraLength = directory.readUInt16LE(offset + 30)
       const commentLength = directory.readUInt16LE(offset + 32)
       const name = directory.subarray(offset + 46, offset + 46 + nameLength).toString("utf8")
-      if (compressedSize === 0xffffffff || localOffset === 0xffffffff) {
+      if (compressedSize === 0xffffffff || uncompressedSize === 0xffffffff || localOffset === 0xffffffff) {
         // Zip64 extra field (tag 0x0001) carries the real values in field order.
+        // A second zip64 extra would make validators and extractors disagree
+        // on which values win, so reject duplicates outright.
         let extra = offset + 46 + nameLength
         const extraEnd = extra + extraLength
+        let seenZip64 = false
         while (extra + 4 <= extraEnd) {
           const tag = directory.readUInt16LE(extra)
           const dataLength = directory.readUInt16LE(extra + 2)
           if (tag === 0x0001) {
+            if (seenZip64) throw invalid()
+            seenZip64 = true
             let p = extra + 4
-            if (directory.readUInt32LE(offset + 24) === 0xffffffff) p += 8
+            if (uncompressedSize === 0xffffffff) {
+              if (p + 8 > extraEnd) throw invalid()
+              uncompressedSize = Number(directory.readBigUInt64LE(p))
+              p += 8
+            }
             if (compressedSize === 0xffffffff) {
               if (p + 8 > extraEnd) throw invalid()
               compressedSize = Number(directory.readBigUInt64LE(p))
@@ -232,7 +244,6 @@ async function findUnsafeZipEntry(zipPath: string, destDir: string): Promise<Uns
               if (p + 8 > extraEnd) throw invalid()
               localOffset = Number(directory.readBigUInt64LE(p))
             }
-            break
           }
           extra += 4 + dataLength
         }
@@ -250,17 +261,59 @@ async function findUnsafeZipEntry(zipPath: string, destDir: string): Promise<Uns
       })
       if (local.readUInt32LE(0) !== 0x04034b50) throw invalid()
       // Extractors decode the entry using the local header, so a central
-      // header that disagrees with it (method, encryption, or name) would
-      // make this validator and the extractor read different targets.
-      // Reject any mismatch instead of trying to guess which header wins.
-      const localName = await readExact(handle, localOffset + delta + 30, local.readUInt16LE(26)).catch(() => {
+      // header that disagrees with it (method, encryption, name, sizes, or
+      // CRC) would make this validator and the extractor read different
+      // targets. Reject any mismatch instead of trying to guess which
+      // header wins. With the data-descriptor flag (bit 3) the local
+      // CRC/sizes are zero and the real values follow the data, so zero
+      // local fields are exempt in that case only.
+      const localNameLength = local.readUInt16LE(26)
+      const localExtraLength = local.readUInt16LE(28)
+      const localName = await readExact(handle, localOffset + delta + 30, localNameLength).catch(() => {
         throw invalid()
       })
-      if (
+      const localExtra = await readExact(handle, localOffset + delta + 30 + localNameLength, localExtraLength).catch(
+        () => {
+          throw invalid()
+        },
+      )
+      let localCompressedSize = local.readUInt32LE(18)
+      let localUncompressedSize = local.readUInt32LE(22)
+      if (localCompressedSize === 0xffffffff || localUncompressedSize === 0xffffffff) {
+        // Local zip64 extra (tag 0x0001) carries uncompressed then compressed
+        // sizes for whichever fields hold the sentinel.
+        let extra = 0
+        let seenZip64 = false
+        while (extra + 4 <= localExtra.length) {
+          const tag = localExtra.readUInt16LE(extra)
+          const dataLength = localExtra.readUInt16LE(extra + 2)
+          if (tag === 0x0001) {
+            if (seenZip64) throw invalid()
+            seenZip64 = true
+            let p = extra + 4
+            if (localUncompressedSize === 0xffffffff) {
+              if (p + 8 > localExtra.length) throw invalid()
+              localUncompressedSize = Number(localExtra.readBigUInt64LE(p))
+              p += 8
+            }
+            if (localCompressedSize === 0xffffffff) {
+              if (p + 8 > localExtra.length) throw invalid()
+              localCompressedSize = Number(localExtra.readBigUInt64LE(p))
+            }
+          }
+          extra += 4 + dataLength
+        }
+      }
+      const hasDescriptor = (flags & 0x8) !== 0
+      const localCrc = local.readUInt32LE(14)
+      const localMismatch =
         local.readUInt16LE(8) !== method ||
         (local.readUInt16LE(6) & 0x1) !== (flags & 0x1) ||
-        localName.toString("utf8") !== name
-      ) {
+        localName.toString("utf8") !== name ||
+        (localCrc !== crc && !(hasDescriptor && localCrc === 0)) ||
+        (localCompressedSize !== compressedSize && !(hasDescriptor && localCompressedSize === 0)) ||
+        (localUncompressedSize !== uncompressedSize && !(hasDescriptor && localUncompressedSize === 0))
+      if (localMismatch) {
         return { entry: name, kind: "symlink", target: "" }
       }
       const dataStart = localOffset + delta + 30 + local.readUInt16LE(26) + local.readUInt16LE(28)
@@ -281,6 +334,10 @@ async function findUnsafeZipEntry(zipPath: string, destDir: string): Promise<Uns
       }
       symlinks.push({ name, target: targetBytes.toString("utf8") })
     }
+    // The EOCD entry count must account for the whole directory: extractors
+    // that ignore the count would otherwise process trailing entries this
+    // validator never inspected.
+    if (offset !== directory.length) throw invalid()
 
     const unsafe = findUnsafeSymlink(symlinks, destDir)
     if (unsafe) return { entry: unsafe.name, kind: "symlink", target: unsafe.target }
