@@ -46,7 +46,7 @@
     "@opencode-ai/ui": "workspace:*",
     "@opencode-ai/core": "workspace:*",
     "@solid-primitives/event-bus": "1.1.4",
-    "@solid-primitives/event-listener": "2.4.6",
+    "@solid-primitives/event-listener": "2.4.8",
     "@solid-primitives/i18n": "2.2.1",
     "@solid-primitives/media": "2.3.6",
     "@solid-primitives/resize-observer": "2.2.0",
