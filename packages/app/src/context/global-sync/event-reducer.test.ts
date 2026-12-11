@@ -1119,6 +1119,45 @@ describe("applyDirectoryEvent", () => {
     expect(parts[0]).toMatchObject({ type: "text", text: "hi there" })
   })
 
+  test("retried clears the failed attempt's parts so the retry does not duplicate them", () => {
+    const sessionID = "ses_1"
+    const [store, setStore] = createStore(baseState())
+    const apply = (event: Parameters<typeof applyDirectoryEvent>[0]["event"]) =>
+      applyDirectoryEvent({ event, store, setStore, push() {}, directory: "/tmp", loadLsp() {} })
+
+    apply(promptedEvent("evt_1", sessionID, "hello"))
+    apply({
+      id: "evt_2",
+      type: "session.next.step.started",
+      properties: { sessionID, timestamp: 2, agent: "assistant", model: { id: "gpt", providerID: "openai" } },
+    })
+    apply({ type: "session.next.text.started", properties: { sessionID, timestamp: 2 } })
+    apply({ type: "session.next.text.delta", properties: { sessionID, delta: "partial" } })
+    expect(store.part["evt_2"]).toHaveLength(1)
+
+    apply({
+      id: "evt_3",
+      type: "session.next.retried",
+      properties: { sessionID, timestamp: 3, attempt: 1, error: { message: "boom", isRetryable: true } },
+    })
+    expect(store.part["evt_2"] ?? []).toHaveLength(0)
+
+    // The retry's fresh stream repopulates the same assistant without duplication.
+    apply({ type: "session.next.text.started", properties: { sessionID, timestamp: 4 } })
+    apply({ type: "session.next.text.delta", properties: { sessionID, delta: "fresh" } })
+    apply({ type: "session.next.text.ended", properties: { sessionID, text: "fresh" } })
+    expect(store.part["evt_2"]).toHaveLength(1)
+    expect(store.part["evt_2"]?.[0]).toMatchObject({ type: "text", text: "fresh" })
+
+    // A retried event with no active assistant is a no-op.
+    apply({
+      id: "evt_4",
+      type: "session.next.retried",
+      properties: { sessionID: "ses_unknown", timestamp: 5, attempt: 1, error: { message: "boom", isRetryable: true } },
+    })
+    expect(store.part["evt_2"]).toHaveLength(1)
+  })
+
   test("tool events drive the tool part state machine", () => {
     const sessionID = "ses_1"
     const [store, setStore] = createStore(baseState())
