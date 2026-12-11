@@ -152,6 +152,29 @@ export class BoundedStreamOverflowError extends Error {
   }
 }
 
+// Awaited stream cancels are time-bounded: undici cancels settle promptly, so
+// this only guards against a body whose cancel() never settles hanging the
+// caller instead of surfacing the overflow/abort it was cancelling for.
+const CANCEL_TIMEOUT_MS = 1000
+
+async function cancelBounded(cancel: () => Promise<unknown> | undefined): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      (async () => {
+        try {
+          await cancel()
+        } catch {}
+      })(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, CANCEL_TIMEOUT_MS)
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
 async function collectBoundedStream(
   reader: ReadableStreamDefaultReader<unknown>,
   maxBytes: number,
@@ -171,7 +194,7 @@ async function collectBoundedStream(
   signal?.addEventListener("abort", onAbort, { once: true })
   try {
     if (signal?.aborted) {
-      await reader.cancel().catch(() => {})
+      await cancelBounded(() => reader.cancel())
       signal.throwIfAborted()
     }
     while (true) {
@@ -182,12 +205,12 @@ async function collectBoundedStream(
       try {
         bytes = normalizeStreamChunk(value, unsupportedMessage, encoder)
       } catch (error) {
-        await reader.cancel().catch(() => {})
+        await cancelBounded(() => reader.cancel())
         throw error
       }
       total += bytes.byteLength
       if (total > maxBytes) {
-        await reader.cancel().catch(() => {})
+        await cancelBounded(() => reader.cancel())
         throw new BoundedStreamOverflowError(describeOverflow())
       }
       chunks.push(bytes)
@@ -217,7 +240,7 @@ export async function readBoundedBytes(
       // Await the cancel for determinism: this path already fails, so there
       // is no abort-promptness reason to leave it fire-and-forget (unlike the
       // pre-aborted cancel in guardedFetch, which must throw promptly).
-      await response.body?.cancel().catch(() => {})
+      await cancelBounded(() => response.body?.cancel())
       throw new BoundedStreamOverflowError(describeOverflow(declared))
     }
   }
@@ -502,13 +525,20 @@ export const readBoundedResponseBytes = (
         Stream.mapEffect((chunk: Uint8Array) =>
           Effect.suspend(() => {
             total += chunk.byteLength
-            if (total > maxBytes) return Effect.fail(new Error(describeOverflow(total)))
+            if (total > maxBytes) return Effect.fail(new BoundedStreamOverflowError(describeOverflow(total)))
             chunks.push(chunk)
             return Effect.void
           }),
         ),
         Stream.runDrain,
       )
-      .pipe(Effect.mapError((error) => new Error(error instanceof Error ? error.message : String(error))))
+      .pipe(
+        Effect.mapError(
+          (error) =>
+            error instanceof BoundedStreamOverflowError
+              ? error
+              : new Error(error instanceof Error ? error.message : String(error)),
+        ),
+      )
     return concatBytes(chunks, total)
   })

@@ -1351,6 +1351,33 @@ describe("network safety", () => {
       expect(cancelSettled).toBe(true)
     })
 
+    test("surfaces declared overflow promptly when cancel never settles", async () => {
+      const stream = new ReadableStream({
+        cancel() {
+          return new Promise<void>(() => {})
+        },
+      })
+      const response = new Response(stream, { headers: { "content-length": "500" } })
+      const started = Date.now()
+      await expect(readBoundedBytes(response, 100, (size) => `declared ${size}`)).rejects.toThrow("declared 500")
+      // Cancel is time-bounded (1000ms); allow generous headroom for slow CI.
+      expect(Date.now() - started).toBeLessThan(5000)
+    }, 10000)
+
+    test("surfaces streaming overflow promptly when cancel never settles", async () => {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1, 2, 3, 4, 5, 6]))
+        },
+        cancel() {
+          return new Promise<void>(() => {})
+        },
+      })
+      const started = Date.now()
+      await expect(readBoundedBytes(new Response(stream), 5, () => "overflow")).rejects.toThrow("overflow")
+      expect(Date.now() - started).toBeLessThan(5000)
+    }, 10000)
+
     test("throws BoundedStreamOverflowError on overflow so callers can classify retryability", async () => {
       const stream = new ReadableStream({
         start(controller) {
@@ -1402,6 +1429,17 @@ describe("network safety", () => {
 
     test("fails at the cap without buffering the rest", async () => {
       await expect(bounded([new Uint8Array(90), new Uint8Array(90)], 100)).rejects.toThrow("overflow at 180")
+    })
+
+    test("throws BoundedStreamOverflowError on overflow for parity with readBoundedBytes", async () => {
+      let error: unknown
+      try {
+        await bounded([new Uint8Array(90), new Uint8Array(90)], 100)
+      } catch (err) {
+        error = err
+      }
+      expect(error).toBeInstanceOf(BoundedStreamOverflowError)
+      if (error instanceof Error) expect(error.message).toBe("overflow at 180")
     })
   })
 })
