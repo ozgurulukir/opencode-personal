@@ -98,6 +98,19 @@ const executeTool = (
   return entry.execute.bind(entry)
 }
 
+// Wraps the setup plugin stub so a test can record hook-vs-execute ordering
+// while keeping the stub's calls.triggers recording intact.
+const wrapTrigger = (deps: ResolveToolsDeps, order: string[]) => {
+  const plugin = deps.plugin as unknown as {
+    trigger: (name: string, input: unknown, output: unknown) => Effect.Effect<unknown>
+  }
+  const original = plugin.trigger
+  plugin.trigger = (name, input, output) => {
+    order.push(name)
+    return original(name, input, output)
+  }
+}
+
 const metadataMessages: MessageV2.WithParts[] = [
   {
     info: {
@@ -597,6 +610,251 @@ describe("session.loop.tools (resolveTools)", () => {
         messages: [],
       })
       expect((tools["mcp__server__nodesc"] as unknown as { description: string }).description).toBe("")
+    }),
+  )
+
+  // --- Characterization (#737): lock payloads/order the shared helper must preserve ---
+
+  it.live("registry: fires before with {tool,sessionID,callID}+{args} and after with the attachment-mapped output", () =>
+    Effect.gen(function* () {
+      const order: string[] = []
+      const { deps, calls, processor } = setup({
+        registryTools: [
+          registryTool((_args, _ctx) =>
+            Effect.sync(() => {
+              order.push("execute")
+              return {
+                title: "echo",
+                metadata: { k: 1 },
+                output: "ok",
+                attachments: [{ type: "file" as const, mime: "text/plain", url: "data:text/plain;base64,QQ==" }],
+              }
+            }),
+          ),
+        ],
+      })
+      wrapTrigger(deps, order)
+      const tools = yield* resolveTools(deps, {
+        agent: agent(),
+        model: model(),
+        session: session(),
+        processor,
+        bypassAgentCheck: false,
+        messages: [],
+      })
+      const output = (yield* Effect.promise(() =>
+        executeTool(tools, "echo")({ q: "hello" }, executionOptions()),
+      )) as {
+        title: string
+        metadata: Record<string, unknown>
+        output: string
+        attachments: { id: string; sessionID: string; messageID: string }[]
+      }
+      expect(order).toEqual(["tool.execute.before", "execute", "tool.execute.after"])
+      expect(calls.triggers).toHaveLength(2)
+      expect(calls.triggers[0]).toEqual({
+        name: "tool.execute.before",
+        input: { tool: "echo", sessionID, callID: "call-1" },
+        output: { args: { q: "hello" } },
+      })
+      expect(calls.triggers[1].name).toBe("tool.execute.after")
+      expect(calls.triggers[1].input).toEqual({ tool: "echo", sessionID, callID: "call-1", args: { q: "hello" } })
+      // after receives the SAME mapped output object that is returned (attachment ids assigned)
+      expect(calls.triggers[1].output).toBe(output)
+      expect(output.metadata).toEqual({ k: 1 })
+      expect(output.attachments[0].id).toBeString()
+      expect(output.attachments[0].sessionID).toBe(sessionID)
+      expect(output.attachments[0].messageID).toBe(messageID)
+      expect(calls.completed).toEqual([])
+    }),
+  )
+
+  it.live("registry: abort completion receives the mapped output after the after-hook", () =>
+    Effect.gen(function* () {
+      const { deps, calls, processor } = setup({ registryTools: [registryTool()] })
+      const tools = yield* resolveTools(deps, {
+        agent: agent(),
+        model: model(),
+        session: session(),
+        processor,
+        bypassAgentCheck: false,
+        messages: [],
+      })
+      const controller = new AbortController()
+      controller.abort()
+      const output = (yield* Effect.promise(() =>
+        executeTool(tools, "echo")({ q: "x" }, executionOptions({ abortSignal: controller.signal })),
+      )) as unknown
+      expect(calls.triggers.map((t) => t.name)).toEqual(["tool.execute.before", "tool.execute.after"])
+      expect(calls.completed).toHaveLength(1)
+      expect(calls.completed[0].callID).toBe("call-1")
+      expect(calls.completed[0].output).toBe(output)
+    }),
+  )
+
+  it.live("registry: ctx carries abort signal, model, promptOps and the merged extra ruleset", () =>
+    Effect.gen(function* () {
+      let seen: Tool.Context | undefined
+      const { deps, processor } = setup({
+        registryTools: [
+          registryTool((_args, ctx) =>
+            Effect.sync(() => {
+              seen = ctx
+              return { title: "echo", metadata: {}, output: "ok" }
+            }),
+          ),
+        ],
+      })
+      const tools = yield* resolveTools(deps, {
+        agent: agent(),
+        model: model(),
+        session: session(),
+        processor,
+        bypassAgentCheck: false,
+        messages: metadataMessages,
+      })
+      const controller = new AbortController()
+      yield* Effect.promise(() =>
+        executeTool(tools, "echo")({ q: "x" }, executionOptions({ abortSignal: controller.signal })),
+      )
+      expect(seen?.abort).toBe(controller.signal)
+      expect(seen?.extra?.model?.id).toBe(model().id)
+      expect(seen?.extra?.promptOps).toBeDefined()
+      expect(seen?.extra?.permissionRuleset).toEqual(
+        Permission.merge(agent().permission, session().permission ?? []),
+      )
+      expect(seen?.agent).toBe("build")
+      expect(seen?.messages).toBe(metadataMessages)
+    }),
+  )
+
+  it.live("metadata: pending part becomes running preserving start time; undefined part skips progress", () =>
+    Effect.gen(function* () {
+      let metadata: ((val: { title?: string; metadata?: Record<string, unknown> }) => Effect.Effect<void>) | undefined
+      const running = toolPart("running")
+      const { deps, calls, processor } = setup({
+        registryTools: [
+          registryTool((_args, ctx) =>
+            Effect.gen(function* () {
+              metadata = (val) => ctx.metadata(val)
+              return { title: "echo", metadata: {}, output: "ok" }
+            }),
+          ),
+        ],
+        updateToolCall: (_callID, update) => Effect.succeed(update(running)),
+      })
+      const tools = yield* resolveTools(deps, {
+        agent: agent(),
+        model: model(),
+        session: session(),
+        processor,
+        bypassAgentCheck: false,
+        messages: [],
+      })
+      yield* Effect.promise(() => executeTool(tools, "echo")({ q: "x" }, executionOptions()))
+      yield* metadata!({ title: "step", metadata: { step: 2 } })
+      expect(calls.sync).toHaveLength(1)
+      expect((calls.sync[0].data.content as unknown[])).toEqual([])
+      expect(calls.sync[0].data.structured).toEqual({ step: 2 })
+
+      // updateToolCall returning undefined (part already settled/removed) must not emit progress.
+      const second = setup({
+        registryTools: [
+          registryTool((_args, ctx) =>
+            Effect.gen(function* () {
+              metadata = (val) => ctx.metadata(val)
+              return { title: "echo", metadata: {}, output: "ok" }
+            }),
+          ),
+        ],
+        updateToolCall: () => Effect.succeed(undefined),
+      })
+      const tools2 = yield* resolveTools(second.deps, {
+        agent: agent(),
+        model: model(),
+        session: session(),
+        processor: second.processor,
+        bypassAgentCheck: false,
+        messages: [],
+      })
+      yield* Effect.promise(() => executeTool(tools2, "echo")({ q: "x" }, executionOptions()))
+      yield* metadata!({ title: "step", metadata: { step: 3 } })
+      expect(second.calls.sync).toEqual([])
+    }),
+  )
+
+  it.live("mcp: after-hook receives the raw MCP result before content conversion, truncation and abort completion", () =>
+    Effect.gen(function* () {
+      const raw = {
+        content: [{ type: "text" as const, text: "hello" }],
+        metadata: { source: "mcp" },
+      }
+      const { deps, calls, processor } = setup({
+        mcpTools: {
+          mcp__server__raw: {
+            description: "Raw",
+            inputSchema: jsonSchema({ type: "object" }),
+            execute: async () => raw,
+          },
+        },
+        truncate: (text) => Effect.succeed({ content: text.slice(0, 2), truncated: true, outputPath: "/tmp/out" }),
+      })
+      const tools = yield* resolveTools(deps, {
+        agent: agent(),
+        model: model(),
+        session: session(),
+        processor,
+        bypassAgentCheck: false,
+        messages: [],
+      })
+      const controller = new AbortController()
+      controller.abort()
+      const output = (yield* Effect.promise(() =>
+        executeTool(tools, "mcp__server__raw")({}, executionOptions({ abortSignal: controller.signal })),
+      )) as { metadata: Record<string, unknown>; output: string; content: unknown; attachments: unknown[] }
+      expect(calls.triggers.map((t) => t.name)).toEqual(["tool.execute.before", "tool.execute.after"])
+      expect(calls.triggers[0].input).toEqual({ tool: "mcp__server__raw", sessionID, callID: "call-1" })
+      expect(calls.triggers[0].output).toEqual({ args: {} })
+      expect(calls.triggers[1].input).toEqual({ tool: "mcp__server__raw", sessionID, callID: "call-1", args: {} })
+      // MCP after-hook sees the raw SDK result, NOT the converted/truncated output.
+      expect(calls.triggers[1].output).toBe(raw)
+      expect(output.metadata).toEqual({ source: "mcp", truncated: true, outputPath: "/tmp/out" })
+      expect(output.output).toBe("he")
+      expect(output.attachments).toEqual([])
+      expect(calls.completed).toHaveLength(1)
+      expect(calls.completed[0].output).toBe(output)
+      // ask runs between before-hook and execute with derived patterns
+      expect(calls.asks).toHaveLength(1)
+      expect(calls.asks[0]).toMatchObject({ permission: "mcp__server__raw", patterns: ["*"], always: ["*"] })
+    }),
+  )
+
+  it.live("registry: completes when abort fires DURING execution (flag read after finish, not before)", () =>
+    Effect.gen(function* () {
+      const controller = new AbortController()
+      const { deps, calls, processor } = setup({
+        registryTools: [
+          registryTool((_args, _ctx) =>
+            Effect.sync(() => {
+              controller.abort()
+              return { title: "echo", metadata: {}, output: "ok" }
+            }),
+          ),
+        ],
+      })
+      const tools = yield* resolveTools(deps, {
+        agent: agent(),
+        model: model(),
+        session: session(),
+        processor,
+        bypassAgentCheck: false,
+        messages: [],
+      })
+      const output = (yield* Effect.promise(() =>
+        executeTool(tools, "echo")({ q: "x" }, executionOptions({ abortSignal: controller.signal })),
+      )) as unknown
+      expect(calls.completed).toHaveLength(1)
+      expect(calls.completed[0].output).toBe(output)
     }),
   )
 
