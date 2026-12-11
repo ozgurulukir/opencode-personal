@@ -1,5 +1,5 @@
 import path from "path"
-import { open } from "fs/promises"
+import { open, lstat, readdir, readlink } from "fs/promises"
 import { inflateRawSync } from "node:zlib"
 import * as Process from "./process"
 
@@ -53,6 +53,21 @@ type UnsafeZipEntry =
 // A symlink target is a short path; anything larger is not a legitimate link.
 const MAX_SYMLINK_BYTES = 1024 * 1024
 
+// Symlink names/targets must be valid UTF-8. When zip flag bit 11 (UTF-8) is
+// unset the bytes are CP437, and a lossy UTF-8 decode could hide separators or
+// `..` components from the validator while the extractor reads different
+// bytes. Strict decode fails closed for symlink entries only; normal entries
+// keep the existing lossy decode.
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true })
+
+function decodeStrictUtf8(bytes: Buffer): string | undefined {
+  try {
+    return strictUtf8.decode(bytes)
+  } catch {
+    return undefined
+  }
+}
+
 function normalizeEntryName(entry: string): string {
   // Canonicalize separators and drop empty/dot components: `./link`,
   // `a//link`, and `a/./link` name the same extracted paths as `link` and
@@ -81,8 +96,18 @@ function normalizeEntryName(entry: string): string {
  * fail-closed: legitimate in-tree links (node_modules `.bin` style) point at
  * plain files or directories and keep working.
  */
-function findUnsafeSymlink(symlinks: SymlinkEntry[], destDir: string): SymlinkEntry | undefined {
-  const links = new Map(symlinks.map((link) => [normalizeEntryName(link.name), link.target]))
+function findUnsafeSymlink(
+  symlinks: SymlinkEntry[],
+  destDir: string,
+  existing: readonly SymlinkEntry[] = [],
+): SymlinkEntry | undefined {
+  // Pre-existing destination symlinks join the map (archive entries win on a
+  // name clash, since the extractor overwrites) so a symlink stored under, or
+  // resolving through, an existing link is rejected like an archive-carried
+  // chain. Existing links the archive never touches do not block extraction.
+  const links = new Map(
+    [...existing, ...symlinks].map((link) => [normalizeEntryName(link.name), link.target]),
+  )
   const destParts = path
     .resolve(destDir)
     .split(/[\\/]+/)
@@ -134,6 +159,51 @@ function findUnsafeSymlink(symlinks: SymlinkEntry[], destDir: string): SymlinkEn
     }
   }
   return undefined
+}
+
+// Bounds for scanning a shared, non-empty destination for pre-existing
+// symlinks: links live at the paths entries write to, so a bounded walk
+// (depth/entry caps) suffices without traversing an arbitrary tree.
+const MAX_DEST_SCAN_DEPTH = 8
+const MAX_DEST_SCAN_ENTRIES = 10000
+
+async function collectExistingSymlinks(dir: string): Promise<SymlinkEntry[]> {
+  const found: SymlinkEntry[] = []
+  const walk = async (current: string, relPrefix: string, depth: number): Promise<void> => {
+    if (found.length >= MAX_DEST_SCAN_ENTRIES) return
+    let names: string[]
+    try {
+      names = await readdir(current)
+    } catch {
+      return
+    }
+    for (const entryName of names) {
+      if (found.length >= MAX_DEST_SCAN_ENTRIES) return
+      const full = path.join(current, entryName)
+      const rel = relPrefix ? `${relPrefix}/${entryName}` : entryName
+      let stats
+      try {
+        stats = await lstat(full)
+      } catch {
+        continue
+      }
+      if (stats.isSymbolicLink()) {
+        let target = ""
+        try {
+          target = await readlink(full)
+        } catch {
+          target = ""
+        }
+        found.push({ name: rel, target })
+      } else if (stats.isDirectory() && depth < MAX_DEST_SCAN_DEPTH) {
+        await walk(full, rel, depth + 1)
+      }
+    }
+  }
+  // destDir itself being a symlink is the caller's choice (e.g. a symlinked
+  // bin dir); only links *inside* it redirect extracted entries.
+  await walk(dir, "", 0)
+  return found
 }
 
 async function readExact(handle: Awaited<ReturnType<typeof open>>, position: number, length: number) {
@@ -202,6 +272,7 @@ async function findUnsafeZipEntry(zipPath: string, destDir: string): Promise<Uns
     const directory = await readExact(handle, cdOffset + delta, cdSize)
 
     const symlinks: SymlinkEntry[] = []
+    const entryNames: string[] = []
     let offset = 0
     for (let index = 0; index < count; index++) {
       if (offset + 46 > directory.length || directory.readUInt32LE(offset) !== 0x02014b50) throw invalid()
@@ -215,7 +286,8 @@ async function findUnsafeZipEntry(zipPath: string, destDir: string): Promise<Uns
       const nameLength = directory.readUInt16LE(offset + 28)
       const extraLength = directory.readUInt16LE(offset + 30)
       const commentLength = directory.readUInt16LE(offset + 32)
-      const name = directory.subarray(offset + 46, offset + 46 + nameLength).toString("utf8")
+      const nameBytes = directory.subarray(offset + 46, offset + 46 + nameLength)
+      const name = nameBytes.toString("utf8")
       if (compressedSize === 0xffffffff || uncompressedSize === 0xffffffff || localOffset === 0xffffffff) {
         // Zip64 extra field (tag 0x0001) carries the real values in field order.
         // A second zip64 extra would make validators and extractors disagree
@@ -250,11 +322,13 @@ async function findUnsafeZipEntry(zipPath: string, destDir: string): Promise<Uns
       }
       offset += 46 + nameLength + extraLength + commentLength
 
+      entryNames.push(name)
       const fileType = (externalAttrs >>> 16) & 0o170000
       if (fileType !== 0 && fileType !== 0o100000 && fileType !== 0o040000 && fileType !== 0o120000) {
         return { entry: name, kind: "type" }
       }
       if (fileType !== 0o120000) continue
+      if (decodeStrictUtf8(nameBytes) === undefined) return { entry: name, kind: "symlink", target: "" }
       if ((flags & 0x1) !== 0 || compressedSize > MAX_SYMLINK_BYTES) return { entry: name, kind: "symlink", target: "" }
       const local = await readExact(handle, localOffset + delta, 30).catch(() => {
         throw invalid()
@@ -332,14 +406,31 @@ async function findUnsafeZipEntry(zipPath: string, destDir: string): Promise<Uns
       } else {
         return { entry: name, kind: "symlink", target: "" }
       }
-      symlinks.push({ name, target: targetBytes.toString("utf8") })
+      const target = decodeStrictUtf8(targetBytes)
+      if (target === undefined) return { entry: name, kind: "symlink", target: "" }
+      symlinks.push({ name, target })
     }
     // The EOCD entry count must account for the whole directory: extractors
     // that ignore the count would otherwise process trailing entries this
     // validator never inspected.
     if (offset !== directory.length) throw invalid()
 
-    const unsafe = findUnsafeSymlink(symlinks, destDir)
+    const existing = await collectExistingSymlinks(path.resolve(destDir))
+    // An entry (symlink or not) extracted *through* a pre-existing destination
+    // symlink lands wherever that link points, outside this archive's lexical
+    // checks. Reject any entry whose path has an existing symlink as a prefix
+    // (an entry exactly at that path overwrites the link itself, which is
+    // safe and allowed).
+    const existingLinks = new Map(existing.map((link) => [normalizeEntryName(link.name), link]))
+    for (const entryName of entryNames) {
+      const parts = normalizeEntryName(entryName).split("/").filter((part) => part.length > 0)
+      for (let i = 1; i < parts.length; i++) {
+        const prefix = parts.slice(0, i).join("/")
+        if (existingLinks.has(prefix) && !symlinks.some((link) => normalizeEntryName(link.name) === prefix))
+          return { entry: entryName, kind: "symlink", target: existingLinks.get(prefix)?.target ?? "" }
+      }
+    }
+    const unsafe = findUnsafeSymlink(symlinks, destDir, existing)
     if (unsafe) return { entry: unsafe.name, kind: "symlink", target: unsafe.target }
     return undefined
   } finally {

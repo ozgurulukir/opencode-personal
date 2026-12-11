@@ -1,4 +1,19 @@
-import { type Info, NearestRoot, run, spawn, which, path, fs, log, Filesystem, Flag, Global, Archive } from "./shared"
+import {
+  type Info,
+  NearestRoot,
+  run,
+  spawn,
+  which,
+  path,
+  fs,
+  log,
+  Filesystem,
+  Flag,
+  Global,
+  Archive,
+  downloadHashing,
+  verifySha256,
+} from "./shared"
 
 export const LuaLS: Info = {
   id: "lua-ls",
@@ -27,7 +42,7 @@ export const LuaLS: Info = {
 
       const release = (await releaseResponse.json()) as {
         tag_name?: string
-        assets?: { name?: string; browser_download_url?: string }[]
+        assets?: { name?: string; browser_download_url?: string; digest?: string }[]
       }
       const rawTag = release.tag_name
       if (!rawTag || !/^v?[0-9]+(\.[0-9]+)*(-[a-zA-Z0-9.]+)?$/.test(rawTag)) {
@@ -81,14 +96,17 @@ export const LuaLS: Info = {
       // allowlisted above, so the download can only come from the canonical
       // LuaLS release CDN. The API response is user-manipulable content.
       const downloadUrl = `https://github.com/LuaLS/lua-language-server/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(assetName)}`
-      const downloadResponse = await fetch(downloadUrl)
-      if (!downloadResponse.ok) {
-        log.error("Failed to download lua-language-server")
-        return
-      }
 
       const tempPath = path.join(Global.Path.bin, assetName)
-      if (downloadResponse.body) await Filesystem.writeStream(tempPath, downloadResponse.body)
+      const digest = await downloadHashing(downloadUrl, tempPath).catch((error) => {
+        log.error("Failed to download lua-language-server", { error })
+        return undefined
+      })
+      if (!digest) return
+      if (!verifySha256(digest, asset.digest, "lua-language-server")) {
+        await fs.rm(tempPath, { force: true })
+        return
+      }
 
       // Unlike zls which is a single self-contained binary,
       // lua-language-server needs supporting files (meta/, locale/, etc.)

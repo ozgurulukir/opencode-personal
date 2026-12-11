@@ -61,6 +61,12 @@ export const KotlinLS: Info = {
       }
 
       const assetName = `kotlin-lsp-${version}-${kotlinPlatform}-${kotlinArch}.zip`
+      // NOTE(#742): version is allowlist-validated above and the URL is
+      // constructed locally (never taken from API content), but JetBrains'
+      // download CDN publishes no checksum for this artifact, so — unlike
+      // the GitHub/HashiCorp/Eclipse servers — there is no digest to verify
+      // against here. HTTPS to download-cdn.jetbrains.com + the validated
+      // version segment is the integrity boundary today.
       const releaseURL = `https://download-cdn.jetbrains.com/kotlin-lsp/${version}/${assetName}`
 
       await fs.mkdir(distPath, { recursive: true })

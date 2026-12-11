@@ -8,6 +8,7 @@ Module-level `Math.random()` calls (e.g., in `spinner.tsx` for animation delay/d
 
 - Tests are co-located in `src/components/` alongside source files (not in a separate `test/` directory). This is a deviation from the root AGENTS.md convention.
 - Run tests from `packages/ui` with `bun test <filename>` (e.g., `bun test message-part-utils.test.ts`). Do not prefix with `./src/components/` — bun resolves the filename against the package directory.
+- **Canonical full-suite invocation is `bun run test`** (`bun test src --conditions=browser --preload ./test/solid-jsx.ts`). `bunfig.toml` preloads `test/solid-jsx.ts` so bare `bun test` no longer fails with `jsxDEV not found` (#805), but bunfig cannot express `--conditions=browser` (bun 1.4.x silently ignores unknown `[test]` keys, and preload plugins cannot redirect `solid-js` resolution in test mode). Bare `bun test` therefore still resolves solid-js's server build and fails `useFilteredList` (`getNextContextId cannot be used under non-hydrating context`) and `createPacedValue` — that is expected; use `bun run test` (or add `--conditions=browser` explicitly) for those files. Duplicate preload from bunfig + CLI flags is harmless (verified: `bun run test` still passes 246/246).
 
 ## Theme System Architecture
 

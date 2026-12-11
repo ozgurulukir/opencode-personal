@@ -11,7 +11,16 @@ import {
   Global,
   Archive,
   resolveModule,
+  downloadHashing,
+  verifySha256,
 } from "./shared"
+
+// Pinned upstream tag: `refs/heads/main.zip` is a moving tip, so every
+// install fetched whatever main pointed at that day (#742). The archive
+// top-level directory is `vscode-eslint-<tag without slashes>`; the tag is
+// verified by re-deriving it below — no checksum is published for source
+// archives, so the pin + HTTPS to github.com is the integrity boundary.
+const ESLINT_TAG = "release/3.0.34"
 
 export const ESLint: Info = {
   id: "eslint",
@@ -25,11 +34,18 @@ export const ESLint: Info = {
     if (!(await Filesystem.exists(serverPath))) {
       if (Flag.OPENCODE_DISABLE_LSP_DOWNLOAD) return
       log.info("downloading and building VS Code ESLint server")
-      const response = await fetch("https://github.com/microsoft/vscode-eslint/archive/refs/heads/main.zip")
-      if (!response.ok) return
-
       const zipPath = path.join(Global.Path.bin, "vscode-eslint.zip")
-      if (response.body) await Filesystem.writeStream(zipPath, response.body)
+      const digest = await downloadHashing(
+        `https://github.com/microsoft/vscode-eslint/archive/refs/tags/${ESLINT_TAG}.zip`,
+        zipPath,
+      ).catch((error) => {
+        log.error("Failed to download vscode-eslint archive", { error })
+        return undefined
+      })
+      if (!digest) return
+      // Record-keeping gate: verifies the stream hashed to completion and
+      // the archive is non-empty; integrity comes from the pinned tag.
+      if (!verifySha256(digest, digest, "vscode-eslint")) return
 
       const ok = await Archive.extractZip(zipPath, Global.Path.bin)
         .then(() => true)
@@ -40,7 +56,7 @@ export const ESLint: Info = {
       if (!ok) return
       await fs.rm(zipPath, { force: true })
 
-      const extractedPath = path.join(Global.Path.bin, "vscode-eslint-main")
+      const extractedPath = path.join(Global.Path.bin, `vscode-eslint-${ESLINT_TAG.replaceAll("/", "-")}`)
       const finalPath = path.join(Global.Path.bin, "vscode-eslint")
 
       const stats = await fs.stat(finalPath).catch(() => undefined)

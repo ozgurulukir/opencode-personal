@@ -906,6 +906,20 @@ function handleCompactionDelta(input: MessageHandlerInput, event: MessageEvent) 
   updateCompactionText(input, compaction.messageID, compaction.sessionID, props.text, "append")
 }
 
+// A retry re-runs the whole stream from the start. The server clears the
+// failed attempt's projected content on the in-flight assistant
+// (session-message-updater.ts "session.next.retried"); mirror it here by
+// dropping the active assistant's parts, so the retry's fresh items do not
+// duplicate the failed attempt in the timeline. Parts are cleared in place
+// (not removed from the store) so part lookups by messageID stay valid.
+function handleRetried(input: MessageHandlerInput, event: MessageEvent) {
+  const props = event.properties as { sessionID: string }
+  const active = activeAssistantParts(input, props.sessionID)
+  if (!active) return
+  if ((input.store.part[active.assistant.id] ?? []).length === 0) return
+  input.setStore("part", active.assistant.id, [])
+}
+
 function handleCompactionEnded(input: MessageHandlerInput, event: MessageEvent) {
   const props = event.properties as {
     sessionID: string
@@ -1217,6 +1231,7 @@ export function applyDirectoryEvent(input: {
       handleReasoningEnded(messages, event)
       break
     case "session.next.retried":
+      handleRetried(messages, event)
       break
     case "session.next.compaction.started":
       handleCompactionStarted(messages, event)

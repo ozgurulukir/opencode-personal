@@ -1,4 +1,19 @@
-import { type Info, NearestRoot, run, spawn, which, path, fs, log, Filesystem, Flag, Global, Archive } from "./shared"
+import {
+  type Info,
+  NearestRoot,
+  run,
+  spawn,
+  which,
+  path,
+  fs,
+  log,
+  Filesystem,
+  Flag,
+  Global,
+  Archive,
+  downloadHashing,
+  verifySha256,
+} from "./shared"
 
 export const Zls: Info = {
   id: "zls",
@@ -24,7 +39,7 @@ export const Zls: Info = {
       }
 
       const release = (await releaseResponse.json()) as {
-        assets?: { name?: string; browser_download_url?: string }[]
+        assets?: { name?: string; browser_download_url?: string; digest?: string }[]
       }
 
       const platform = process.platform
@@ -67,14 +82,16 @@ export const Zls: Info = {
       }
 
       const downloadUrl = asset.browser_download_url
-      const downloadResponse = await fetch(downloadUrl)
-      if (!downloadResponse.ok) {
-        log.error("Failed to download zls")
+      const tempPath = path.join(Global.Path.bin, assetName)
+      const digest = await downloadHashing(downloadUrl, tempPath).catch((error) => {
+        log.error("Failed to download zls", { error })
+        return undefined
+      })
+      if (!digest) return
+      if (!verifySha256(digest, asset.digest, "zls")) {
+        await fs.rm(tempPath, { force: true })
         return
       }
-
-      const tempPath = path.join(Global.Path.bin, assetName)
-      if (downloadResponse.body) await Filesystem.writeStream(tempPath, downloadResponse.body)
 
       if (ext === "zip") {
         const ok = await Archive.extractZip(tempPath, Global.Path.bin)

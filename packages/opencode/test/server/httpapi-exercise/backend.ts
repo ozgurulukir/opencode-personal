@@ -11,6 +11,22 @@ type CallOptions = {
   }
 }
 
+// Force-build the cached web handler and serve one cheap request
+// (#778). The first request otherwise pays the one-time route-layer
+// build (~25-33s) inside whichever scenario runs first, eating its
+// timeout budget. Callers run this before the scenario loop, outside
+// any scenario timeout; failures are reported, not fatal.
+export async function warmBackend(backend: Backend) {
+  const started = performance.now()
+  try {
+    const response = await app(await runtime(), backend, {}).request("/global/health")
+    await response.text().catch(() => undefined)
+    console.log(`[warm] ${backend} handler ready in ${Math.round(performance.now() - started)}ms (status ${response.status})`)
+  } catch (error) {
+    console.log(`[warm] ${backend} handler failed to warm in ${Math.round(performance.now() - started)}ms: ${String(error)}`)
+  }
+}
+
 export function call(
   backend: Backend,
   scenario: ActiveScenario,

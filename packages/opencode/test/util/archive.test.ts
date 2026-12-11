@@ -24,8 +24,8 @@ function crc32(data: Buffer): number {
 }
 
 type ZipEntrySpec = {
-  name: string
-  data: string
+  name: string | Buffer
+  data: string | Buffer
   /** Unix mode including file type, e.g. 0o120777 for a symlink. */
   mode?: number
   method?: 0 | 8
@@ -49,8 +49,8 @@ function storedZip(entries: ZipEntrySpec[], options?: { zip64?: boolean; entryCo
   const centrals: Buffer[] = []
   let offset = 0
   for (const entry of entries) {
-    const name = Buffer.from(entry.name, "utf8")
-    const raw = Buffer.from(entry.data, "utf8")
+    const name = Buffer.isBuffer(entry.name) ? entry.name : Buffer.from(entry.name, "utf8")
+    const raw = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data, "utf8")
     const data = entry.method === 8 ? deflateRawSync(raw) : raw
     const crc = crc32(raw)
     const method = entry.method ?? 0
@@ -466,6 +466,95 @@ describe("Archive.extractZip", () => {
     )
 
     await expect(Archive.extractZip(zip, dest)).rejects.toThrow('unsafe symlink entry "dirlink/inner"')
+    expect(await fs.readdir(dest)).toEqual([])
+  })
+
+  test("refuses a symlink entry traversing a pre-existing destination symlink", async () => {
+    if (process.platform === "win32") return
+    await using tmp = await tmpdir()
+    const zip = path.join(tmp.path, "evil.zip")
+    const dest = path.join(tmp.path, "out")
+    const outside = path.join(tmp.path, "outside")
+    await fs.mkdir(dest, { recursive: true })
+    await fs.mkdir(outside, { recursive: true })
+    // Pre-existing link in the shared destination pointing outside it.
+    await fs.symlink(outside, path.join(dest, "shared"))
+    await fs.writeFile(
+      zip,
+      storedZip([
+        { name: "shared/newlink", data: "../escape", mode: 0o120777 },
+        { name: "real.txt", data: "real" },
+      ]),
+    )
+
+    await expect(Archive.extractZip(zip, dest)).rejects.toThrow('unsafe symlink entry "shared/newlink"')
+    expect(await fs.readdir(dest)).toEqual(["shared"])
+    expect(await fs.readdir(outside)).toEqual([])
+  })
+
+  test("refuses a regular entry traversing a pre-existing destination symlink", async () => {
+    if (process.platform === "win32") return
+    await using tmp = await tmpdir()
+    const zip = path.join(tmp.path, "evil.zip")
+    const dest = path.join(tmp.path, "out")
+    const outside = path.join(tmp.path, "outside")
+    await fs.mkdir(dest, { recursive: true })
+    await fs.mkdir(outside, { recursive: true })
+    await fs.symlink(outside, path.join(dest, "shared"))
+    await fs.writeFile(zip, storedZip([{ name: "shared/pwned.txt", data: "pwned" }]))
+
+    await expect(Archive.extractZip(zip, dest)).rejects.toThrow('unsafe symlink entry "shared/pwned.txt"')
+    expect(await fs.readdir(outside)).toEqual([])
+  })
+
+  test("still extracts into a destination that has unrelated in-tree symlinks", async () => {
+    if (process.platform === "win32") return
+    await using tmp = await tmpdir()
+    const zip = path.join(tmp.path, "ok.zip")
+    const dest = path.join(tmp.path, "out")
+    await fs.mkdir(dest, { recursive: true })
+    await fs.writeFile(path.join(dest, "real.txt"), "real")
+    await fs.symlink("real.txt", path.join(dest, "alias.txt"))
+    await fs.writeFile(zip, storedZip([{ name: "new.txt", data: "new" }]))
+
+    await Archive.extractZip(zip, dest)
+
+    expect(await fs.readFile(path.join(dest, "new.txt"), "utf8")).toBe("new")
+  })
+
+  test("refuses a symlink entry whose name is not valid UTF-8", async () => {
+    await using tmp = await tmpdir()
+    const zip = path.join(tmp.path, "evil.zip")
+    const dest = path.join(tmp.path, "out")
+    await fs.mkdir(dest, { recursive: true })
+    // 0xff is never valid UTF-8; without flag bit 11 a CP437 reading could
+    // differ from the lossy decode the validator would otherwise see.
+    await fs.writeFile(
+      zip,
+      storedZip([{ name: Buffer.from([0x6c, 0x69, 0x6e, 0x6b, 0xff]), data: "../escape", mode: 0o120777 }]),
+    )
+
+    await expect(Archive.extractZip(zip, dest)).rejects.toThrow("unsafe symlink entry")
+    expect(await fs.readdir(dest)).toEqual([])
+  })
+
+  test("refuses a symlink target that is not valid UTF-8", async () => {
+    await using tmp = await tmpdir()
+    const zip = path.join(tmp.path, "evil.zip")
+    const dest = path.join(tmp.path, "out")
+    await fs.mkdir(dest, { recursive: true })
+    await fs.writeFile(
+      zip,
+      storedZip([
+        {
+          name: "link",
+          data: Buffer.concat([Buffer.from("../escap", "utf8"), Buffer.from([0xff])]),
+          mode: 0o120777,
+        },
+      ]),
+    )
+
+    await expect(Archive.extractZip(zip, dest)).rejects.toThrow('unsafe symlink entry "link"')
     expect(await fs.readdir(dest)).toEqual([])
   })
 
