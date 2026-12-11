@@ -39,11 +39,6 @@ function walkTimes(value: unknown, convert: (ms: unknown) => unknown): unknown {
 const encodeTimes = (value: unknown): unknown =>
   walkTimes(value, (ms) => (DateTime.isDateTime(ms) ? DateTime.toEpochMillis(ms) : ms))
 
-// Server `time` fields are epoch-millis numbers (DateTimeUtcFromMillis is a
-// decode/encode pair), so JSON messages revive by number alone; only event
-// timestamps arrive as DateTime and are encoded to numbers above.
-const reviveTimes = (value: unknown): unknown => value
-
 function toJsonEvent(event: SessionEvent.Event): SessionReducer.SessionMessageEvent {
   const raw = event as unknown as { id: string; type: string; metadata?: Record<string, unknown>; data: Record<string, unknown> }
   return {
@@ -59,7 +54,10 @@ function toJsonMessage(message: SessionMessage.Message): JsonSessionMessage {
 }
 
 function toServerMessage(message: JsonSessionMessage): SessionMessage.Message {
-  return Schema.decodeUnknownSync(SessionMessage.Message)(reviveTimes(message))
+  // Server `time` fields are epoch-millis numbers (DateTimeUtcFromMillis is a
+  // decode/encode pair), so JSON messages revive by number alone; tool input
+  // strings are normalized by the shared core before they reach this decode.
+  return Schema.decodeUnknownSync(SessionMessage.Message)(message)
 }
 
 function wrapAdapter<Result>(adapter: Adapter<Result>): SessionReducer.Adapter<Result> {

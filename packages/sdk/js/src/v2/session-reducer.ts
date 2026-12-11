@@ -27,7 +27,8 @@ import { eventTime } from "./event-time.js"
  *
  * The wire event schema is unchanged: events are `{ id, type, data }` with
  * epoch-millis timestamps (legacy ISO strings / DateTime objects are
- * tolerated via `eventTime`, mirroring the client normalizer).
+ * tolerated via `eventTime`, mirroring the client normalizer; unparseable
+ * timestamps fall back to `Date.now()` rather than throwing).
  *
  * Shared semantics owned here: tool-input dedupe (incl. the retryable
  * provider-failure re-emit), pending → running → completed/error tool
@@ -65,6 +66,31 @@ type ToolContent = Extract<SessionMessageAssistant["content"][number], { type: "
 type ProviderMeta = NonNullable<ToolContent["provider"]>
 
 const timeOf = (value: unknown): number => eventTime(value)
+
+/**
+ * Tool `called` payloads normally carry a parsed input record, but providers
+ * can emit JSON-encoded (or doubly-encoded) strings. Running states require a
+ * record — an unparseable string becomes `{}` instead of blanking the tool.
+ * The server applies the same normalization on decode
+ * (`SessionMessage.normalizeToolInput`); mirroring it here keeps the strict
+ * server write path from throwing inside the projector transaction and
+ * rolling back the whole event.
+ */
+function toolInputOf(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>
+  if (typeof value !== "string") return {}
+  try {
+    const parsed: unknown = JSON.parse(value)
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>
+    if (typeof parsed === "string") {
+      const nested: unknown = JSON.parse(parsed)
+      if (nested && typeof nested === "object" && !Array.isArray(nested)) return nested as Record<string, unknown>
+    }
+  } catch {
+    // fall through to {}
+  }
+  return {}
+}
 
 function modelOf(value: unknown): ModelRef {
   const model = (value ?? {}) as { id?: unknown; providerID?: unknown; variant?: unknown }
@@ -298,13 +324,22 @@ export function update<Result>(adapter: Adapter<Result>, event: SessionMessageEv
     case "session.next.step.ended": {
       withAssistant((assistant) => {
         assistant.time.completed = timeOf(data.timestamp)
+        // Mirror the former server projector: an ended step clears failure /
+        // retry markers instead of leaving them on the projected row.
+        delete assistant.error
         if (typeof data.finish === "string") assistant.finish = data.finish
+        else delete assistant.finish
         if (typeof data.cost === "number") assistant.cost = data.cost
+        else delete assistant.cost
         if (data.tokens && typeof data.tokens === "object") {
           assistant.tokens = data.tokens as SessionMessageAssistant["tokens"]
+        } else {
+          delete assistant.tokens
         }
         if (typeof data.snapshot === "string" && data.snapshot) {
           assistant.snapshot = { ...assistant.snapshot, end: data.snapshot }
+        } else {
+          delete assistant.snapshot
         }
       })
       break
@@ -314,6 +349,9 @@ export function update<Result>(adapter: Adapter<Result>, event: SessionMessageEv
         assistant.time.completed = timeOf(data.timestamp)
         assistant.finish = "error"
         assistant.error = data.error as SessionMessageAssistant["error"]
+        delete assistant.cost
+        delete assistant.tokens
+        delete assistant.snapshot
       })
       break
     }
@@ -371,7 +409,7 @@ export function update<Result>(adapter: Adapter<Result>, event: SessionMessageEv
         const progress = match.state.status === "running" ? match.state : undefined
         match.state = {
           status: "running",
-          input: (data.input ?? {}) as Record<string, unknown>,
+          input: toolInputOf(data.input),
           structured: progress?.structured ?? {},
           content: progress?.content ?? [],
         }
@@ -506,9 +544,14 @@ export function update<Result>(adapter: Adapter<Result>, event: SessionMessageEv
       const current = adapter.getCurrentCompaction()
       if (current) {
         current.summary = text(data.text)
+        // Mirror the former server projector: absent optional fields clear
+        // any marker a prior (failed) attempt left on the row.
         if (typeof data.include === "string") current.include = data.include
+        else delete current.include
         if (data.status === "ok" || data.status === "failed") current.status = data.status
+        else delete current.status
         if (typeof data.error === "string") current.error = data.error
+        else delete current.error
         adapter.updateCompaction(current)
       }
       break
