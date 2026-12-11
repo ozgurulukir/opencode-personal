@@ -23,10 +23,8 @@ import { errorMessage } from "@/util/error"
 import * as Log from "@opencode-ai/core/util/log"
 import { isRecord } from "@/util/record"
 import { SyncEvent } from "@/sync"
-import { SessionEvent } from "@/v2/session-event"
 import { SessionMessage } from "@/v2/session-message"
-import { Modelv2 } from "@/v2/model"
-import * as DateTime from "effect/DateTime"
+import { createSessionEventEmitter } from "./loop/session-event-emitter"
 
 const DOOM_LOOP_THRESHOLD = 3
 const log = Log.create({ service: "session.processor" })
@@ -136,6 +134,16 @@ export const layer: Layer.Layer<
         reasoningMap: {},
       }
       let aborted = false
+      // Per-session emitter (#812): owns timestamp creation, summary gating,
+      // and legacy-ID threading for every V2 emission below. `sync` stays the
+      // injected dependency; the message is read by reference so summary
+      // flips mid-stream are seen.
+      const events = createSessionEventEmitter({
+        sync,
+        sessionID: ctx.sessionID,
+        model: ctx.model,
+        message: () => ctx.assistantMessage,
+      })
       const slog = log.clone().tag("session.id", input.sessionID).tag("messageID", input.assistantMessage.id)
 
       const parse = (e: unknown) =>
@@ -226,12 +234,7 @@ export const layer: Layer.Layer<
         return true
       })
 
-      // Tool calls are forbidden while generating a compaction summary.
-      const assertNotDuringSummary = (toolName: string) => {
-        if (ctx.assistantMessage.summary) {
-          throw new Error(`Tool call not allowed while generating summary: ${toolName}`)
-        }
-      }
+      const assertNotDuringSummary = events.assertNotDuringSummary
 
       const handleEvent = Effect.fnUntraced(function* (value: StreamEvent) {
         switch (value.type) {
@@ -241,12 +244,7 @@ export const layer: Layer.Layer<
 
           case "reasoning-start":
             if (value.id in ctx.reasoningMap) return
-            // V2 read-model projection: emit the SessionEvent so V2 projectors populate SessionMessageTable.
-            yield* sync.run(SessionEvent.Reasoning.Started.Sync, {
-              sessionID: ctx.sessionID,
-              reasoningID: value.id,
-              timestamp: DateTime.makeUnsafe(Date.now()),
-            })
+            yield* events.emitReasoningStarted(value.id)
             ctx.reasoningMap[value.id] = {
               id: PartID.ascending(),
               messageID: ctx.assistantMessage.id,
@@ -270,23 +268,12 @@ export const layer: Layer.Layer<
               field: "text",
               delta: value.text,
             })
-            yield* sync.run(SessionEvent.Reasoning.Delta.Sync, {
-              sessionID: ctx.sessionID,
-              reasoningID: value.id,
-              delta: value.text,
-              timestamp: DateTime.makeUnsafe(Date.now()),
-            })
+            yield* events.emitReasoningDelta({ reasoningID: value.id, delta: value.text })
             return
 
           case "reasoning-end":
             if (!(value.id in ctx.reasoningMap)) return
-            // V2 read-model projection: emit the SessionEvent so V2 projectors populate SessionMessageTable.
-            yield* sync.run(SessionEvent.Reasoning.Ended.Sync, {
-              sessionID: ctx.sessionID,
-              reasoningID: value.id,
-              text: ctx.reasoningMap[value.id].text,
-              timestamp: DateTime.makeUnsafe(Date.now()),
-            })
+            yield* events.emitReasoningEnded({ reasoningID: value.id, text: ctx.reasoningMap[value.id].text })
             // oxlint-disable-next-line no-self-assign -- reactivity trigger
             ctx.reasoningMap[value.id].text = ctx.reasoningMap[value.id].text
             ctx.reasoningMap[value.id].time = { ...ctx.reasoningMap[value.id].time, end: Date.now() }
@@ -297,13 +284,7 @@ export const layer: Layer.Layer<
 
           case "tool-input-start":
             assertNotDuringSummary(value.toolName)
-            // V2 read-model projection: emit the SessionEvent so V2 projectors populate SessionMessageTable.
-            yield* sync.run(SessionEvent.Tool.Input.Started.Sync, {
-              sessionID: ctx.sessionID,
-              callID: value.id,
-              name: value.toolName,
-              timestamp: DateTime.makeUnsafe(Date.now()),
-            })
+            yield* events.emitToolInputStarted({ callID: value.id, name: value.toolName })
             const part = yield* session.updatePart({
               id: ctx.toolcalls[value.id]?.partID ?? PartID.ascending(),
               messageID: ctx.assistantMessage.id,
@@ -326,13 +307,7 @@ export const layer: Layer.Layer<
             return
 
           case "tool-input-end": {
-            // V2 read-model projection: emit the SessionEvent so V2 projectors populate SessionMessageTable.
-            yield* sync.run(SessionEvent.Tool.Input.Ended.Sync, {
-              sessionID: ctx.sessionID,
-              callID: value.id,
-              text: "",
-              timestamp: DateTime.makeUnsafe(Date.now()),
-            })
+            yield* events.emitToolInputEnded(value.id)
             return
           }
 
@@ -340,17 +315,12 @@ export const layer: Layer.Layer<
             assertNotDuringSummary(value.toolName)
             const input = SessionMessage.normalizeToolInput(value.input)
             const toolCall = yield* readToolCall(value.toolCallId)
-            // V2 read-model projection: emit the SessionEvent so V2 projectors populate SessionMessageTable.
-            yield* sync.run(SessionEvent.Tool.Called.Sync, {
-              sessionID: ctx.sessionID,
+            yield* events.emitToolCalled({
               callID: value.toolCallId,
               tool: value.toolName,
               input,
-              provider: {
-                executed: toolCall?.part.metadata?.providerExecuted === true,
-                ...(value.providerMetadata ? { metadata: value.providerMetadata } : {}),
-              },
-              timestamp: DateTime.makeUnsafe(Date.now()),
+              providerExecuted: toolCall?.part.metadata?.providerExecuted === true,
+              providerMetadata: value.providerMetadata,
             })
             yield* updateToolCall(value.toolCallId, (match) => ({
               ...match,
@@ -421,9 +391,7 @@ export const layer: Layer.Layer<
                   : `${value.output.output}\n\n[${omitted} image${omitted === 1 ? "" : "s"} omitted: could not be resized below the inline image size limit.]`,
               attachments: attachments?.length ? attachments : undefined,
             }
-            // V2 read-model projection: emit the SessionEvent so V2 projectors populate SessionMessageTable.
-            yield* sync.run(SessionEvent.Tool.Success.Sync, {
-              sessionID: ctx.sessionID,
+            yield* events.emitToolSuccess({
               callID: value.toolCallId,
               structured: output.metadata,
               content: [
@@ -438,10 +406,7 @@ export const layer: Layer.Layer<
                   name: item.filename,
                 })) ?? []),
               ],
-              provider: {
-                executed: toolCall?.part.metadata?.providerExecuted === true,
-              },
-              timestamp: DateTime.makeUnsafe(Date.now()),
+              providerExecuted: toolCall?.part.metadata?.providerExecuted === true,
             })
             yield* completeToolCall(value.toolCallId, output)
             return
@@ -449,18 +414,10 @@ export const layer: Layer.Layer<
 
           case "tool-error": {
             const toolCall = yield* readToolCall(value.toolCallId)
-            // V2 read-model projection: emit the SessionEvent so V2 projectors populate SessionMessageTable.
-            yield* sync.run(SessionEvent.Tool.Failed.Sync, {
-              sessionID: ctx.sessionID,
+            yield* events.emitToolFailed({
               callID: value.toolCallId,
-              error: {
-                type: "unknown",
-                message: errorMessage(value.error),
-              },
-              provider: {
-                executed: toolCall?.part.metadata?.providerExecuted === true,
-              },
-              timestamp: DateTime.makeUnsafe(Date.now()),
+              error: value.error,
+              providerExecuted: toolCall?.part.metadata?.providerExecuted === true,
             })
             yield* failToolCall(value.toolCallId, value.error)
             return
@@ -471,21 +428,7 @@ export const layer: Layer.Layer<
 
           case "start-step":
             if (!ctx.snapshot) ctx.snapshot = yield* snapshot.track()
-            if (!ctx.assistantMessage.summary) {
-              // V2 read-model projection: emit the SessionEvent so V2 projectors populate SessionMessageTable.
-              yield* sync.run(SessionEvent.Step.Started.Sync, {
-                sessionID: ctx.sessionID,
-                legacyMessageID: input.assistantMessage.id,
-                agent: input.assistantMessage.agent,
-                model: {
-                  id: Modelv2.ID.make(ctx.model.id),
-                  providerID: Modelv2.ProviderID.make(ctx.model.providerID),
-                  variant: Modelv2.VariantID.make(input.assistantMessage.variant ?? "default"),
-                },
-                snapshot: ctx.snapshot,
-                timestamp: DateTime.makeUnsafe(Date.now()),
-              })
-            }
+            yield* events.emitStepStarted(ctx.snapshot)
             yield* session.updatePart({
               id: PartID.ascending(),
               messageID: ctx.assistantMessage.id,
@@ -502,17 +445,12 @@ export const layer: Layer.Layer<
               usage: value.usage,
               metadata: value.providerMetadata,
             })
-            if (!ctx.assistantMessage.summary) {
-              // V2 read-model projection: emit the SessionEvent so V2 projectors populate SessionMessageTable.
-              yield* sync.run(SessionEvent.Step.Ended.Sync, {
-                sessionID: ctx.sessionID,
-                finish: value.finishReason,
-                cost: usage.cost,
-                tokens: usage.tokens,
-                snapshot: completedSnapshot,
-                timestamp: DateTime.makeUnsafe(Date.now()),
-              })
-            }
+            yield* events.emitStepEnded({
+              finish: value.finishReason,
+              cost: usage.cost,
+              tokens: usage.tokens,
+              snapshot: completedSnapshot,
+            })
             ctx.assistantMessage.finish = value.finishReason
             ctx.assistantMessage.cost += usage.cost
             ctx.assistantMessage.tokens = {
@@ -577,13 +515,7 @@ export const layer: Layer.Layer<
           }
 
           case "text-start":
-            if (!ctx.assistantMessage.summary) {
-              // V2 read-model projection: emit the SessionEvent so V2 projectors populate SessionMessageTable.
-              yield* sync.run(SessionEvent.Text.Started.Sync, {
-                sessionID: ctx.sessionID,
-                timestamp: DateTime.makeUnsafe(Date.now()),
-              })
-            }
+            yield* events.emitTextStarted()
             ctx.currentText = {
               id: PartID.ascending(),
               messageID: ctx.assistantMessage.id,
@@ -607,23 +539,7 @@ export const layer: Layer.Layer<
               field: "text",
               delta: value.text,
             })
-            if (ctx.assistantMessage.summary) {
-              // Compaction summaries suppress Text.* events (see the text-start /
-              // text-end guards), so stream progress through the compaction channel.
-              // Without this the TUI compaction view sticks at "compacting..." with
-              // zero updates until Ended.
-              yield* sync.run(SessionEvent.Compaction.Delta.Sync, {
-                sessionID: ctx.sessionID,
-                timestamp: DateTime.makeUnsafe(Date.now()),
-                text: value.text,
-              })
-            } else {
-              yield* sync.run(SessionEvent.Text.Delta.Sync, {
-                sessionID: ctx.sessionID,
-                delta: value.text,
-                timestamp: DateTime.makeUnsafe(Date.now()),
-              })
-            }
+            yield* events.emitTextDelta(value.text)
             return
 
           case "text-end":
@@ -644,14 +560,7 @@ export const layer: Layer.Layer<
             // content rather than in a separate reasoning_text field. Strip
             // these tags so they don't appear as raw markers in the output.
             ctx.currentText.text = ctx.currentText.text.replace(/<\/?mm:think>/g, "")
-            if (!ctx.assistantMessage.summary) {
-              // V2 read-model projection: emit the SessionEvent so V2 projectors populate SessionMessageTable.
-              yield* sync.run(SessionEvent.Text.Ended.Sync, {
-                sessionID: ctx.sessionID,
-                text: ctx.currentText.text,
-                timestamp: DateTime.makeUnsafe(Date.now()),
-              })
-            }
+            yield* events.emitTextEnded(ctx.currentText.text)
             {
               const end = Date.now()
               ctx.currentText.time = { start: ctx.currentText.time?.start ?? end, end }
@@ -742,16 +651,7 @@ export const layer: Layer.Layer<
             ctx.compactionReason = "provider-rejected"
             return
           }
-          if (!ctx.assistantMessage.summary) {
-            yield* sync.run(SessionEvent.Step.Failed.Sync, {
-              sessionID: ctx.sessionID,
-              error: {
-                type: "unknown",
-                message: errorMessage(e),
-              },
-              timestamp: DateTime.makeUnsafe(Date.now()),
-            })
-          }
+          yield* events.emitStepFailed({ error: e, type: "unknown" })
           ctx.assistantMessage.error = error
           yield* bus.publish(Session.Event.Error, {
             sessionID: ctx.assistantMessage.sessionID,
@@ -760,17 +660,7 @@ export const layer: Layer.Layer<
           yield* status.set(ctx.sessionID, { type: "idle" })
           return
         }
-        if (!ctx.assistantMessage.summary) {
-          // V2 read-model projection: emit the SessionEvent so V2 projectors populate SessionMessageTable.
-          yield* sync.run(SessionEvent.Step.Failed.Sync, {
-            sessionID: ctx.sessionID,
-            error: {
-              type: aborted ? "aborted" : "unknown",
-              message: errorMessage(e),
-            },
-            timestamp: DateTime.makeUnsafe(Date.now()),
-          })
-        }
+        yield* events.emitStepFailed({ error: e, type: aborted ? "aborted" : "unknown" })
         ctx.assistantMessage.error = error
         yield* bus.publish(Session.Event.Error, {
           sessionID: ctx.assistantMessage.sessionID,
@@ -838,16 +728,7 @@ export const layer: Layer.Layer<
                   Effect.gen(function* () {
                     // Drop the failed attempt's parts before the retry re-runs the stream.
                     yield* discardFailedAttemptParts
-                    // V2 read-model projection: emit the SessionEvent so V2 projectors populate SessionMessageTable.
-                    yield* sync.run(SessionEvent.Retried.Sync, {
-                      sessionID: ctx.sessionID,
-                      attempt: info.attempt,
-                      error: {
-                        message: info.message,
-                        isRetryable: true,
-                      },
-                      timestamp: DateTime.makeUnsafe(Date.now()),
-                    })
+                    yield* events.emitRetried({ attempt: info.attempt, message: info.message })
                     yield* status.set(ctx.sessionID, {
                       type: "retry",
                       attempt: info.attempt,
