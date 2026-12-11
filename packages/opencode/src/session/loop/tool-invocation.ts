@@ -21,8 +21,9 @@
 // Deps-object pattern, matching the sibling loop helpers: services are
 // threaded in explicitly. #811 note: the subtask path is intentionally NOT
 // migrated yet, but `makeToolContext` is shaped for it — `updatePart`,
-// `message` and `ruleset` are configuration, so subtask's session-backed
-// part updates, its assistant-message reference and its `parentRuleset`
+// `emitProgress` (bound once via `toolProgressEmitter`'s `message()`) and
+// `ruleset` are configuration, so subtask's session-backed part updates,
+// its assistant-message reference and its `parentRuleset`
 // can be supplied without changing this module (its own cancellation
 // handling stays subtask's responsibility).
 import { Effect } from "effect"
