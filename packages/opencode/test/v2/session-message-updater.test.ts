@@ -628,3 +628,56 @@ test("retried clears the failed attempt's content so the retry does not duplicat
   expect(texts).toContain("after")
   expect(texts).not.toContain("partial")
 })
+
+test("tool.called with a JSON-encoded string input is normalized instead of throwing on decode", () => {
+  // Providers can emit tool input as a JSON string rather than a parsed
+  // record. The shared core normalizes it (mirroring
+  // SessionMessage.normalizeToolInput) so the strict server decode in
+  // toServerMessage cannot throw inside the projector transaction.
+  const state: SessionMessageUpdater.MemoryState = { messages: [] }
+  const sessionID = SessionID.make("session")
+  const update = (event: SessionEvent.Event) => SessionMessageUpdater.update(SessionMessageUpdater.memory(state), event)
+  const model = {
+    id: Modelv2.ID.make("model"),
+    providerID: Modelv2.ProviderID.make("provider"),
+    variant: Modelv2.VariantID.make("default"),
+  }
+
+  update({
+    id: EventV2.ID.create(),
+    type: "session.next.step.started",
+    data: { sessionID, timestamp: DateTime.makeUnsafe(1), agent: "build", model },
+  } satisfies SessionEvent.Event)
+  update({
+    id: EventV2.ID.create(),
+    type: "session.next.tool.input.started",
+    data: { sessionID, timestamp: DateTime.makeUnsafe(2), callID: "call", name: "bash" },
+  } satisfies SessionEvent.Event)
+  // `tool` is required by the schema but unused by the projector; input is
+  // deliberately a string (schema-violating) to exercise the normalization.
+  update({
+    id: EventV2.ID.create(),
+    type: "session.next.tool.called",
+    data: {
+      sessionID,
+      timestamp: DateTime.makeUnsafe(3),
+      callID: "call",
+      tool: "bash",
+      input: JSON.stringify({ command: "ls" }),
+      provider: { executed: true },
+    } as unknown as Extract<SessionEvent.Event, { type: "session.next.tool.called" }>["data"],
+  } satisfies SessionEvent.Event)
+
+  const assistant = state.messages[0]
+  expect(assistant?.type).toBe("assistant")
+  if (assistant?.type !== "assistant") return
+  const tool = assistant.content.find((item) => item.type === "tool")
+  expect(tool?.type).toBe("tool")
+  if (tool?.type !== "tool") return
+  expect(tool.state).toEqual({
+    status: "running",
+    input: { command: "ls" },
+    structured: {},
+    content: [],
+  })
+})

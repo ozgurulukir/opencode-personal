@@ -16,6 +16,7 @@ import type { Message, Part } from "@opencode-ai/sdk/v2/client"
 import { SESSION_CACHE_LIMIT, dropSessionCaches, pickSessionCacheEvictions } from "./global-sync/session-cache"
 import { diffs as list } from "@/utils/diffs"
 import { messageText, sessionMessagesToV1 } from "./global-sync/v2-adapter"
+import { mergeSessionShadow } from "./global-sync/session-shadow"
 
 const SKIP_PARTS = new Set(["patch", "step-start", "step-finish"])
 
@@ -325,10 +326,12 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       // the older boundary was exhausted).
       const cursor = messages.data?.cursor.next
       // Pages are newest-first; the store slices are ascending (oldest first).
-      const converted = sessionMessagesToV1(items.toReversed(), input.sessionID)
+      const ascending = items.toReversed()
+      const converted = sessionMessagesToV1(ascending, input.sessionID)
       return {
         session: converted.session,
         part: Object.entries(converted.part).map(([id, part]) => ({ id, part })),
+        messages: ascending,
         cursor,
         complete: items.length < input.limit,
       }
@@ -359,6 +362,9 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
           const [store] = globalSync.child(input.directory, { bootstrap: false })
           const cached = input.mode === "prepend" ? (store.message[input.sessionID] ?? []) : []
           const message = input.mode === "prepend" ? merge(cached, next.session) : next.session
+          // Seed the shared-reducer shadow from the loaded ascending page so
+          // live events continue from the same projection the store shows.
+          mergeSessionShadow(store, input.sessionID, page.messages)
           batch(() => {
             input.setStore("message", input.sessionID, reconcile(message, { key: "id" }))
             for (const p of next.part) {

@@ -1,6 +1,7 @@
 export * from "./client.js"
 export * from "./event-time.js"
 export * from "./legacy.js"
+export * from "./session-reducer.js"
 export * from "./server.js"
 
 import { createOpencodeClient } from "./client.js"

@@ -9,9 +9,13 @@ the V2-to-V1 conversion in `v2-adapter.ts`; do not recreate conversion logic in
 - `sessionMessagesToV1()` converts ascending projected V2 history into the
   store's message and part slices. The fetchers request V2 pages newest-first
   and reverse them before conversion.
-- The event reducer consumes native `session.next.*` events and uses the same
-  factories/part-ID scheme as the load path. Deterministic padded part IDs are
-  required for sorted inserts and re-fetch merges.
+- Live `session.next.*` message events run through the shared reducer core
+  (`@opencode-ai/sdk/v2/session-reducer`, #736) into a plain per-session
+  shadow (`session-shadow.ts`); only the touched window is converted with
+  `sessionMessagesToV1` and reconciled into the store, so event-path and
+  load-path shapes (incl. deterministic padded part IDs) stay identical by
+  construction. Load paths seed the shadow via `mergeSessionShadow`
+  (`sync.tsx` `loadMessages`, `prefetch-pump.ts`).
 - Shell and compaction messages expand into the legacy renderer's wrapper
   shapes. Synthetic messages become parts only when `parseCommentNote()` marks
   them as renderable comment notes.
@@ -30,7 +34,11 @@ the V2-to-V1 conversion in `v2-adapter.ts`; do not recreate conversion logic in
     locked by `prompt-text-roundtrip.test.ts`.
 - `question.*`, `lsp.updated`, `vcs.branch.updated`, and
   `server.instance.disposed` remain infrastructure events outside the V2
-  message projection. Preserve their existing handlers.
+  message projection. Preserve their existing handlers. Client-only concerns
+  that stay local to `event-reducer.ts`: session list/total, permission and
+  question lifecycles, vcs branch cache, optimistic prompt
+  insert/resolve, pending session-patch buffers, session cache trimming,
+  and the lsp/disposal routing above.
 
 The V1-shaped store and renderer are an intentional compatibility boundary for
 this batch. A future renderer migration must replace the adapter and its tests

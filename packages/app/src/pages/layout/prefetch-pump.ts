@@ -15,6 +15,7 @@ import {
   shouldSkipSessionPrefetch,
 } from "@/context/global-sync/session-prefetch"
 import { sessionMessagesToV1 } from "@/context/global-sync/v2-adapter"
+import { mergeSessionShadow } from "@/context/global-sync/session-shadow"
 import { createPrefetchQueues } from "./prefetch-queue"
 
 const PREFETCH_CHUNK = 200
@@ -139,7 +140,9 @@ export function createSessionPrefetchPump(input: {
             // Pages are newest-first; the store slices are ascending (oldest
             // first). Convert through the V2→V1 adapter so prefetched data
             // matches what the event stream writes.
-            const converted = sessionMessagesToV1(items.toReversed(), sessionID)
+            const ascending = items.toReversed()
+            const converted = sessionMessagesToV1(ascending, sessionID)
+            mergeSessionShadow(store, sessionID, ascending)
             const sorted = mergeByID([], converted.session)
             const stale = markPrefetched(directory, sessionID)
             const cursor = messages.data?.cursor.next
