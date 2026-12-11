@@ -23,7 +23,7 @@ export const ElixirLS: Info = {
       const elixirLsPath = path.join(Global.Path.bin, "elixir-ls")
       binary = path.join(
         Global.Path.bin,
-        "elixir-ls-master",
+        "elixir-ls-0.31.1",
         "release",
         process.platform === "win32" ? "language_server.bat" : "language_server.sh",
       )
@@ -38,7 +38,14 @@ export const ElixirLS: Info = {
         if (Flag.OPENCODE_DISABLE_LSP_DOWNLOAD) return
         log.info("downloading elixir-ls from GitHub releases")
 
-        const response = await fetch("https://github.com/elixir-lsp/elixir-ls/archive/refs/heads/master.zip")
+        // Pinned release tag instead of the moving `refs/heads/master` tip
+        // (#742). The published release asset is a flat launcher bundle with
+        // no sources to build, so the source archive (still built below via
+        // mix) is pinned by tag; GitHub publishes no checksum for source
+        // archives, so HTTPS + the immutable tag is the integrity boundary.
+        const response = await fetch(
+          "https://github.com/elixir-lsp/elixir-ls/archive/refs/tags/v0.31.1.zip",
+        )
         if (!response.ok) return
         const zipPath = path.join(Global.Path.bin, "elixir-ls.zip")
         if (response.body) await Filesystem.writeStream(zipPath, response.body)
@@ -56,7 +63,7 @@ export const ElixirLS: Info = {
           recursive: true,
         })
 
-        const cwd = path.join(Global.Path.bin, "elixir-ls-master")
+        const cwd = path.join(Global.Path.bin, "elixir-ls-0.31.1")
         const env = { MIX_ENV: "prod", ...process.env }
         await Process.run(["mix", "deps.get"], { cwd, env })
         await Process.run(["mix", "compile"], { cwd, env })

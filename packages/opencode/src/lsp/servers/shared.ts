@@ -109,6 +109,59 @@ export const NearestRoot = (includePatterns: string[], excludePatterns?: string[
   }
 }
 
+import { createHash } from "node:crypto"
+import { createWriteStream } from "node:fs"
+import { Readable } from "node:stream"
+import { pipeline } from "node:stream/promises"
+
+// Stream a download to disk while computing its SHA-256, so verification
+// never holds the whole archive in memory. Returns the hex digest of the
+// bytes actually written.
+export const downloadHashing = async (url: string, dest: string): Promise<string> => {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`download failed: ${response.status} ${response.statusText} for ${url}`)
+  if (!response.body) throw new Error(`download has no body: ${url}`)
+  const hash = createHash("sha256")
+  const sink = createWriteStream(dest)
+  await pipeline(
+    Readable.fromWeb(response.body as unknown as Parameters<typeof Readable.fromWeb>[0]),
+    async function* (source: AsyncIterable<Uint8Array>) {
+      for await (const chunk of source) {
+        hash.update(chunk)
+        yield chunk
+      }
+    },
+    sink,
+  )
+  return hash.digest("hex")
+}
+
+// Fail-closed checksum gate for downloaded LSP archives: a mismatch (or a
+// missing/malformed expected digest) refuses installation before extraction.
+// `expected` may carry the `sha256:` prefix GitHub's API publishes.
+export const verifySha256 = (actual: string, expected: string | undefined, server: string): boolean => {
+  const want = expected?.replace(/^sha256:/i, "").trim().toLowerCase()
+  if (!want || !/^[0-9a-f]{64}$/.test(want)) {
+    log.error(`refusing ${server} download: no usable sha256 digest published`, { expected })
+    return false
+  }
+  if (actual.toLowerCase() !== want) {
+    log.error(`refusing ${server} download: sha256 mismatch`, { actual, expected: want })
+    return false
+  }
+  return true
+}
+
+// Parse a HashiCorp-style SHA256SUMS file (`<hex>  <filename>` per line) and
+// return the digest listed for `filename`, if any.
+export const sha256SumsLookup = (sums: string, filename: string): string | undefined => {
+  for (const line of sums.split(/\r?\n/)) {
+    const match = /^([0-9a-f]{64})\s+\*?(\S+)\s*$/.exec(line.trim())
+    if (match && match[2] === filename) return match[1]
+  }
+  return undefined
+}
+
 export interface Info {
   id: string
   extensions: string[]

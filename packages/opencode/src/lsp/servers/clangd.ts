@@ -1,4 +1,19 @@
-import { type Info, NearestRoot, run, spawn, which, path, fs, log, Filesystem, Flag, Global, Archive } from "./shared"
+import {
+  type Info,
+  NearestRoot,
+  run,
+  spawn,
+  which,
+  path,
+  fs,
+  log,
+  Filesystem,
+  Flag,
+  Global,
+  Archive,
+  downloadHashing,
+  verifySha256,
+} from "./shared"
 
 export const Clangd: Info = {
   id: "clangd",
@@ -50,7 +65,7 @@ export const Clangd: Info = {
 
     const release: {
       tag_name?: string
-      assets?: { name?: string; browser_download_url?: string }[]
+      assets?: { name?: string; browser_download_url?: string; digest?: string }[]
     } = await releaseResponse.json()
 
     const tag = release.tag_name
@@ -71,7 +86,7 @@ export const Clangd: Info = {
     }
 
     const assets = release.assets ?? []
-    const valid = (item: { name?: string; browser_download_url?: string }) => {
+    const valid = (item: { name?: string; browser_download_url?: string; digest?: string }) => {
       if (!item.name) return false
       if (!item.browser_download_url) return false
       if (!item.name.includes(token)) return false
@@ -97,19 +112,25 @@ export const Clangd: Info = {
     // the download can only come from the clangd/clangd release CDN. The API
     // response is user-manipulable content for forked/mirrored repos.
     const downloadUrl = `https://github.com/clangd/clangd/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(name)}`
-    const downloadResponse = await fetch(downloadUrl)
-    if (!downloadResponse.ok) {
-      log.error("Failed to download clangd")
-      return
-    }
 
     const archive = path.join(Global.Path.bin, name)
-    const buf = await downloadResponse.arrayBuffer()
-    if (buf.byteLength === 0) {
-      log.error("Failed to write clangd archive")
+    const digest = await downloadHashing(downloadUrl, archive).catch((error) => {
+      log.error("Failed to download clangd", { error })
+      return undefined
+    })
+    if (!digest) return
+    // Verify against the digest GitHub publishes for the release asset before
+    // extraction; a tampered/mirror-swapped archive never reaches the disk
+    // as an executable (#742).
+    const archiveStat = await fs.stat(archive).catch(() => undefined)
+    if (
+      !verifySha256(digest, asset.digest, "clangd") ||
+      !archiveStat ||
+      archiveStat.size === 0
+    ) {
+      await fs.rm(archive, { force: true })
       return
     }
-    await Filesystem.write(archive, Buffer.from(buf))
 
     const zip = name.endsWith(".zip")
     const tar = name.endsWith(".tar.xz")

@@ -1,5 +1,6 @@
 // oxlint-disable typescript/no-unsafe-type-assertion
 import { afterAll, describe, expect, spyOn, test } from "bun:test"
+import { createHash } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
@@ -406,6 +407,12 @@ describe("Zls LSP Info", () => {
       const ext = platform === "win32" ? "zip" : "tar.xz"
       const assetName = `zls-${zlsArch}-${zlsPlatform}.${ext}`
 
+      // The installer streams the download through downloadHashing and
+      // verifies it against the release asset digest (#742), so the mock
+      // fetch must serve a real body whose sha256 matches.
+      const payload = new TextEncoder().encode("mock-zls-archive")
+      const digest = `sha256:${createHash("sha256").update(payload).digest("hex")}`
+
       const origFetch = globalThis.fetch
       globalThis.fetch = (async (input: RequestInfo | URL) => {
         const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
@@ -417,6 +424,7 @@ describe("Zls LSP Info", () => {
                 {
                   name: assetName,
                   browser_download_url: `https://github.com/zigtools/zls/releases/download/v0.13.0/${assetName}`,
+                  digest,
                 },
               ],
             }),
@@ -425,7 +433,7 @@ describe("Zls LSP Info", () => {
         if (urlStr.includes("github.com/zigtools/zls/releases/download")) {
           return {
             ok: true,
-            body: {} as ReadableStream,
+            body: new Response(payload).body as ReadableStream,
           }
         }
         return { ok: false }

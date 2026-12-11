@@ -9,11 +9,17 @@ import {
   fs,
   os,
   log,
-  Filesystem,
   Flag,
   Global,
 } from "./shared"
 import { createHash } from "node:crypto"
+import { downloadHashing, verifySha256 } from "./shared"
+
+// Pinned Eclipse snapshot: `-latest.tar.gz` is a moving symlink, so pin an
+// immutable snapshot file and verify its published .sha256 sidecar (#742).
+// Bump both together when updating.
+const JDTLS_SNAPSHOT = "jdt-language-server-1.65.0-202612102129.tar.gz"
+const JDTLS_SHA256 = "ed8311d037f30a62ebeb7232e35ceb8a5592d5ddceb50ce56059bf4c364f1b3b"
 
 export const JDTLS: Info = {
   id: "jdtls",
@@ -63,17 +69,20 @@ export const JDTLS: Info = {
       if (Flag.OPENCODE_DISABLE_LSP_DOWNLOAD) return
       log.info("Downloading JDTLS LSP server.")
       await fs.mkdir(distPath, { recursive: true })
-      const releaseURL =
-        "https://www.eclipse.org/downloads/download.php?file=/jdtls/snapshots/jdt-language-server-latest.tar.gz"
+      const releaseURL = `https://www.eclipse.org/downloads/download.php?file=/jdtls/snapshots/${JDTLS_SNAPSHOT}`
       const archiveName = "release.tar.gz"
 
       log.info("Downloading JDTLS archive", { url: releaseURL, dest: distPath })
-      const download = await fetch(releaseURL)
-      if (!download.ok || !download.body) {
-        log.error("Failed to download JDTLS", { status: download.status, statusText: download.statusText })
+      const archivePath = path.join(distPath, archiveName)
+      const digest = await downloadHashing(releaseURL, archivePath).catch((error) => {
+        log.error("Failed to download JDTLS", { error })
+        return undefined
+      })
+      if (!digest) return
+      if (!verifySha256(digest, JDTLS_SHA256, "jdtls")) {
+        await fs.rm(archivePath, { force: true })
         return
       }
-      await Filesystem.writeStream(path.join(distPath, archiveName), download.body)
 
       log.info("Extracting JDTLS archive")
       const tarResult = await run(["tar", "-xzf", archiveName], { cwd: distPath })

@@ -1,4 +1,19 @@
-import { type Info, NearestRoot, run, spawn, which, path, fs, log, Filesystem, Flag, Global, Archive } from "./shared"
+import {
+  type Info,
+  NearestRoot,
+  run,
+  spawn,
+  which,
+  path,
+  fs,
+  log,
+  Filesystem,
+  Flag,
+  Global,
+  Archive,
+  downloadHashing,
+  verifySha256,
+} from "./shared"
 
 export const Tinymist: Info = {
   id: "tinymist",
@@ -19,7 +34,7 @@ export const Tinymist: Info = {
 
       const release = (await response.json()) as {
         tag_name?: string
-        assets?: { name?: string; browser_download_url?: string }[]
+        assets?: { name?: string; browser_download_url?: string; digest?: string }[]
       }
 
       const platform = process.platform
@@ -49,14 +64,16 @@ export const Tinymist: Info = {
         return
       }
 
-      const downloadResponse = await fetch(asset.browser_download_url)
-      if (!downloadResponse.ok) {
-        log.error("Failed to download tinymist")
+      const tempPath = path.join(Global.Path.bin, assetName)
+      const digest = await downloadHashing(asset.browser_download_url, tempPath).catch((error) => {
+        log.error("Failed to download tinymist", { error })
+        return undefined
+      })
+      if (!digest) return
+      if (!verifySha256(digest, asset.digest, "tinymist")) {
+        await fs.rm(tempPath, { force: true })
         return
       }
-
-      const tempPath = path.join(Global.Path.bin, assetName)
-      if (downloadResponse.body) await Filesystem.writeStream(tempPath, downloadResponse.body)
 
       if (ext === "zip") {
         const ok = await Archive.extractZip(tempPath, Global.Path.bin)

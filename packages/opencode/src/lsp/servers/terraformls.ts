@@ -1,4 +1,19 @@
-import { type Info, NearestRoot, spawn, which, path, fs, log, Filesystem, Flag, Global, Archive } from "./shared"
+import {
+  type Info,
+  NearestRoot,
+  spawn,
+  which,
+  path,
+  fs,
+  log,
+  Filesystem,
+  Flag,
+  Global,
+  Archive,
+  downloadHashing,
+  verifySha256,
+  sha256SumsLookup,
+} from "./shared"
 
 export const TerraformLS: Info = {
   id: "terraform",
@@ -35,14 +50,31 @@ export const TerraformLS: Info = {
         return
       }
 
-      const downloadResponse = await fetch(build.url)
-      if (!downloadResponse.ok) {
-        log.error("Failed to download terraform-ls")
+      // Verify against HashiCorp's published SHA256SUMS for this release
+      // before extraction (#742); the sums file is fetched from the same
+      // release base the build URL was taken from.
+      const version = release.version
+      if (!version || !/^[0-9]+(\.[0-9]+)*(-[a-zA-Z0-9.]+)?$/.test(version)) {
+        log.error("terraform-ls release did not include a valid version", { version })
         return
       }
+      const assetName = build.url.split("/").at(-1) ?? ""
+      const sumsResponse = await fetch(
+        `https://releases.hashicorp.com/terraform-ls/${version}/terraform-ls_${version}_SHA256SUMS`,
+      ).catch(() => undefined)
+      const sums = sumsResponse?.ok ? await sumsResponse.text().catch(() => "") : ""
+      const expected = sha256SumsLookup(sums, assetName)
 
       const tempPath = path.join(Global.Path.bin, "terraform-ls.zip")
-      if (downloadResponse.body) await Filesystem.writeStream(tempPath, downloadResponse.body)
+      const digest = await downloadHashing(build.url, tempPath).catch((error) => {
+        log.error("Failed to download terraform-ls", { error })
+        return undefined
+      })
+      if (!digest) return
+      if (!verifySha256(digest, expected, "terraform-ls")) {
+        await fs.rm(tempPath, { force: true })
+        return
+      }
 
       const ok = await Archive.extractZip(tempPath, Global.Path.bin)
         .then(() => true)
