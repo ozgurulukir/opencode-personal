@@ -207,24 +207,33 @@ of manual `cause instanceof Error` checks. `Cause.squash` flattens composite cau
 (`parallel`, `sequential`, `nested`) into a single error with full context, producing
 more actionable error messages for the parent LLM.
 
-## Three session.next.* message reducers are intentionally separate
+## session.next.* message semantics live in the shared SDK reducer core (#736)
 
-Message-state logic for `session.next.*` events exists in three places and is
-NOT unified into one module: (1) the server projector
-(`v2/session-message-updater.ts` + `Adapter` seam) persists via SQL and uses
-internal Effect Schema types; (2) the TUI client reducer
-(`cli/cmd/tui/context/sync-messages.shared.ts`) operates on the V2
-`SessionMessage` model, newest-first; (3) the app reducer
-(`packages/app/src/context/global-sync/event-reducer.ts`) maintains V1-shaped
-`message`/`part` maps with load-bearing app semantics (optimistic eviction,
-comment-note synthetics, shell two-message expansion, deterministic part-ID
-contract shared with the load path). An architecture review (2026-09-12)
-evaluated full unification and rejected it: the app reducer is a different
-module, not a copy — forcing one reducer would require an adapter whose
-complexity exceeds the duplication (deletion test fails). Shared pieces DO
-live in the SDK: `eventTime` at `@opencode-ai/sdk/v2/event-time` (single copy;
-previously duplicated in TUI and app). Revisit only if app migrates its render
-pipeline to the V2 message model.
+Message-state logic for `session.next.*` events is owned by ONE pure core,
+`SessionReducer` at `@opencode-ai/sdk/v2/session-reducer`: plain JSON events
+in, `SessionMessage` rows out, via an `Adapter` seam (get/update current
+assistant/compaction/shell, append, finish). Consumers:
+
+1. **Server projector** (`v2/session-message-updater.ts`): thin translation
+   layer — internal Effect Schema events/messages are projected to/from the
+   plain JSON shapes at the adapter boundary (DateTime `time` fields encode
+   to epoch millis; server `time` fields are epoch-millis numbers). The
+   SQLite adapter (`session/projectors-next.ts`) and `memory()` adapter are
+   unchanged. Wire event schema unchanged.
+2. **Web app** (`packages/app/src/context/global-sync/session-shadow.ts`):
+   per-session plain shadow + recording adapter; the touched window is
+   converted with `sessionMessagesToV1` and reconciled into the V1-shaped
+   Solid slices. Load paths seed the shadow (`mergeSessionShadow` in
+   `sync.tsx` `loadMessages` and `prefetch-pump.ts`). Client-only concerns
+   (session list/total, permissions, questions, vcs, optimistic resolution,
+   pending patch buffers, cache trim, lsp/disposal) stay in `event-reducer.ts`.
+
+The TUI reducer (`cli/cmd/tui/context/sync-messages.shared.ts`) remains
+separate: it operates newest-first on the V2 model with deliberately
+narrower scope. Shared helper `eventTime` lives at
+`@opencode-ai/sdk/v2/event-time`. The shared semantic fixture suite
+(`packages/sdk/js/test/session-semantic/`, #810) locks server and client
+behavior against one expectation set.
 
 ## Tool progress may precede tool-called
 
