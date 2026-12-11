@@ -24,7 +24,9 @@ import type { Provider } from "@/provider/provider"
  * by reference so `summary` flips mid-stream (compaction turns) are seen.
  */
 export interface EmitterMessage {
-  readonly id: MessageV2.Assistant["id"] | MessageV2.User["id"]
+  // Assistant and user messages share the branded MessageID type, so a
+  // single constituent covers both (a union of the two lints as duplicate).
+  readonly id: MessageV2.Assistant["id"]
   readonly agent: MessageV2.Assistant["agent"]
   readonly variant?: MessageV2.Assistant["variant"]
   /** Assistant summary flag; user messages expose their own summary shape. */
