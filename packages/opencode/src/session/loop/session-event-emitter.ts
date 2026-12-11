@@ -123,7 +123,7 @@ const now = () => DateTime.makeUnsafe(Date.now())
 
 export const createSessionEventEmitter = (deps: EmitterDeps): SessionEventEmitter => {
   const { sync, sessionID } = deps
-  const summarizing = () => deps.message().summary === true
+  const summarizing = () => !!deps.message().summary
 
   return {
     assertNotDuringSummary: (toolName) => {
@@ -189,6 +189,7 @@ export const createSessionEventEmitter = (deps: EmitterDeps): SessionEventEmitte
         sessionID,
         callID,
         structured,
+        // Wire type is mutable; copy the readonly input array.
         content: [...content],
         provider: { executed: providerExecuted },
         timestamp: now(),
