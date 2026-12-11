@@ -21,6 +21,7 @@ import { Effect } from "effect"
 import { OpenApi } from "effect/unstable/httpapi"
 import { TestLLMServer } from "../../lib/llm-server"
 import { message } from "./assertions"
+import { warmBackend } from "./backend"
 import { cleanupExercisePaths, exerciseDatabasePath, exerciseGlobalRoot } from "./environment"
 import { color, printHeader, printResults } from "./report"
 import { coverageResult, parseOptions, routeKey, routeKeys, selectedScenarios } from "./routing"
@@ -91,6 +92,11 @@ const main = Effect.gen(function* () {
     database: exerciseDatabasePath,
     global: exerciseGlobalRoot,
   })
+
+  // Pay the one-time backend handler build here, outside every scenario
+  // timeout (#778), instead of inside the first scenario that runs.
+  if (options.mode !== "coverage" && selected.some((scenario) => scenario.kind === "active"))
+    yield* Effect.promise(() => warmBackend("effect"))
 
   const results =
     options.mode === "coverage"
