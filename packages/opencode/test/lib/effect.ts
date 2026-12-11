@@ -107,5 +107,7 @@ const liveEnv = TestConsole.layer
 
 export const it = make(testEnv, liveEnv)
 
-export const testEffect = <R, E>(layer: Layer.Layer<R, E>) =>
+// Accepts the shared session app layer (returned as Layer<any,never,never>)
+// as well as ordinary concrete layers. R/E are inferred from the argument.
+export const testEffect = <Rout, Eout>(layer: Layer.Layer<Rout, Eout>) =>
   make(Layer.provideMerge(layer, testEnv), Layer.provideMerge(layer, liveEnv))
