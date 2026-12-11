@@ -4,6 +4,12 @@
 // Deps are passed explicitly (deps-object pattern); the `runner`/`ops`/
 // `cachedToolSchema` functions are defined in prompt.ts (they close over the
 // sibling prompt/shell/cancel impls and the schema cache) and threaded in.
+//
+// #737: context construction + metadata/progress emission and the
+// before/after/abort-complete skeleton now live in ./tool-invocation
+// (`makeToolContext` / `invokeTool`); this file supplies the registry/MCP
+// configuration. Format differences stay here: registry maps attachments
+// before the after-hook, MCP converts content + truncates after it.
 import { Effect } from "effect"
 import { type Tool as AITool, tool, jsonSchema, type ToolExecutionOptions, asSchema } from "ai"
 import * as EffectZod from "@opencode-ai/core/effect-zod"
@@ -24,7 +30,7 @@ import { PartID } from "../schema"
 import { type TaskPromptOps } from "@/tool/task"
 import { type EffectBridge } from "@/effect/bridge"
 import { deriveMcpPatterns } from "../prompt/mcp-patterns"
-import { createSessionEventEmitter } from "./session-event-emitter"
+import { invokeTool, makeToolContext, toolProgressEmitter } from "./tool-invocation"
 import { SyncEvent } from "@/sync"
 
 const log = Log.create({ service: "session.prompt" })
@@ -71,60 +77,40 @@ export const resolveTools = Effect.fn("SessionPrompt.resolveTools")(function* (
   const run = yield* deps.runner()
   const promptOps = yield* deps.ops()
 
-  const context = (args: any, options: ToolExecutionOptions): Tool.Context => ({
+  // #737: context construction is shared with the MCP path below via
+  // makeToolContext (./tool-invocation). Registry/MCP supply the
+  // processor-backed updatePart, the merged ruleset, and the turn's
+  // model/promptOps/bypass extras; metadata/progress and ask threading
+  // are the helper's.
+  const ruleset = Permission.merge(input.agent.permission, input.session.permission ?? [])
+  const emitProgress = toolProgressEmitter({
+    sync: deps.sync,
     sessionID: input.session.id,
-    abort: options.abortSignal!,
-    messageID: input.processor.message.id,
-    callID: options.toolCallId,
-    extra: {
-      model: input.model,
-      bypassAgentCheck: input.bypassAgentCheck,
-      promptOps,
-      permissionRuleset: Permission.merge(input.agent.permission, input.session.permission ?? []),
-      sync: deps.sync,
-    },
-    agent: input.agent.name,
-    messages: input.messages,
-    metadata: (val) =>
-      Effect.gen(function* () {
-        const part = yield* input.processor.updateToolCall(options.toolCallId, (match) => {
-          if (!["running", "pending"].includes(match.state.status)) return match
-          return {
-            ...match,
-            state: {
-              title: val.title,
-              metadata: val.metadata,
-              status: "running",
-              input: args,
-              time: { start: "time" in match.state ? match.state.time.start : Date.now() },
-            },
-          }
-        })
-        if (!part || part.state.status !== "running") return
-        // #738: progress emission through the shared emitter. The emitter is
-        // bound to the processor's message/session, so `message()` reads it
-        // by reference; part.sessionID always equals input.session.id here.
-        yield* createSessionEventEmitter({
-          sync: deps.sync,
-          sessionID: input.session.id,
-          model: input.model,
-          message: () => input.processor.message,
-        }).emitToolProgress({
-          callID: part.callID,
-          structured: part.state.metadata ?? {},
-          content: [],
-        })
-      }),
-    ask: (req) =>
-      deps.permission
-        .ask({
-          ...req,
-          sessionID: input.session.id,
-          tool: { messageID: input.processor.message.id, callID: options.toolCallId },
-          ruleset: Permission.merge(input.agent.permission, input.session.permission ?? []),
-        })
-        .pipe(Effect.orDie),
+    model: input.model,
+    message: () => input.processor.message,
   })
+  const context = (args: any, options: ToolExecutionOptions): Tool.Context =>
+    makeToolContext(
+      deps,
+      {
+        sessionID: input.session.id,
+        messageID: input.processor.message.id,
+        callID: options.toolCallId,
+        agent: input.agent.name,
+        abort: options.abortSignal!,
+        messages: input.messages,
+        ruleset,
+        extra: {
+          model: input.model,
+          bypassAgentCheck: input.bypassAgentCheck,
+          promptOps,
+          sync: deps.sync,
+        },
+        updatePart: (update) => input.processor.updateToolCall(options.toolCallId, update),
+        emitProgress,
+      },
+      args,
+    )
 
   for (const item of yield* deps.registry.tools({
     modelID: ModelID.make(input.model.api.id),
@@ -141,30 +127,32 @@ export const resolveTools = Effect.fn("SessionPrompt.resolveTools")(function* (
         return run.promise(
           Effect.gen(function* () {
             const ctx = context(args, options)
-            yield* deps.plugin.trigger(
-              "tool.execute.before",
-              { tool: item.id, sessionID: ctx.sessionID, callID: ctx.callID },
-              { args },
-            )
-            const result = yield* item.execute(args, ctx)
-            const output = {
-              ...result,
-              attachments: result.attachments?.map((attachment) => ({
-                ...attachment,
-                id: PartID.ascending(),
-                sessionID: ctx.sessionID,
-                messageID: input.processor.message.id,
-              })),
-            }
-            yield* deps.plugin.trigger(
-              "tool.execute.after",
-              { tool: item.id, sessionID: ctx.sessionID, callID: ctx.callID, args },
-              output,
-            )
-            if (options.abortSignal?.aborted) {
-              yield* input.processor.completeToolCall(options.toolCallId, output)
-            }
-            return output
+            // #737: before hook -> execute -> attachment mapping ->
+            // after hook (observes the mapped output) -> abort completion.
+            // The mapping runs inside `execute` so the after-hook and the
+            // abort path see the same object that is returned.
+            const mappedExecute = Effect.gen(function* () {
+              const result = yield* item.execute(args, ctx)
+              return {
+                ...result,
+                attachments: result.attachments?.map((attachment) => ({
+                  ...attachment,
+                  id: PartID.ascending(),
+                  sessionID: ctx.sessionID,
+                  messageID: input.processor.message.id,
+                })),
+              }
+            })
+            type Mapped = Tool.ExecuteResult & { attachments?: MessageV2.FilePart[] }
+            return yield* invokeTool<Mapped, Mapped>(deps, {
+              tool: item.id,
+              ctx,
+              callID: options.toolCallId,
+              args,
+              aborted: () => options.abortSignal?.aborted ?? false,
+              execute: mappedExecute,
+              complete: (output) => input.processor.completeToolCall(options.toolCallId, output),
+            })
           }),
         )
       },
@@ -186,91 +174,94 @@ export const resolveTools = Effect.fn("SessionPrompt.resolveTools")(function* (
         return run.promise(
           Effect.gen(function* () {
             const ctx = context(args, opts)
-            yield* deps.plugin.trigger(
-              "tool.execute.before",
-              { tool: key, sessionID: ctx.sessionID, callID: opts.toolCallId },
-              { args },
-            )
-            const mcpPatterns = deriveMcpPatterns(args)
-            const result: Awaited<ReturnType<NonNullable<typeof execute>>> = yield* Effect.gen(function* () {
-              yield* ctx.ask({ permission: key, metadata: {}, patterns: mcpPatterns, always: mcpPatterns })
-              return yield* Effect.promise(() => execute(args, opts))
-            }).pipe(
-              Effect.withSpan("Tool.execute", {
-                attributes: {
-                  "tool.name": key,
-                  "tool.call_id": opts.toolCallId,
-                  "session.id": ctx.sessionID,
-                  "message.id": input.processor.message.id,
-                },
+            // #737: before hook -> ask + SDK execute (span) -> after hook
+            // (observes the RAW SDK result, unlike registry above) ->
+            // finish (content conversion + truncation + attachment ids)
+            // -> abort completion. Conversion/truncation stay MCP-local.
+            return yield* invokeTool(deps, {
+              tool: key,
+              ctx,
+              callID: opts.toolCallId,
+              args,
+              aborted: () => opts.abortSignal?.aborted ?? false,
+              execute: Effect.gen(function* () {
+                const mcpPatterns = deriveMcpPatterns(args)
+                const result: Awaited<ReturnType<NonNullable<typeof execute>>> = yield* Effect.gen(function* () {
+                  yield* ctx.ask({ permission: key, metadata: {}, patterns: mcpPatterns, always: mcpPatterns })
+                  return yield* Effect.promise(() => execute(args, opts))
+                }).pipe(
+                  Effect.withSpan("Tool.execute", {
+                    attributes: {
+                      "tool.name": key,
+                      "tool.call_id": opts.toolCallId,
+                      "session.id": ctx.sessionID,
+                      "message.id": input.processor.message.id,
+                    },
+                  }),
+                )
+                return result
               }),
-            )
-            yield* deps.plugin.trigger(
-              "tool.execute.after",
-              { tool: key, sessionID: ctx.sessionID, callID: opts.toolCallId, args },
-              result,
-            )
+              finish: (result) =>
+                Effect.gen(function* () {
+                  const textParts: string[] = []
+                  const attachments: Omit<MessageV2.FilePart, "id" | "sessionID" | "messageID">[] = []
+                  for (const contentItem of result.content) {
+                    if (contentItem.type === "text") textParts.push(contentItem.text)
+                    else if (contentItem.type === "image") {
+                      attachments.push({
+                        type: "file",
+                        mime: contentItem.mimeType,
+                        url: `data:${contentItem.mimeType};base64,${contentItem.data}`,
+                      })
+                    } else if (contentItem.type === "resource") {
+                      const { resource } = contentItem
+                      if (resource.text) textParts.push(resource.text)
+                      if (resource.blob) {
+                        attachments.push({
+                          type: "file",
+                          mime: resource.mimeType ?? "application/octet-stream",
+                          url: `data:${resource.mimeType ?? "application/octet-stream"};base64,${resource.blob}`,
+                          filename: resource.uri,
+                        })
+                      }
+                    } else if (contentItem.type === "resource_link") {
+                      textParts.push(`[Resource: ${contentItem.uri}]`)
+                    } else if (contentItem.type === "audio") {
+                      attachments.push({
+                        type: "file",
+                        mime: contentItem.mimeType,
+                        url: `data:${contentItem.mimeType};base64,${contentItem.data}`,
+                      })
+                    }
+                  }
 
-            const textParts: string[] = []
-            const attachments: Omit<MessageV2.FilePart, "id" | "sessionID" | "messageID">[] = []
-            for (const contentItem of result.content) {
-              if (contentItem.type === "text") textParts.push(contentItem.text)
-              else if (contentItem.type === "image") {
-                attachments.push({
-                  type: "file",
-                  mime: contentItem.mimeType,
-                  url: `data:${contentItem.mimeType};base64,${contentItem.data}`,
-                })
-              } else if (contentItem.type === "resource") {
-                const { resource } = contentItem
-                if (resource.text) textParts.push(resource.text)
-                if (resource.blob) {
-                  attachments.push({
-                    type: "file",
-                    mime: resource.mimeType ?? "application/octet-stream",
-                    url: `data:${resource.mimeType ?? "application/octet-stream"};base64,${resource.blob}`,
-                    filename: resource.uri,
-                  })
-                }
-              } else if (contentItem.type === "resource_link") {
-                textParts.push(`[Resource: ${contentItem.uri}]`)
-              } else if (contentItem.type === "audio") {
-                attachments.push({
-                  type: "file",
-                  mime: contentItem.mimeType,
-                  url: `data:${contentItem.mimeType};base64,${contentItem.data}`,
-                })
-              }
-            }
+                  // Include structuredContent if present (2025-06-18 spec)
+                  if (result.structuredContent) {
+                    textParts.push(JSON.stringify(result.structuredContent, null, 2))
+                  }
 
-            // Include structuredContent if present (2025-06-18 spec)
-            if (result.structuredContent) {
-              textParts.push(JSON.stringify(result.structuredContent, null, 2))
-            }
+                  const truncated = yield* deps.truncate.output(textParts.join("\n\n"), {}, input.agent)
+                  const metadata = {
+                    ...result.metadata,
+                    truncated: truncated.truncated,
+                    ...(truncated.truncated && { outputPath: truncated.outputPath }),
+                  }
 
-            const truncated = yield* deps.truncate.output(textParts.join("\n\n"), {}, input.agent)
-            const metadata = {
-              ...result.metadata,
-              truncated: truncated.truncated,
-              ...(truncated.truncated && { outputPath: truncated.outputPath }),
-            }
-
-            const output = {
-              title: "",
-              metadata,
-              output: truncated.content,
-              attachments: attachments.map((attachment) => ({
-                ...attachment,
-                id: PartID.ascending(),
-                sessionID: ctx.sessionID,
-                messageID: input.processor.message.id,
-              })),
-              content: result.content,
-            }
-            if (opts.abortSignal?.aborted) {
-              yield* input.processor.completeToolCall(opts.toolCallId, output)
-            }
-            return output
+                  return {
+                    title: "",
+                    metadata,
+                    output: truncated.content,
+                    attachments: attachments.map((attachment) => ({
+                      ...attachment,
+                      id: PartID.ascending(),
+                      sessionID: ctx.sessionID,
+                      messageID: input.processor.message.id,
+                    })),
+                    content: result.content,
+                  }
+                }),
+              complete: (output) => input.processor.completeToolCall(opts.toolCallId, output),
+            })
           }),
         )
       },
