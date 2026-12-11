@@ -18,9 +18,12 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
  * createRoot and disposes after assertions. Because createResource resolves in
  * a microtask, tests must await tick() before checking resolved state.
  *
- * Tests must be run with --conditions=browser so that solid-js loads its
- * client build (solid.cjs) instead of the server build (server.cjs), which
- * throws "getNextContextId cannot be used under non-hydrating context".
+ * Tests must be run with --conditions=browser (i.e. `bun run test` in
+ * packages/ui) so that solid-js loads its client build instead of the
+ * server build, which throws "getNextContextId cannot be used under
+ * non-hydrating context". bunfig.toml preloads the JSX plugin for bare
+ * `bun test` but cannot express --conditions, so bare `bun test` still
+ * fails here (#805) — see packages/ui/AGENTS.md "Testing".
  */
 
 describe("useFilteredList", () => {

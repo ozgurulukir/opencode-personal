@@ -1,5 +1,6 @@
 import { Flag } from "@opencode-ai/core/flag/flag"
-import { Cause, Duration, Effect } from "effect"
+import { Cause, Duration, Effect, Layer } from "effect"
+import type { InstanceContext } from "../../../src/project/instance"
 import { TestLLMServer } from "../../lib/llm-server"
 import type { Config } from "../../../src/config/config"
 import { ModelID, ProviderID } from "../../../src/provider/schema"
@@ -115,16 +116,25 @@ function withContext<A, E>(
         const modules = yield* Effect.promise(() => runtime())
         yield* trace(`${label} runtime done`)
         const path = context.dir?.path
-        const instance = path
+        // Build AppLayer once per scenario (#778). Previously every
+        // `Effect.provide(AppLayer)` below (instance load + each ctx.*
+        // helper incl. settleAsyncRun's up-to-100 polls) rebuilt the full
+        // layer graph. One built Context in the scenario scope is shared
+        // via provideContext; isolation is unchanged — the layer is still
+        // rebuilt per scenario, the tmpdir is fresh, and `reset` still
+        // disposes instances + wipes the DB between scenarios.
+        const scope = yield* Effect.scope
+        const appCtx = yield* Layer.buildWithMemoMap(modules.AppLayer, Layer.makeMemoMapUnsafe(), scope)
+        const instance: InstanceContext | undefined = path
           ? yield* trace(`${label} instance load start`).pipe(
               Effect.andThen(
                 modules.InstanceStore.Service.use((store) => store.load({ directory: path })).pipe(
-                  Effect.provide(modules.AppLayer),
+                  Effect.provideContext(appCtx),
                   Effect.catchCause((cause) =>
                     Effect.sleep("100 millis").pipe(
                       Effect.andThen(
                         modules.InstanceStore.Service.use((store) => store.load({ directory: path })).pipe(
-                          Effect.provide(modules.AppLayer),
+                          Effect.provideContext(appCtx),
                         ),
                       ),
                       Effect.catchCause(() => Effect.failCause(cause)),
@@ -136,7 +146,9 @@ function withContext<A, E>(
             )
           : undefined
         const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-          effect.pipe(Effect.provideService(modules.InstanceRef, instance), Effect.provide(modules.AppLayer))
+          instance
+            ? effect.pipe(Effect.provideService(modules.InstanceRef, instance), Effect.provideContext(appCtx))
+            : effect.pipe(Effect.provideContext(appCtx))
         const directory = () => {
           if (!context.dir?.path) throw new Error("scenario needs a project directory")
           return context.dir.path

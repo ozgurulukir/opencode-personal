@@ -1,0 +1,9 @@
+# Bare `bun test` in packages/ui must match `bun run test` as closely as
+# bunfig allows (#805). The preload registers the Solid JSX plugin
+# (test/solid-jsx.ts), fixing the `jsxDEV not found` class. It cannot
+# express `--conditions=browser` (bun 1.4.x ignores unknown [test] keys),
+# so solid-js still resolves its server build under bare `bun test` and
+# useFilteredList/createPacedValue fail — use `bun run test` for the
+# full suite. See AGENTS.md "Testing".
+[test]
+preload = ["./test/solid-jsx.ts"]
