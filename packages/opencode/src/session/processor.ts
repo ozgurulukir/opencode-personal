@@ -307,7 +307,7 @@ export const layer: Layer.Layer<
             return
 
           case "tool-input-end": {
-            yield* events.emitToolInputEnded(value.id)
+            yield* events.emitToolInputEnded({ callID: value.id })
             return
           }
 
@@ -428,7 +428,7 @@ export const layer: Layer.Layer<
 
           case "start-step":
             if (!ctx.snapshot) ctx.snapshot = yield* snapshot.track()
-            yield* events.emitStepStarted(ctx.snapshot)
+            yield* events.emitStepStarted({ snapshot: ctx.snapshot })
             yield* session.updatePart({
               id: PartID.ascending(),
               messageID: ctx.assistantMessage.id,

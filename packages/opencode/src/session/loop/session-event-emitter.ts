@@ -1,11 +1,16 @@
 // Per-session owner of the V2 `SessionEvent` emission conventions that were
-// previously hand-built at every processor call site (#812, parent #738):
-// timestamp creation, summary gating/suppression, and legacy message ID
-// threading. Projectors persist exactly what is emitted, so centralizing
-// these rules here makes a missed summary guard structurally difficult
-// instead of a case-by-case discipline. The emitter only owns conventions
-// with real semantic content — methods that merely forwarded arguments 1:1
-// stay inline at the call site (deletion-test guardrail from #738).
+// previously hand-built at every call site (processor in #812; the loop
+// helpers create-user-message/shell/subtask/tools in #738): timestamp
+// creation, summary gating/suppression, and legacy message ID threading.
+// Projectors persist exactly what is emitted, so centralizing these rules
+// here makes a missed summary guard structurally difficult instead of a
+// case-by-case discipline. The emitter only owns conventions with real
+// semantic content — methods that merely forwarded arguments 1:1 stay inline
+// at the call site (deletion-test guardrail from #738). Service-level
+// emissions outside the turn loop (todo/status/session/compaction/summary/
+// revert) are intentionally not routed here: they have no assistant message
+// to thread legacy IDs or summary policy from, and share no repeated
+// convention beyond the bare timestamp.
 import { DateTime, Effect } from "effect"
 import { SyncEvent } from "@/sync"
 import { SessionEvent } from "@/v2/session-event"
@@ -19,10 +24,11 @@ import type { Provider } from "@/provider/provider"
  * by reference so `summary` flips mid-stream (compaction turns) are seen.
  */
 export interface EmitterMessage {
-  readonly id: MessageV2.Assistant["id"]
+  readonly id: MessageV2.Assistant["id"] | MessageV2.User["id"]
   readonly agent: MessageV2.Assistant["agent"]
   readonly variant?: MessageV2.Assistant["variant"]
-  readonly summary?: MessageV2.Assistant["summary"]
+  /** Assistant summary flag; user messages expose their own summary shape. */
+  readonly summary?: unknown
 }
 
 export interface EmitterDeps {
@@ -45,12 +51,16 @@ export interface ToolSuccessInput {
   readonly structured: SessionEvent.Tool.Success["data"]["structured"]
   readonly content: SessionEvent.Tool.Success["data"]["content"]
   readonly providerExecuted: boolean
+  /** Shared emission timestamp (e.g. a subtask burst); defaults to now. */
+  readonly timestamp?: DateTime.Utc
 }
 
 export interface ToolFailedInput {
   readonly callID: string
   readonly error: unknown
   readonly providerExecuted: boolean
+  /** Shared emission timestamp (e.g. a subtask burst); defaults to now. */
+  readonly timestamp?: DateTime.Utc
 }
 
 export interface StepEndedInput {
@@ -58,6 +68,31 @@ export interface StepEndedInput {
   readonly cost: number
   readonly tokens: SessionEvent.Step.Ended["data"]["tokens"]
   readonly snapshot?: string
+  /** Shared emission timestamp (e.g. a subtask burst); defaults to now. */
+  readonly timestamp?: DateTime.Utc
+}
+
+export interface ToolProgressInput {
+  readonly callID: string
+  readonly structured: SessionEvent.Tool.Progress["data"]["structured"]
+  readonly content: SessionEvent.Tool.Progress["data"]["content"]
+  /** Shared emission timestamp; defaults to now. */
+  readonly timestamp?: DateTime.Utc
+}
+
+export type PromptInput = Omit<SessionEvent.Prompted["data"]["prompt"], "agents" | "files"> & {
+  readonly agents?: readonly NonNullable<SessionEvent.Prompted["data"]["prompt"]["agents"]>[number][]
+  readonly files?: readonly NonNullable<SessionEvent.Prompted["data"]["prompt"]["files"]>[number][]
+}
+
+export interface PromptedInput {
+  readonly prompt: PromptInput
+  readonly agent: string
+  readonly model: SessionEvent.Prompted["data"]["model"]
+  /** Legacy user message the projector threads; defaults to `message().id`. */
+  readonly legacyMessageID?: MessageV2.User["id"]
+  /** Message creation time; defaults to now. */
+  readonly timestamp?: DateTime.Utc
 }
 
 export interface StepFailedInput {
@@ -80,6 +115,40 @@ export interface RetriedInput {
 export interface SessionEventEmitter {
   /** Tool calls are forbidden while generating a compaction summary. */
   readonly assertNotDuringSummary: (toolName: string) => void
+  /** Agent switch for the user message being created (#738 loop migration). */
+  readonly emitAgentSwitched: (input: {
+    readonly agent: string
+    /** Message creation time; defaults to now. */
+    readonly timestamp?: DateTime.Utc
+  }) => Effect.Effect<void>
+  /** Model switch for the user message being created (#738 loop migration). */
+  readonly emitModelSwitched: (input: {
+    readonly model: SessionEvent.ModelSwitched["data"]["model"]
+    /** Message creation time; defaults to now. */
+    readonly timestamp?: DateTime.Utc
+  }) => Effect.Effect<void>
+  /** User-message projection at creation (#738 loop migration). */
+  readonly emitPrompted: (input: PromptedInput) => Effect.Effect<void>
+  /** Synthetic user text projection (#738 loop migration). */
+  readonly emitSynthetic: (input: {
+    readonly text: string
+    /** Message creation time; defaults to now. */
+    readonly timestamp?: DateTime.Utc
+  }) => Effect.Effect<void>
+  /** User-entered shell command start (#738 loop migration). */
+  readonly emitShellStarted: (input: {
+    readonly callID: string
+    readonly command: string
+    /** Shared emission timestamp; defaults to now. */
+    readonly timestamp?: DateTime.Utc
+  }) => Effect.Effect<void>
+  /** User-entered shell command end (#738 loop migration). */
+  readonly emitShellEnded: (input: {
+    readonly callID: string
+    readonly output: string
+    /** Completion time shared with the persisted part; defaults to now. */
+    readonly timestamp?: DateTime.Utc
+  }) => Effect.Effect<void>
   readonly emitReasoningStarted: (reasoningID: string) => Effect.Effect<void>
   readonly emitReasoningDelta: (input: {
     readonly reasoningID: string
@@ -92,18 +161,32 @@ export interface SessionEventEmitter {
   readonly emitToolInputStarted: (input: {
     readonly callID: string
     readonly name: string
+    /** Shared emission timestamp (subtask burst); defaults to now. */
+    readonly timestamp?: DateTime.Utc
   }) => Effect.Effect<void>
-  readonly emitToolInputEnded: (callID: string) => Effect.Effect<void>
+  readonly emitToolInputEnded: (input: {
+    readonly callID: string
+    /** Shared emission timestamp (subtask burst); defaults to now. */
+    readonly timestamp?: DateTime.Utc
+  }) => Effect.Effect<void>
   readonly emitToolCalled: (input: {
     readonly callID: string
     readonly tool: string
     readonly input: SessionEvent.Tool.Called["data"]["input"]
     readonly providerExecuted: boolean
     readonly providerMetadata?: SessionEvent.Tool.Called["data"]["provider"]["metadata"]
+    /** Shared emission timestamp (subtask burst); defaults to now. */
+    readonly timestamp?: DateTime.Utc
   }) => Effect.Effect<void>
+  /** Live-only progress metadata; Success/Failed carry the final state. */
+  readonly emitToolProgress: (input: ToolProgressInput) => Effect.Effect<void>
   readonly emitToolSuccess: (input: ToolSuccessInput) => Effect.Effect<void>
   readonly emitToolFailed: (input: ToolFailedInput) => Effect.Effect<void>
-  readonly emitStepStarted: (snapshot?: string) => Effect.Effect<void>
+  readonly emitStepStarted: (input?: {
+    readonly snapshot?: string
+    /** Shared emission timestamp (subtask burst); defaults to now. */
+    readonly timestamp?: DateTime.Utc
+  }) => Effect.Effect<void>
   readonly emitStepEnded: (input: StepEndedInput) => Effect.Effect<void>
   readonly emitStepFailed: (input: StepFailedInput) => Effect.Effect<void>
   readonly emitTextStarted: () => Effect.Effect<void>
@@ -132,6 +215,60 @@ export const createSessionEventEmitter = (deps: EmitterDeps): SessionEventEmitte
       }
     },
 
+    emitAgentSwitched: ({ agent, timestamp }) =>
+      sync.run(SessionEvent.AgentSwitched.Sync, {
+        sessionID,
+        agent,
+        timestamp: timestamp ?? now(),
+      }),
+
+    emitModelSwitched: ({ model, timestamp }) =>
+      sync.run(SessionEvent.ModelSwitched.Sync, {
+        sessionID,
+        model,
+        timestamp: timestamp ?? now(),
+      }),
+
+    emitPrompted: ({ prompt, agent, model, legacyMessageID, timestamp }) =>
+      sync.run(SessionEvent.Prompted.Sync, {
+        sessionID,
+        legacyMessageID: legacyMessageID ?? deps.message().id,
+        agent,
+        model,
+        // Wire type is mutable; copy the readonly input arrays.
+        prompt: {
+          ...prompt,
+          agents: prompt.agents ? [...prompt.agents] : undefined,
+          files: prompt.files ? [...prompt.files] : undefined,
+          ignored: prompt.ignored ? [...prompt.ignored] : undefined,
+          synthetic: prompt.synthetic ? [...prompt.synthetic] : undefined,
+        },
+        timestamp: timestamp ?? now(),
+      }),
+
+    emitSynthetic: ({ text, timestamp }) =>
+      sync.run(SessionEvent.Synthetic.Sync, {
+        sessionID,
+        text,
+        timestamp: timestamp ?? now(),
+      }),
+
+    emitShellStarted: ({ callID, command, timestamp }) =>
+      sync.run(SessionEvent.Shell.Started.Sync, {
+        sessionID,
+        callID,
+        command,
+        timestamp: timestamp ?? now(),
+      }),
+
+    emitShellEnded: ({ callID, output, timestamp }) =>
+      sync.run(SessionEvent.Shell.Ended.Sync, {
+        sessionID,
+        callID,
+        output,
+        timestamp: timestamp ?? now(),
+      }),
+
     emitReasoningStarted: (reasoningID) =>
       sync.run(SessionEvent.Reasoning.Started.Sync, {
         sessionID,
@@ -155,23 +292,23 @@ export const createSessionEventEmitter = (deps: EmitterDeps): SessionEventEmitte
         timestamp: now(),
       }),
 
-    emitToolInputStarted: ({ callID, name }) =>
+    emitToolInputStarted: ({ callID, name, timestamp }) =>
       sync.run(SessionEvent.Tool.Input.Started.Sync, {
         sessionID,
         callID,
         name,
-        timestamp: now(),
+        timestamp: timestamp ?? now(),
       }),
 
-    emitToolInputEnded: (callID) =>
+    emitToolInputEnded: ({ callID, timestamp }) =>
       sync.run(SessionEvent.Tool.Input.Ended.Sync, {
         sessionID,
         callID,
         text: "",
-        timestamp: now(),
+        timestamp: timestamp ?? now(),
       }),
 
-    emitToolCalled: ({ callID, tool, input, providerExecuted, providerMetadata }) =>
+    emitToolCalled: ({ callID, tool, input, providerExecuted, providerMetadata, timestamp }) =>
       sync.run(SessionEvent.Tool.Called.Sync, {
         sessionID,
         callID,
@@ -181,10 +318,20 @@ export const createSessionEventEmitter = (deps: EmitterDeps): SessionEventEmitte
           executed: providerExecuted,
           ...(providerMetadata ? { metadata: providerMetadata } : {}),
         },
-        timestamp: now(),
+        timestamp: timestamp ?? now(),
       }),
 
-    emitToolSuccess: ({ callID, structured, content, providerExecuted }) =>
+    emitToolProgress: ({ callID, structured, content, timestamp }) =>
+      sync.run(SessionEvent.Tool.Progress.Sync, {
+        sessionID,
+        callID,
+        structured,
+        // Wire type is mutable; copy the readonly input array.
+        content: [...content],
+        timestamp: timestamp ?? now(),
+      }),
+
+    emitToolSuccess: ({ callID, structured, content, providerExecuted, timestamp }) =>
       sync.run(SessionEvent.Tool.Success.Sync, {
         sessionID,
         callID,
@@ -192,19 +339,19 @@ export const createSessionEventEmitter = (deps: EmitterDeps): SessionEventEmitte
         // Wire type is mutable; copy the readonly input array.
         content: [...content],
         provider: { executed: providerExecuted },
-        timestamp: now(),
+        timestamp: timestamp ?? now(),
       }),
 
-    emitToolFailed: ({ callID, error, providerExecuted }) =>
+    emitToolFailed: ({ callID, error, providerExecuted, timestamp }) =>
       sync.run(SessionEvent.Tool.Failed.Sync, {
         sessionID,
         callID,
         error: { type: "unknown", message: errorMessage(error) },
         provider: { executed: providerExecuted },
-        timestamp: now(),
+        timestamp: timestamp ?? now(),
       }),
 
-    emitStepStarted: (snapshot) => {
+    emitStepStarted: (input) => {
       if (summarizing()) return Effect.void
       const message = deps.message()
       return sync.run(SessionEvent.Step.Started.Sync, {
@@ -216,12 +363,12 @@ export const createSessionEventEmitter = (deps: EmitterDeps): SessionEventEmitte
           providerID: Modelv2.ProviderID.make(deps.model.providerID),
           variant: Modelv2.VariantID.make(message.variant ?? "default"),
         },
-        snapshot,
-        timestamp: now(),
+        snapshot: input?.snapshot,
+        timestamp: input?.timestamp ?? now(),
       })
     },
 
-    emitStepEnded: ({ finish, cost, tokens, snapshot }) => {
+    emitStepEnded: ({ finish, cost, tokens, snapshot, timestamp }) => {
       if (summarizing()) return Effect.void
       return sync.run(SessionEvent.Step.Ended.Sync, {
         sessionID,
@@ -229,7 +376,7 @@ export const createSessionEventEmitter = (deps: EmitterDeps): SessionEventEmitte
         cost,
         tokens,
         snapshot,
-        timestamp: now(),
+        timestamp: timestamp ?? now(),
       })
     },
 
