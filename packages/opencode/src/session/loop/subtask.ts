@@ -19,11 +19,10 @@ import { InstanceState } from "@/effect/instance-state"
 import { Session } from "../session"
 import { MessageV2 } from "../message-v2"
 import { SessionID, MessageID, PartID } from "../schema"
+import { createSessionEventEmitter } from "./session-event-emitter"
 import { getModel } from "./model"
 import { requireAgent } from "./require-agent"
 import { SyncEvent } from "@/sync"
-import { SessionEvent } from "@/v2/session-event"
-import { Modelv2 } from "@/v2/model"
 import { SessionMessage } from "@/v2/session-message"
 
 const log = Log.create({ service: "session.prompt" })
@@ -93,36 +92,24 @@ export const handleSubtask = Effect.fn("SessionPrompt.handleSubtask")(function* 
       time: { start: Date.now() },
     },
   })
+  // #738: V2 emission goes through the shared emitter. The start burst
+  // shares one timestamp (`startTs`) exactly as before; `message()` reads
+  // the assistant message by reference so summary/lifecycle flips are seen.
+  const events = createSessionEventEmitter({
+    sync: deps.sync,
+    sessionID,
+    model: { id: taskModel.id, providerID: taskModel.providerID },
+    message: () => assistantMessage,
+  })
   const startTs = DateTime.makeUnsafe(Date.now())
-  yield* deps.sync.run(SessionEvent.Step.Started.Sync, {
-    sessionID,
-    legacyMessageID: assistantMessage.id,
-    agent: assistantMessage.agent,
-    model: {
-      id: Modelv2.ID.make(taskModel.id),
-      providerID: Modelv2.ProviderID.make(taskModel.providerID),
-      variant: Modelv2.VariantID.make(assistantMessage.variant ?? "default"),
-    },
-    timestamp: startTs,
-  })
-  yield* deps.sync.run(SessionEvent.Tool.Input.Started.Sync, {
-    sessionID,
-    callID: part.callID,
-    name: TaskTool.id,
-    timestamp: startTs,
-  })
-  yield* deps.sync.run(SessionEvent.Tool.Input.Ended.Sync, {
-    sessionID,
-    callID: part.callID,
-    text: "",
-    timestamp: startTs,
-  })
-  yield* deps.sync.run(SessionEvent.Tool.Called.Sync, {
-    sessionID,
+  yield* events.emitStepStarted({ timestamp: startTs })
+  yield* events.emitToolInputStarted({ callID: part.callID, name: TaskTool.id, timestamp: startTs })
+  yield* events.emitToolInputEnded({ callID: part.callID, timestamp: startTs })
+  yield* events.emitToolCalled({
     callID: part.callID,
     tool: TaskTool.id,
     input: normalizedInput,
-    provider: { executed: false },
+    providerExecuted: false,
     timestamp: startTs,
   })
   yield* deps.plugin.trigger(
@@ -159,12 +146,10 @@ export const handleSubtask = Effect.fn("SessionPrompt.handleSubtask")(function* 
             state: { ...part.state, ...val },
           } satisfies MessageV2.ToolPart)
           if (part.state.status !== "running") return
-          yield* deps.sync.run(SessionEvent.Tool.Progress.Sync, {
-            sessionID: part.sessionID,
+          yield* events.emitToolProgress({
             callID: part.callID,
             structured: part.state.metadata ?? {},
             content: [],
-            timestamp: DateTime.makeUnsafe(Date.now()),
           })
         }),
       ask: (req: any) =>
@@ -203,16 +188,16 @@ export const handleSubtask = Effect.fn("SessionPrompt.handleSubtask")(function* 
                 input: part.state.input,
               },
             } satisfies MessageV2.ToolPart)
-            yield* deps.sync.run(SessionEvent.Tool.Failed.Sync, {
-              sessionID,
+            yield* events.emitToolFailed({
               callID: part.callID,
-              error: { type: "unknown", message: "Cancelled" },
-              provider: { executed: false },
+              // Literal "Cancelled" (not an Error): errorMessage() passes it
+              // through unchanged, preserving the previous payload exactly.
+              error: "Cancelled",
+              providerExecuted: false,
               timestamp: endTs,
             })
           }
-          yield* deps.sync.run(SessionEvent.Step.Ended.Sync, {
-            sessionID,
+          yield* events.emitStepEnded({
             finish: "tool-calls",
             cost: assistantMessage.cost,
             tokens: assistantMessage.tokens,
@@ -254,8 +239,7 @@ export const handleSubtask = Effect.fn("SessionPrompt.handleSubtask")(function* 
         time: { ...part.state.time, end: completedNow },
       },
     } satisfies MessageV2.ToolPart)
-    yield* deps.sync.run(SessionEvent.Tool.Success.Sync, {
-      sessionID,
+    yield* events.emitToolSuccess({
       callID: part.callID,
       structured: result.metadata,
       content: [
@@ -270,7 +254,7 @@ export const handleSubtask = Effect.fn("SessionPrompt.handleSubtask")(function* 
           name: item.filename,
         })) ?? []),
       ],
-      provider: { executed: false },
+      providerExecuted: false,
       timestamp: completedTs,
     })
   }
@@ -290,17 +274,18 @@ export const handleSubtask = Effect.fn("SessionPrompt.handleSubtask")(function* 
         input: part.state.input,
       },
     } satisfies MessageV2.ToolPart)
-    yield* deps.sync.run(SessionEvent.Tool.Failed.Sync, {
-      sessionID,
+    // `errorMessage` here is the already-formatted message string (it shadows
+    // the util namewise); the emitter's errorMessage() passes strings through
+    // unchanged, so the payload is identical to the previous inline emission.
+    yield* events.emitToolFailed({
       callID: part.callID,
-      error: { type: "unknown", message: errorMessage },
-      provider: { executed: false },
+      error: errorMessage,
+      providerExecuted: false,
       timestamp: completedTs,
     })
   }
 
-  yield* deps.sync.run(SessionEvent.Step.Ended.Sync, {
-    sessionID,
+  yield* events.emitStepEnded({
     finish: "tool-calls",
     cost: assistantMessage.cost,
     tokens: assistantMessage.tokens,
@@ -328,9 +313,5 @@ export const handleSubtask = Effect.fn("SessionPrompt.handleSubtask")(function* 
     text: summaryText,
     synthetic: true,
   } satisfies MessageV2.TextPart)
-  yield* deps.sync.run(SessionEvent.Synthetic.Sync, {
-    sessionID,
-    timestamp: DateTime.makeUnsafe(summaryNow),
-    text: summaryText,
-  })
+  yield* events.emitSynthetic({ text: summaryText, timestamp: DateTime.makeUnsafe(summaryNow) })
 })

@@ -17,13 +17,13 @@ import { Plugin } from "@/plugin"
 import { Agent } from "@/agent/agent"
 import { Provider } from "@/provider/provider"
 import { SyncEvent } from "@/sync"
-import { SessionEvent } from "@/v2/session-event"
 import { InstanceState } from "@/effect/instance-state"
 import { MessageV2 } from "../message-v2"
 import { MessageID, PartID } from "../schema"
 import { Session } from "../session"
 import { SessionRevert } from "../revert"
 import { ShellID } from "@/tool/shell/id"
+import { createSessionEventEmitter } from "./session-event-emitter"
 import { currentModel } from "./model"
 import { requireAgent } from "./require-agent"
 import type { ShellInput } from "../prompt"
@@ -131,12 +131,16 @@ export const shellImpl = Effect.fn("SessionPrompt.shellImpl")(function* (
           env: { ...shellEnv.env, TERM: "dumb" },
         }),
       )
-      yield* deps.sync.run(SessionEvent.Shell.Started.Sync, {
+      // #738: Shell.* emission goes through the shared emitter; the
+      // assistant message is read by reference (no summary gating applies
+      // to shell events, matching the previous unconditional emission).
+      const events = createSessionEventEmitter({
+        sync: deps.sync,
         sessionID: input.sessionID,
-        timestamp: DateTime.makeUnsafe(Date.now()),
-        callID: part.callID,
-        command: input.command,
+        model: { id: msg.modelID, providerID: msg.providerID },
+        message: () => msg,
       })
+      yield* events.emitShellStarted({ callID: part.callID, command: input.command })
       let output = ""
       let aborted = false
       let terminalExited = false
@@ -149,11 +153,10 @@ export const shellImpl = Effect.fn("SessionPrompt.shellImpl")(function* (
             output += "\n\n" + ["<metadata>", "User aborted the command", "</metadata>"].join("\n")
           }
           const completed = Date.now()
-          yield* deps.sync.run(SessionEvent.Shell.Ended.Sync, {
-            sessionID: input.sessionID,
-            timestamp: DateTime.makeUnsafe(completed),
+          yield* events.emitShellEnded({
             callID: part.callID,
             output,
+            timestamp: DateTime.makeUnsafe(completed),
           })
           if (!msg.time.completed) {
             msg.time.completed = completed

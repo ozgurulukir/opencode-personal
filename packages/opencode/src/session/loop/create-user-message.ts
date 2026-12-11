@@ -11,7 +11,6 @@ import * as Log from "@opencode-ai/core/util/log"
 import * as EffectLogger from "@opencode-ai/core/effect/logger"
 import { MessageV2 } from "../message-v2"
 import { MessageID, PartID } from "../schema"
-import { SessionEvent } from "@/v2/session-event"
 import { Modelv2 } from "@/v2/model"
 import { AgentAttachment, FileAttachment, Source, SubtaskAttachment } from "@/v2/session-prompt"
 import * as Session from "../session"
@@ -31,6 +30,7 @@ import { decodeDataUrl } from "@/util/data-url"
 import { Database, eq } from "@/storage/db"
 import { SessionTable } from "../session.sql"
 import { PromptInput } from "./types"
+import { createSessionEventEmitter } from "./session-event-emitter"
 import { currentModel } from "./model"
 import { requireAgent } from "./require-agent"
 import { Tool } from "@/tool/tool"
@@ -94,21 +94,26 @@ export const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(fu
     format: input.format,
   }
 
+  // #738: V2 emission goes through the shared emitter (single timestamp /
+  // legacy-ID owner). `message()` reads `info` by reference so Prompted
+  // threads this user message's ID; there is no assistant summary to gate.
+  const events = createSessionEventEmitter({
+    sync: deps.sync,
+    sessionID: input.sessionID,
+    model: { id: info.model.modelID, providerID: info.model.providerID },
+    message: () => info,
+  })
+  const createdTs = DateTime.makeUnsafe(info.time.created)
   if (current?.agent !== info.agent) {
-    yield* deps.sync.run(SessionEvent.AgentSwitched.Sync, {
-      sessionID: input.sessionID,
-      timestamp: DateTime.makeUnsafe(info.time.created),
-      agent: info.agent,
-    })
+    yield* events.emitAgentSwitched({ agent: info.agent, timestamp: createdTs })
   }
   if (
     current?.model?.providerID !== info.model.providerID ||
     current.model.id !== info.model.modelID ||
     (current.model.variant === "default" ? undefined : current.model.variant) !== info.model.variant
   ) {
-    yield* deps.sync.run(SessionEvent.ModelSwitched.Sync, {
-      sessionID: input.sessionID,
-      timestamp: DateTime.makeUnsafe(info.time.created),
+    yield* events.emitModelSwitched({
+      timestamp: createdTs,
       model: {
         id: Modelv2.ID.make(info.model.modelID),
         providerID: Modelv2.ProviderID.make(info.model.providerID),
@@ -530,9 +535,8 @@ export const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(fu
   )
   // V2 read-model projection: emit the SessionEvent so the V2 projectors
   // (session/projectors-next.ts) populate SessionMessageTable for V2 reads.
-  yield* deps.sync.run(SessionEvent.Prompted.Sync, {
-    sessionID: input.sessionID,
-    timestamp: DateTime.makeUnsafe(info.time.created),
+  yield* events.emitPrompted({
+    timestamp: createdTs,
     legacyMessageID: info.id,
     agent: info.agent,
     model: {
@@ -550,11 +554,7 @@ export const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(fu
   for (const text of nextPrompt.synthetic) {
     // V2 read-model projection: emit the SessionEvent so the V2 projectors
     // (session/projectors-next.ts) populate SessionMessageTable for V2 reads.
-    yield* deps.sync.run(SessionEvent.Synthetic.Sync, {
-      sessionID: input.sessionID,
-      timestamp: DateTime.makeUnsafe(info.time.created),
-      text,
-    })
+    yield* events.emitSynthetic({ timestamp: createdTs, text })
   }
 
   return { info, parts }

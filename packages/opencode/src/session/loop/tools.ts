@@ -4,7 +4,7 @@
 // Deps are passed explicitly (deps-object pattern); the `runner`/`ops`/
 // `cachedToolSchema` functions are defined in prompt.ts (they close over the
 // sibling prompt/shell/cancel impls and the schema cache) and threaded in.
-import { DateTime, Effect } from "effect"
+import { Effect } from "effect"
 import { type Tool as AITool, tool, jsonSchema, type ToolExecutionOptions, asSchema } from "ai"
 import * as EffectZod from "@opencode-ai/core/effect-zod"
 import * as Log from "@opencode-ai/core/util/log"
@@ -24,8 +24,8 @@ import { PartID } from "../schema"
 import { type TaskPromptOps } from "@/tool/task"
 import { type EffectBridge } from "@/effect/bridge"
 import { deriveMcpPatterns } from "../prompt/mcp-patterns"
+import { createSessionEventEmitter } from "./session-event-emitter"
 import { SyncEvent } from "@/sync"
-import { SessionEvent } from "@/v2/session-event"
 
 const log = Log.create({ service: "session.prompt" })
 
@@ -101,12 +101,18 @@ export const resolveTools = Effect.fn("SessionPrompt.resolveTools")(function* (
           }
         })
         if (!part || part.state.status !== "running") return
-        yield* deps.sync.run(SessionEvent.Tool.Progress.Sync, {
-          sessionID: part.sessionID,
+        // #738: progress emission through the shared emitter. The emitter is
+        // bound to the processor's message/session, so `message()` reads it
+        // by reference; part.sessionID always equals input.session.id here.
+        yield* createSessionEventEmitter({
+          sync: deps.sync,
+          sessionID: input.session.id,
+          model: input.model,
+          message: () => input.processor.message,
+        }).emitToolProgress({
           callID: part.callID,
           structured: part.state.metadata ?? {},
           content: [],
-          timestamp: DateTime.makeUnsafe(Date.now()),
         })
       }),
     ask: (req) =>
