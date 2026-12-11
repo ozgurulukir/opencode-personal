@@ -18,7 +18,9 @@
     "./v2/legacy": "./src/v2/legacy.ts",
     "./v2/server": "./src/v2/server.ts",
     "./v2/event-time": "./src/v2/event-time.ts",
-    "./v2/context-budget": "./src/v2/context-budget.ts"
+    "./v2/context-budget": "./src/v2/context-budget.ts",
+    "./test/session-semantic/fixtures": "./test/session-semantic/fixtures.ts",
+    "./test/session-semantic/summary": "./test/session-semantic/summary.ts"
   },
   "files": [
     "dist"
