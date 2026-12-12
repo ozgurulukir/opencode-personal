@@ -416,7 +416,6 @@
     "tree-sitter-bash",
   ],
   "patchedDependencies": {
-    "solid-js@1.9.10": "patches/solid-js@1.9.10.patch",
     "@opentui/core@0.2.16": "patches/@opentui%2Fcore@0.2.16.patch",
     "@silvia-odwyer/photon-node@0.3.4": "patches/@silvia-odwyer%2Fphoton-node@0.3.4.patch",
   },
@@ -471,7 +470,7 @@
     "remend": "1.4.0",
     "semver": "^7.8.5",
     "shiki": "3.23.0",
-    "solid-js": "1.9.10",
+    "solid-js": "1.9.20",
     "solid-list": "0.3.0",
     "strip-ansi": "7.2.0",
     "tailwindcss": "4.1.11",
@@ -1797,19 +1796,19 @@
 
     "@zvec/bindings-darwin-x64": ["@zvec/bindings-darwin-x64@0.9.0", "", { "os": "darwin", "cpu": "x64" }, "sha512-q7Vjhl4XtPXVeJHjBlHpDki3kYZieuqozoXDYMbADP4JqTuO5XYEYcELoDVVwWZoF/9SPCrZWKrLvnhVGbEknA=="],
 
-    "@zvec/bindings-linux-arm64": ["@zvec/bindings-linux-arm64@0.9.0", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-/AwD0gX2xs84R0IZWE8j7dHNAHBFT84Y1X4k/6JGIvz550cCk+iOQb9QiLtqZdsyd2wjbvV4+fCdieRWG5Wwbw=="],
+    "@zvec/bindings-linux-arm64": ["@zvec/bindings-linux-arm64@0.9.0", "", { "os": "linux", "cpu": "arm64" }, "sha512-/AwD0gX2xs84R0IZWE8j7dHNAHBFT84Y1X4k/6JGIvz550cCk+iOQb9QiLtqZdsyd2wjbvV4+fCdieRWG5Wwbw=="],
 
-    "@zvec/bindings-linux-arm64-musl": ["@zvec/bindings-linux-arm64-musl@0.9.0", "", { "os": "linux", "cpu": "arm64", "libc": "musl" }, "sha512-d79lYKdVQjLmWGgdCdNxL3BI1yr8HszwEqIMbhFDi09dXuwQpvFbCOC+cxnI8fWiFbdaa8eYBprFffQjwaD7MQ=="],
+    "@zvec/bindings-linux-arm64-musl": ["@zvec/bindings-linux-arm64-musl@0.9.0", "", { "os": "linux", "cpu": "arm64" }, "sha512-d79lYKdVQjLmWGgdCdNxL3BI1yr8HszwEqIMbhFDi09dXuwQpvFbCOC+cxnI8fWiFbdaa8eYBprFffQjwaD7MQ=="],
 
-    "@zvec/bindings-linux-x64": ["@zvec/bindings-linux-x64@0.9.0", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-KedvZYSa5ZFzdBr0RXVnedMqeBPAOebvBcaqh8fzF/Dq32zOzq4QPvNyibwdIzz8sPEJhY78hu+nxj5rqJ+Lcg=="],
+    "@zvec/bindings-linux-x64": ["@zvec/bindings-linux-x64@0.9.0", "", { "os": "linux", "cpu": "x64" }, "sha512-KedvZYSa5ZFzdBr0RXVnedMqeBPAOebvBcaqh8fzF/Dq32zOzq4QPvNyibwdIzz8sPEJhY78hu+nxj5rqJ+Lcg=="],
 
-    "@zvec/bindings-linux-x64-musl": ["@zvec/bindings-linux-x64-musl@0.9.0", "", { "os": "linux", "cpu": "x64", "libc": "musl" }, "sha512-GHjjNIE1CWLumCehV6tgRll+FGNrAMztLxXWRqh3ii2y7PqG9tfe5Pv903tq+OnLC3VCtNwTtNYW2Bi44hcfDQ=="],
+    "@zvec/bindings-linux-x64-musl": ["@zvec/bindings-linux-x64-musl@0.9.0", "", { "os": "linux", "cpu": "x64" }, "sha512-GHjjNIE1CWLumCehV6tgRll+FGNrAMztLxXWRqh3ii2y7PqG9tfe5Pv903tq+OnLC3VCtNwTtNYW2Bi44hcfDQ=="],
 
     "@zvec/bindings-win32-arm64": ["@zvec/bindings-win32-arm64@0.9.0", "", { "os": "win32", "cpu": "arm64" }, "sha512-40kOLTZ0+rx5SJ/q7+CYuGCDZK6ox3DZVW/Cbhi9a2CdW1NXTwKkt42703cBtB0MthmsVB9VUYvUZdYgQkgADw=="],
 
     "@zvec/bindings-win32-x64": ["@zvec/bindings-win32-x64@0.9.0", "", { "os": "win32", "cpu": "x64" }, "sha512-8RaToI+rwkulY1Swc58114o9+yEsEMvCxaDHx3YHWi8kx0flpm94lBoV6SY6Tp1M50CSdGb3f2Lb8+48hcZ49w=="],
 
-    "@zvec/zvec": ["@zvec/zvec@0.9.0", "", { "dependencies": { "detect-libc": "^2.1.2" }, "optionalDependencies": { "@zvec/bindings-darwin-arm64": "0.9.0", "@zvec/bindings-darwin-x64": "0.9.0", "@zvec/bindings-linux-arm64": "0.9.0", "@zvec/bindings-linux-arm64-musl": "0.9.0", "@zvec/bindings-linux-x64": "0.9.0", "@zvec/bindings-linux-x64-musl": "0.9.0", "@zvec/bindings-win32-arm64": "0.9.0", "@zvec/bindings-win32-x64": "0.9.0" }, "hasInstallScript": true }, "sha512-qE0JJBPxyAouyqw5mZSW+Zb6oL4kcnfzZnTdiw2C7tcrqYOoVdeu1ThAI09YdOJTjmZUnZCSH2sOY+J/JQq5Tw=="],
+    "@zvec/zvec": ["@zvec/zvec@0.9.0", "", { "dependencies": { "detect-libc": "^2.1.2" }, "optionalDependencies": { "@zvec/bindings-darwin-arm64": "0.9.0", "@zvec/bindings-darwin-x64": "0.9.0", "@zvec/bindings-linux-arm64": "0.9.0", "@zvec/bindings-linux-arm64-musl": "0.9.0", "@zvec/bindings-linux-x64": "0.9.0", "@zvec/bindings-linux-x64-musl": "0.9.0", "@zvec/bindings-win32-arm64": "0.9.0", "@zvec/bindings-win32-x64": "0.9.0" } }, "sha512-qE0JJBPxyAouyqw5mZSW+Zb6oL4kcnfzZnTdiw2C7tcrqYOoVdeu1ThAI09YdOJTjmZUnZCSH2sOY+J/JQq5Tw=="],
 
     "abbrev": ["abbrev@4.0.0", "", {}, "sha512-a1wflyaL0tHtJSmLSOVybYhy22vRih4eduhhrkcjgrWGnRfrZtovJ2FRjxuTtkkj47O/baf0R86QU5OuYpz8fA=="],
 
@@ -3133,9 +3132,9 @@
 
     "send": ["send@1.2.1", "", { "dependencies": { "debug": "^4.4.3", "encodeurl": "^2.0.0", "escape-html": "^1.0.3", "etag": "^1.8.1", "fresh": "^2.0.0", "http-errors": "^2.0.1", "mime-types": "^3.0.2", "ms": "^2.1.3", "on-finished": "^2.4.1", "range-parser": "^1.2.1", "statuses": "^2.0.2" } }, "sha512-1gnZf7DFcoIcajTjTwjwuDjzuz4PPcY2StKPlsGAQ1+YH20IRVrBaXSWmdjowTJ6u8Rc01PoYOGHXfP1mYcZNQ=="],
 
-    "seroval": ["seroval@1.3.2", "", {}, "sha512-RbcPH1n5cfwKrru7v7+zrZvjLurgHhGyso3HTyGtRivGWgYjbOmGuivCQaORNELjNONoK35nj28EoWul9sb1zQ=="],
+    "seroval": ["seroval@1.6.12", "", {}, "sha512-CqbIVfk/7GL3ITwZI55lcPbpQbjHZ2DD5cUj4iH7E9YsCfHNJV1mx7yNp86Z84w5IpmkZZS/2s5vPOWmVWSdQg=="],
 
-    "seroval-plugins": ["seroval-plugins@1.3.3", "", { "peerDependencies": { "seroval": "^1.0" } }, "sha512-16OL3NnUBw8JG1jBLUoZJsLnQq0n5Ua6aHalhJK4fMQkz1lqR7Osz1sA30trBtd9VUDc2NgkuRCn8+/pBwqZ+w=="],
+    "seroval-plugins": ["seroval-plugins@1.6.12", "", { "peerDependencies": { "seroval": "^1.0" } }, "sha512-+reiwp/lYxiyctSrdvX7OQ1YLrcbWYgBiZrhSFL+V43b0/DGRLNVSDyZINbQe+tWplPOI2fw2dPrdv6hcc09kQ=="],
 
     "serve-static": ["serve-static@2.2.1", "", { "dependencies": { "encodeurl": "^2.0.0", "escape-html": "^1.0.3", "parseurl": "^1.3.3", "send": "^1.2.0" } }, "sha512-xRXBn0pPqQTVQiC8wyQrKs2MOlX24zQ0POGaj0kultvoOCstBQM5yvOhAVSUwOMjQtTvsPWoNCHfPGwaaQJhTw=="],
 
@@ -3181,7 +3180,7 @@
 
     "socks-proxy-agent": ["socks-proxy-agent@8.0.5", "", { "dependencies": { "agent-base": "^7.1.2", "debug": "^4.3.4", "socks": "^2.8.3" } }, "sha512-HehCEsotFqbPW9sJ8WVYB6UbmIMv7kUUORIF2Nncq4VQvBfNBLibW9YZR5dlYCSUhwcD628pRllm7n+E+YTzJw=="],
 
-    "solid-js": ["solid-js@1.9.10", "", { "dependencies": { "csstype": "^3.1.0", "seroval": "~1.3.0", "seroval-plugins": "~1.3.0" } }, "sha512-Coz956cos/EPDlhs6+jsdTxKuJDPT7B5SVIWgABwROyxjY7Xbr8wkzD68Et+NxnV7DLJ3nJdAC2r9InuV/4Jew=="],
+    "solid-js": ["solid-js@1.9.20", "", { "dependencies": { "csstype": "^3.1.0", "seroval": "~1.6.11", "seroval-plugins": "~1.6.8" } }, "sha512-7zEbPxRU5/hHX8O/rYtQ34p/wq44w09gv0u4+myOW5Ode8unKhoG5FbcGlqRXKqqDuDW9yOJ1OXoHgUUl/1f3Q=="],
 
     "solid-list": ["solid-list@0.3.0", "", { "dependencies": { "@corvu/utils": "~0.4.0" }, "peerDependencies": { "solid-js": "^1.8" } }, "sha512-t4hx/F/l8Vmq+ib9HtZYl7Z9F1eKxq3eKJTXlvcm7P7yI4Z8O7QSOOEVHb/K6DD7M0RxzVRobK/BS5aSfLRwKg=="],
 
