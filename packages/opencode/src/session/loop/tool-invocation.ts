@@ -19,13 +19,12 @@
 //     the value returned by `finish`).
 //
 // Deps-object pattern, matching the sibling loop helpers: services are
-// threaded in explicitly. #811 note: the subtask path is intentionally NOT
-// migrated yet, but `makeToolContext` is shaped for it — `updatePart`,
-// `emitProgress` (bound once via `toolProgressEmitter`'s `message()`) and
-// `ruleset` are configuration, so subtask's session-backed part updates,
-// its assistant-message reference and its `parentRuleset`
-// can be supplied without changing this module (its own cancellation
-// handling stays subtask's responsibility).
+// threaded in explicitly. The subtask path (#811) supplies its own
+// configuration — `updatePart` pointed at `sessions.updatePart`,
+// `emitProgress` bound via `toolProgressEmitter`'s `message()`, and the
+// `parentRuleset` — without changing this module; its cancellation
+// handling (catchCause/onInterrupt finalization) stays subtask's
+// responsibility, outside the `invokeTool` skeleton below.
 import { Effect } from "effect"
 import type { Permission } from "@/permission"
 import type { Plugin } from "@/plugin"
@@ -45,7 +44,7 @@ export interface ToolInvocationDeps {
 /**
  * Everything context construction needs that differs between call sites.
  * `updatePart` is the only store-specific piece: registry/MCP go through
- * the processor's `updateToolCall`; subtask (#811) will point it at
+ * the processor's `updateToolCall`; subtask (#811) points it at
  * `sessions.updatePart`.
  */
 export interface ToolContextConfig {
@@ -128,7 +127,7 @@ export const makeToolContext = (
 /**
  * Binds `makeToolContext`'s progress sink to the shared session-event
  * emitter (#738). Registry/MCP construct this once per `resolveTools` call;
- * subtask (#811) will construct it from its own emitter config.
+ * subtask (#811) constructs it from its own emitter config.
  */
 export const toolProgressEmitter = (deps: {
   sync: SyncEvent.Interface
