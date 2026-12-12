@@ -50,6 +50,20 @@ updates:
           - "@typescript/*"
           - "typescript"
         update-types: ["minor", "patch"]
+      # Peer-pinned stacks that only move together: @opentui/core/keymap/solid
+      # pin each other exactly (a solid-only bump installs a second core copy
+      # and splits the module graph, #833), and effect/@effect/* peer-pin by
+      # exact beta version (an opentelemetry-only bump leaves unsatisfiable
+      # peers, #832). Ungrouped, each package got its own broken PR.
+      opentui:
+        patterns:
+          - "@opentui/*"
+        update-types: ["minor", "patch"]
+      effect-stack:
+        patterns:
+          - "effect"
+          - "@effect/*"
+        update-types: ["minor", "patch"]
   - package-ecosystem: "cargo"
     directory: "/packages/diff-wasm"
     schedule:
