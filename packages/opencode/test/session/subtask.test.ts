@@ -1,5 +1,5 @@
 import { afterEach, describe, expect } from "bun:test"
-import { Effect, Fiber, Layer } from "effect"
+import { Cause, Effect, Exit, Fiber, Layer } from "effect"
 import { Agent } from "../../src/agent/agent"
 import { Bus } from "@/bus"
 import { Config } from "@/config/config"
@@ -398,6 +398,209 @@ describe("session.loop.subtask", () => {
       for (const rule of FALLBACK_DENY) {
         expect(child.permission).toContainEqual(rule)
       }
+    }),
+  )
+
+  // Characterization (#811): lock the interrupt finalization the shared
+  // tool-invocation migration must preserve — taskAbort fires, the running
+  // part settles as error "Cancelled" (metadata from the mid-run
+  // ctx.metadata call intact), the assistant message finishes
+  // "tool-calls", and Tool.Failed + Step.Ended carry the cancelled state.
+  it.instance("characterization: interrupt finalizes the running subtask part as Cancelled", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const v2 = yield* SessionV2.Service
+      const registry = yield* ToolRegistry.Service
+      const plugin = yield* Plugin.Service
+      const agents = yield* Agent.Service
+      const bus = yield* Bus.Service
+      const permission = yield* Permission.Service
+      const provider = yield* Provider.Service
+      const sync = yield* SyncEvent.Service
+
+      const parent = yield* sessions.create({ title: "Subtask Interrupt Parent", agent: "build" })
+      const lastUser: MessageV2.User = yield* sessions.updateMessage({
+        id: MessageID.ascending(),
+        role: "user",
+        sessionID: parent.id,
+        agent: "build",
+        model: ref,
+        time: { created: Date.now() },
+      })
+      const task: MessageV2.SubtaskPart = {
+        id: PartID.ascending(),
+        messageID: lastUser.id,
+        sessionID: parent.id,
+        type: "subtask",
+        prompt: "run until interrupted",
+        description: "interrupt check",
+        agent: "general",
+      }
+
+      // onPrompt fires after TaskTool's ctx.metadata call, so the latch
+      // guarantees the mid-run metadata is already persisted when we interrupt.
+      let releasePrompt!: () => void
+      const prompted = new Promise<void>((resolve) => {
+        releasePrompt = resolve
+      })
+      const fiber = yield* Effect.forkChild(
+        handleSubtask(
+          {
+            ops: () =>
+              Effect.succeed(
+                stubOps({
+                  delayMs: 10_000,
+                  onPrompt: () => releasePrompt(),
+                }),
+              ),
+            registry,
+            sessions,
+            plugin,
+            agents,
+            bus,
+            permission,
+            provider,
+            sync,
+          },
+          {
+            task,
+            model: dummyModel,
+            lastUser,
+            sessionID: parent.id,
+            session: parent,
+            msgs: [{ info: lastUser, parts: [task] }],
+          },
+        ),
+      )
+      yield* Effect.promise(() => prompted)
+      yield* Fiber.interrupt(fiber)
+      const exit = yield* Fiber.await(fiber)
+      expect(Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause)).toBe(true)
+
+      // Legacy projection: part settled as error "Cancelled", metadata kept.
+      const msgs = yield* sessions.messages({ sessionID: parent.id })
+      const assistant = msgs.find((m) => m.info.role === "assistant")
+      expect(assistant).toBeDefined()
+      if (assistant?.info.role === "assistant") {
+        expect(assistant.info.finish).toBe("tool-calls")
+        expect(assistant.info.time.completed).toBeDefined()
+      }
+      const toolPart = assistant?.parts.find((p) => p.type === "tool")
+      expect(toolPart).toBeDefined()
+      if (toolPart?.type === "tool") {
+        expect(toolPart.state.status).toBe("error")
+        if (toolPart.state.status === "error") {
+          expect(toolPart.state.error).toBe("Cancelled")
+          expect(toolPart.state.metadata).toMatchObject({
+            sessionId: expect.any(String),
+            model: { modelID: "test-model", providerID: "test" },
+          })
+          expect(toolPart.state.time.end).toBeGreaterThanOrEqual(toolPart.state.time.start)
+        }
+      }
+
+      // V2 projection: same cancelled terminal state.
+      const v2Messages = yield* v2.messages({ sessionID: parent.id, order: "asc" })
+      const v2Assistant = v2Messages.find((m) => m.type === "assistant")
+      expect(v2Assistant).toBeDefined()
+      if (v2Assistant?.type === "assistant") {
+        expect(v2Assistant.finish).toBe("tool-calls")
+        expect(v2Assistant.time.completed).toBeDefined()
+        const toolItem = v2Assistant.content.find((c) => c.type === "tool")
+        expect(toolItem?.type).toBe("tool")
+        if (toolItem?.type === "tool" && toolItem.state.status === "error") {
+          expect(toolItem.state.error.message).toBe("Cancelled")
+        }
+      }
+    }),
+  )
+
+  // Characterization (#811): lock the Tool.Progress.Sync emission the shared
+  // makeToolContext migration must preserve — one progress event per
+  // ctx.metadata call, structured = part metadata, content = [], ordered
+  // between Tool.Called and Tool.Success.
+  it.instance("characterization: subtask metadata emits Tool.Progress.Sync with empty content", () =>
+    Effect.gen(function* () {
+      const sessions = yield* Session.Service
+      const registry = yield* ToolRegistry.Service
+      const plugin = yield* Plugin.Service
+      const agents = yield* Agent.Service
+      const bus = yield* Bus.Service
+      const permission = yield* Permission.Service
+      const provider = yield* Provider.Service
+      const sync = yield* SyncEvent.Service
+
+      const recorded: Array<{ def: unknown; data: Record<string, any> }> = []
+      const trackedSync: SyncEvent.Interface = {
+        ...sync,
+        run: ((def: unknown, data: Record<string, any>) => {
+          recorded.push({ def, data })
+          return sync.run(def as never, data as never)
+        }) as SyncEvent.Interface["run"],
+      }
+
+      const parent = yield* sessions.create({ title: "Subtask Progress Parent", agent: "build" })
+      const lastUser: MessageV2.User = yield* sessions.updateMessage({
+        id: MessageID.ascending(),
+        role: "user",
+        sessionID: parent.id,
+        agent: "build",
+        model: ref,
+        time: { created: Date.now() },
+      })
+      const task: MessageV2.SubtaskPart = {
+        id: PartID.ascending(),
+        messageID: lastUser.id,
+        sessionID: parent.id,
+        type: "subtask",
+        prompt: "report progress",
+        description: "progress check",
+        agent: "general",
+      }
+
+      yield* handleSubtask(
+        {
+          ops: () => Effect.succeed(stubOps({ text: "progress output" })),
+          registry,
+          sessions,
+          plugin,
+          agents,
+          bus,
+          permission,
+          provider,
+          sync: trackedSync,
+        },
+        {
+          task,
+          model: dummyModel,
+          lastUser,
+          sessionID: parent.id,
+          session: parent,
+          msgs: [{ info: lastUser, parts: [task] }],
+        },
+      )
+
+      const msgs = yield* sessions.messages({ sessionID: parent.id })
+      const toolPart = msgs
+        .find((m) => m.info.role === "assistant")
+        ?.parts.find((p) => p.type === "tool")
+      expect(toolPart?.type).toBe("tool")
+
+      const progress = recorded.filter((r) => r.def === SessionEvent.Tool.Progress.Sync)
+      expect(progress).toHaveLength(1)
+      expect(progress[0].data.callID).toBe(toolPart?.type === "tool" ? toolPart.callID : undefined)
+      expect(progress[0].data.structured).toMatchObject({
+        sessionId: expect.any(String),
+        model: { modelID: "test-model", providerID: "test" },
+      })
+      expect(progress[0].data.content).toEqual([])
+
+      const calledIdx = recorded.findIndex((r) => r.def === SessionEvent.Tool.Called.Sync)
+      const progressIdx = recorded.findIndex((r) => r.def === SessionEvent.Tool.Progress.Sync)
+      const successIdx = recorded.findIndex((r) => r.def === SessionEvent.Tool.Success.Sync)
+      expect(calledIdx).toBeGreaterThanOrEqual(0)
+      expect(progressIdx).toBeGreaterThan(calledIdx)
+      expect(successIdx).toBeGreaterThan(progressIdx)
     }),
   )
 })

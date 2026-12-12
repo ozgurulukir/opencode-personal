@@ -20,6 +20,7 @@ import { Session } from "../session"
 import { MessageV2 } from "../message-v2"
 import { SessionID, MessageID, PartID } from "../schema"
 import { createSessionEventEmitter } from "./session-event-emitter"
+import { makeToolContext, toolProgressEmitter } from "./tool-invocation"
 import { getModel } from "./model"
 import { requireAgent } from "./require-agent"
 import { SyncEvent } from "@/sync"
@@ -129,39 +130,38 @@ export const handleSubtask = Effect.fn("SessionPrompt.handleSubtask")(function* 
 
   let error: Error | undefined
   const taskAbort = new AbortController()
-  const result = yield* taskTool
-    .execute(taskArgs, {
-      agent: task.agent,
-      messageID: assistantMessage.id,
+  // #811: context construction (metadata/progress/ask) is the shared
+  // makeToolContext policy (#737) supplied as configuration — the
+  // session-backed updatePart sink, the progress emitter bound to this
+  // assistant message, and the parent ruleset. Everything below (plugin
+  // hooks, catchCause/onInterrupt finalization, taskAbort) stays local:
+  // subtask bookkeeping is not the registry/MCP invocation skeleton.
+  const taskCtx = makeToolContext(
+    deps,
+    {
       sessionID,
-      abort: taskAbort.signal,
+      messageID: assistantMessage.id,
       callID: part.callID,
-      extra: { bypassAgentCheck: true, promptOps, permissionRuleset: parentRuleset },
+      agent: task.agent,
+      abort: taskAbort.signal,
       messages: msgs,
-      metadata: (val: { title?: string; metadata?: Record<string, any> }) =>
+      ruleset: parentRuleset,
+      extra: { bypassAgentCheck: true, promptOps },
+      updatePart: (update) =>
         Effect.gen(function* () {
-          part = yield* deps.sessions.updatePart({
-            ...part,
-            type: "tool",
-            state: { ...part.state, ...val },
-          } satisfies MessageV2.ToolPart)
-          if (part.state.status !== "running") return
-          yield* events.emitToolProgress({
-            callID: part.callID,
-            structured: part.state.metadata ?? {},
-            content: [],
-          })
+          part = yield* deps.sessions.updatePart(update(part))
+          return part
         }),
-      ask: (req: any) =>
-        deps.permission
-          .ask({
-            ...req,
-            sessionID,
-            tool: { messageID: assistantMessage.id, callID: part.callID },
-            ruleset: parentRuleset,
-          })
-          .pipe(Effect.orDie),
-    })
+      emitProgress: toolProgressEmitter({
+        sync: deps.sync,
+        sessionID,
+        model: { id: taskModel.id, providerID: taskModel.providerID },
+        message: () => assistantMessage,
+      }),
+    },
+    taskArgs,
+  )
+  const result = yield* taskTool.execute(taskArgs, taskCtx)
     .pipe(
       Effect.catchCause((cause) => {
         const defect = Cause.squash(cause)
