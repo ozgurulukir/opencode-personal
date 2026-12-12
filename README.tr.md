@@ -62,7 +62,7 @@ Kaldırma: `~/.opencode-personal` dizinini (Windows: `%USERPROFILE%\.opencode-pe
 
 ### Kaynaktan çalıştırma
 
-[Bun](https://bun.sh/) kurun (depo Bun 1.4.2 sürümünü hedefler), ardından depoyu klonlayıp çalışma alanının bağımlılıklarını yükleyin:
+[Bun](https://bun.sh/) kurun (depo Bun 1.4.5 sürümünü hedefler), ardından depoyu klonlayıp çalışma alanının bağımlılıklarını yükleyin:
 
 ```bash
 git clone https://github.com/ozgurulukir/opencode-personal.git

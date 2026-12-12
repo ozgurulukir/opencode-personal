@@ -41,7 +41,7 @@ Read the nearest guide when working in a package or performance-sensitive area:
 
 ## Technologies
 
-- **Runtime & orchestration:** Bun `1.4.2` (`packageManager`; `overrides` pins `@effect/platform-node-shared` to `4.0.0-beta.107` because `^4.0.0-beta.65` matches incompatible `4.0.0` dist imports) + Turbo.
+- **Runtime & orchestration:** Bun `1.4.5` (`packageManager`; `overrides` pins `@effect/platform-node-shared` to `4.0.0-beta.107` because `^4.0.0-beta.65` matches incompatible `4.0.0` dist imports) + Turbo.
 - **Backend:** Effect `4.0.0-beta.65` (`effect/unstable/httpapi` + `Schema` at API boundaries; Hono only in shims; `zod` for config, skill frontmatter, and SDK-client boundaries) + Drizzle ORM (beta).
 - **Frontend & TUI:** SolidJS, OpenTUI, Astro/Starlight (`packages/web`).
 

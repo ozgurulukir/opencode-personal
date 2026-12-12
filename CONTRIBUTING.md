@@ -261,13 +261,13 @@ Dependabot's resolver can rewrite the shared root `bun.lock` in ways that move l
 
 Key movement is not a version change. Compare resolved versions before merging:
 
-1. Confirm the pinned Bun: root `package.json` pins `packageManager: bun@1.4.2`, and `bun --version` should print `1.4.2`. Bun does not switch versions automatically — if yours prints something else, install or switch to 1.4.2 before regenerating the lockfile.
+1. Confirm the pinned Bun: root `package.json` pins `packageManager: bun@1.4.5`, and `bun --version` should print `1.4.5`. Bun does not switch versions automatically — if yours prints something else, install or switch to 1.4.5 before regenerating the lockfile.
 2. On a clean `main` checkout, run `bun install`. If `bun.lock` changes with zero resolved-version changes (and a second run is a no-op), the committed lockfile shape has drifted from what pinned Bun produces — suspect resolver/shape drift, not a real dependency change.
 3. Compare `name@version` resolutions before/after (for example `git diff` filtered to version strings), not just lockfile keys.
 
 ### Action
 
-- **Real bump present:** regenerate `bun.lock` with pinned Bun 1.4.2 (`bun install`), verify the resolved-version diff matches the PR's claimed bump and nothing else, then merge.
+- **Real bump present:** regenerate `bun.lock` with pinned Bun 1.4.5 (`bun install`), verify the resolved-version diff matches the PR's claimed bump and nothing else, then merge.
 - **Shape drift only:** land one explicit regeneration commit on `main` (like `44191074`) with a resolved-version diff proving zero version changes, then rebase the Dependabot PRs onto it.
 - **Empty effective bump:** do not merge. Close the PR or ask Dependabot to regenerate/recreate it.
 
@@ -277,7 +277,7 @@ Key movement is not a version change. Compare resolved versions before merging:
 
 - [ ] Does the diff contain only hoisting key moves?
 - [ ] Did the named package's resolved version actually change?
-- [ ] Was the lockfile regenerated with pinned Bun 1.4.2?
+- [ ] Was the lockfile regenerated with pinned Bun 1.4.5?
 
 ## Feature Requests
 
