@@ -261,7 +261,7 @@ Dependabot's resolver can rewrite the shared root `bun.lock` in ways that move l
 
 Key movement is not a version change. Compare resolved versions before merging:
 
-1. Confirm the pinned Bun: `bun --version` should print `1.4.2` (root `packageManager`).
+1. Confirm the pinned Bun: root `package.json` pins `packageManager: bun@1.4.2`, and `bun --version` should print `1.4.2`. Bun does not switch versions automatically — if yours prints something else, install or switch to 1.4.2 before regenerating the lockfile.
 2. On a clean `main` checkout, run `bun install`. If `bun.lock` changes with zero resolved-version changes (and a second run is a no-op), the committed lockfile shape has drifted from what pinned Bun produces — suspect resolver/shape drift, not a real dependency change.
 3. Compare `name@version` resolutions before/after (for example `git diff` filtered to version strings), not just lockfile keys.
 
