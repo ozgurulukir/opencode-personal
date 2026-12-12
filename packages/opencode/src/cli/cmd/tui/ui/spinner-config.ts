@@ -1,5 +1,5 @@
 import type { ColorInput } from "@opentui/core"
-import type { ColorGenerator } from "opentui-spinner"
+import type { ColorGenerator } from "../component/spinner-renderable"
 import { createColors, createFrames, type KnightRiderOptions, type KnightRiderStyle } from "./spinner"
 
 export const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]

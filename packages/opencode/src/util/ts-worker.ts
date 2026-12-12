@@ -5,7 +5,7 @@ import { Global } from "@opencode-ai/core/global"
 // Version of the pre-bundled tree-sitter worker embedded in compiled binaries.
 // Bump when @opentui/core or the bundling in script/build.ts changes so stale
 // on-disk copies are replaced.
-export const WORKER_BUNDLE_VERSION = "0.2.16-1"
+export const WORKER_BUNDLE_VERSION = "0.9.17-1"
 
 export function workerFilePath(dataDir: string = Global.Path.data) {
   return path.join(dataDir, "tree-sitter", `parser.worker.bundle-${WORKER_BUNDLE_VERSION}.js`)
