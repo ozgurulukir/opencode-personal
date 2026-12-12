@@ -154,7 +154,7 @@
     "strip-ansi": "catalog:",
     "tree-sitter-bash": "0.25.1",
     "tree-sitter-powershell": "0.26.6",
-    "turndown": "7.2.4",
+    "turndown": "7.2.5",
     "ulid": "catalog:",
     "venice-ai-sdk-provider": "2.1.1",
     "vscode-jsonrpc": "8.2.1",
