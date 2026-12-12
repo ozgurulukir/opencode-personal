@@ -270,8 +270,8 @@ async function buildTreeSitterWorkerBundle(): Promise<string> {
   console.log("Bundling tree-sitter worker...")
   let workerSrc = await Bun.file(parserWorker).text()
   const wasmImportSpecs = [
-    "web-tree-sitter/web-tree-sitter.wasm", // current (see patches/@opentui%2Fcore@0.9.17.patch)
-    "web-tree-sitter/tree-sitter.wasm", // pre-0.26.11 filename, kept as fallback
+    "web-tree-sitter/web-tree-sitter.wasm", // >= 0.26.11 filename
+    "web-tree-sitter/tree-sitter.wasm", // pre-0.26.11 filename (pinned 0.25.10)
   ]
   const dynLines = wasmImportSpecs.flatMap((spec) => [
     // @opentui/core >= 0.6 shape (resolveAssetPath + treeSitterWasmPath override)
@@ -289,9 +289,13 @@ async function buildTreeSitterWorkerBundle(): Promise<string> {
   // Resolve the wasm next to the web-tree-sitter JS the bundler will inline,
   // so the pair always matches regardless of root/nested hoisting.
   const wtsDir = path.dirname(Bun.resolveSync("web-tree-sitter", path.dirname(parserWorker)))
-  const wasmBase64 = Buffer.from(await Bun.file(path.join(wtsDir, "web-tree-sitter.wasm")).arrayBuffer()).toString(
-    "base64",
-  )
+  const wasmNames = ["web-tree-sitter.wasm", "tree-sitter.wasm"]
+  const wasmName = wasmNames.find((name) => fs.existsSync(path.join(wtsDir, name)))
+  if (!wasmName)
+    throw new Error(
+      `Cannot find web-tree-sitter wasm in ${wtsDir}: expected one of ${wasmNames.join(", ")}. To fix, check the pinned web-tree-sitter version.`,
+    )
+  const wasmBase64 = Buffer.from(await Bun.file(path.join(wtsDir, wasmName)).arrayBuffer()).toString("base64")
   const apply = (from: string, to: string) => {
     if (!workerSrc.includes(from)) {
       throw new Error(`Cannot patch parser.worker.js: expected block not found: ${from.slice(0, 80)}...`)

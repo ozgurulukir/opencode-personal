@@ -30,6 +30,12 @@ updates:
       - dependency-name: "effect"
       - dependency-name: "@effect/*"
         versions: ["*"]
+      # web-tree-sitter is pinned to 0.25.10: @opentui/core 0.9.17 bundles its
+      # tree-sitter worker JS glue from 0.25.10, and a newer wasm (0.26+ renamed
+      # the file and changed the ABI) makes Parser.init fail so highlighting
+      # silently falls back to plain text. Bump only together with an
+      # @opentui/core upgrade whose worker glue matches the new version.
+      - dependency-name: "web-tree-sitter"
     groups:
       # Families that share a lockfile subtree and release together. One PR
       # per family instead of one conflicting PR per package. `@babel/*` has
