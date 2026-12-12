@@ -16,6 +16,7 @@ import { Truncate } from "@/tool/truncate"
 import { tmpdir } from "../fixture/fixture"
 import { SessionID, MessageID } from "../../src/session/schema"
 import { Todo } from "../../src/session/todo"
+import { Filesystem } from "@/util/filesystem"
 
 const runtime = ManagedRuntime.make(
   Layer.mergeAll(
@@ -76,6 +77,25 @@ const makeCtx = () => {
       Effect.sync(() => {
         calls.push(input)
       }),
+  }
+
+  return { ctx, calls }
+}
+
+const glob = (p: string) =>
+  process.platform === "win32" ? Filesystem.normalizePathPattern(p) : p.replaceAll("\\", "/")
+
+// Mirrors production, where ctx.ask failures surface as defects (orDie).
+const makeDenyExternalCtx = () => {
+  const calls: AskInput[] = []
+  const ctx: ToolCtx = {
+    ...baseCtx,
+    ask: (input) =>
+      input.permission === "external_directory"
+        ? Effect.die(new Error("external denied"))
+        : Effect.sync(() => {
+            calls.push(input)
+          }),
   }
 
   return { ctx, calls }
@@ -929,7 +949,7 @@ EOF`
   test("adds a file at an absolute path outside the project when the ask allows", async () => {
     await using outside = await tmpdir()
     await using fixture = await tmpdir({ git: true })
-    const { ctx } = makeCtx()
+    const { ctx, calls } = makeCtx()
     await WithInstance.provide({
       directory: fixture.path,
       fn: async () => {
@@ -938,6 +958,95 @@ EOF`
         const result = await execute({ patchText }, ctx)
         expect(result.metadata.failedHunks.length).toBe(0)
         expect(await fs.readFile(target, "utf-8")).toBe("message\n")
+        const external = calls.filter((c) => c.permission === "external_directory")
+        expect(external.length).toBeGreaterThan(0)
+        expect(external[0].patterns).toEqual([glob(path.join(outside.path, "*"))])
+      },
+    })
+  })
+
+  test("moves a file to an absolute path outside the project when the ask allows", async () => {
+    await using outside = await tmpdir()
+    await using fixture = await tmpdir({ git: true })
+    const { ctx, calls } = makeCtx()
+    await WithInstance.provide({
+      directory: fixture.path,
+      fn: async () => {
+        const source = path.join(fixture.path, "source.txt")
+        await fs.writeFile(source, "from\n", "utf-8")
+        const target = path.join(outside.path, "moved.txt")
+        const patchText = `*** Begin Patch\n*** Update File: source.txt\n*** Move to: ${target}\n@@\n-from\n+to\n*** End Patch`
+        const result = await execute({ patchText }, ctx)
+        expect(result.metadata.failedHunks.length).toBe(0)
+        expect(await fs.readFile(target, "utf-8")).toBe("to\n")
+        await expect(fs.stat(source)).rejects.toThrow()
+        const external = calls.filter((c) => c.permission === "external_directory")
+        expect(external.some((c) => c.patterns.includes(glob(path.join(outside.path, "*"))))).toBe(true)
+      },
+    })
+  })
+
+  test("rejects a move whose destination escapes through a symlink without asking", async () => {
+    await using outside = await tmpdir()
+    await using fixture = await tmpdir({ git: true })
+    fsSync.symlinkSync(
+      outside.path,
+      path.join(fixture.path, "evil-link"),
+      process.platform === "win32" ? "junction" : "dir",
+    )
+    const { ctx, calls } = makeCtx()
+    await WithInstance.provide({
+      directory: fixture.path,
+      fn: async () => {
+        const source = path.join(fixture.path, "source.txt")
+        await fs.writeFile(source, "from\n", "utf-8")
+        const patchText =
+          "*** Begin Patch\n*** Update File: source.txt\n*** Move to: evil-link/moved.txt\n@@\n-from\n+to\n*** End Patch"
+        const result = await execute({ patchText }, ctx)
+        expect(result.metadata.failedHunks.length).toBeGreaterThan(0)
+        expect(result.metadata.failedHunks[0].error).toContain("Path escapes project directory")
+        expect(await fs.readFile(source, "utf-8")).toBe("from\n")
+        await expect(fs.stat(path.join(outside.path, "moved.txt"))).rejects.toThrow()
+        expect(calls.filter((c) => c.permission === "external_directory").length).toBe(0)
+      },
+    })
+  })
+
+  test("records a failed hunk when external_directory denies the main path and still applies sibling hunks", async () => {
+    await using outside = await tmpdir()
+    await using fixture = await tmpdir({ git: true })
+    const { ctx } = makeDenyExternalCtx()
+    await WithInstance.provide({
+      directory: fixture.path,
+      fn: async () => {
+        const denied = path.join(outside.path, "denied.txt")
+        const patchText = `*** Begin Patch\n*** Add File: ${denied}\n+secret\n*** Add File: inside.txt\n+inside\n*** End Patch`
+        const result = await execute({ patchText }, ctx)
+        expect(result.metadata.failedHunks.length).toBe(1)
+        expect(result.metadata.failedHunks[0].path).toBe(denied)
+        expect(result.metadata.failedHunks[0].error).toContain("external denied")
+        expect(await fs.readFile(path.join(fixture.path, "inside.txt"), "utf-8")).toBe("inside\n")
+        await expect(fs.stat(denied)).rejects.toThrow()
+      },
+    })
+  })
+
+  test("records a failed hunk when external_directory denies the move destination", async () => {
+    await using outside = await tmpdir()
+    await using fixture = await tmpdir({ git: true })
+    const { ctx } = makeDenyExternalCtx()
+    await WithInstance.provide({
+      directory: fixture.path,
+      fn: async () => {
+        const source = path.join(fixture.path, "source.txt")
+        await fs.writeFile(source, "from\n", "utf-8")
+        const target = path.join(outside.path, "moved.txt")
+        const patchText = `*** Begin Patch\n*** Update File: source.txt\n*** Move to: ${target}\n@@\n-from\n+to\n*** End Patch`
+        const result = await execute({ patchText }, ctx)
+        expect(result.metadata.failedHunks.length).toBe(1)
+        expect(result.metadata.failedHunks[0].error).toContain("external denied")
+        expect(await fs.readFile(source, "utf-8")).toBe("from\n")
+        await expect(fs.stat(target)).rejects.toThrow()
       },
     })
   })

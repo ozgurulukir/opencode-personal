@@ -100,6 +100,34 @@ describe("tool.edit", () => {
       })
     })
 
+    test("creates new file outside the project when external_directory ask allows", async () => {
+      await using tmp = await tmpdir()
+      await using outside = await tmpdir()
+      const filepath = path.join(outside.path, "newfile.txt")
+
+      await WithInstance.provide({
+        directory: tmp.path,
+        fn: async () => {
+          const edit = await resolve()
+          const result = await Effect.runPromise(
+            edit.execute(
+              {
+                filePath: filepath,
+                oldString: "",
+                newString: "new content",
+              },
+              ctx,
+            ),
+          )
+
+          expect(result.metadata.diff).toContain("new content")
+
+          const content = await fs.readFile(filepath, "utf-8")
+          expect(content).toBe("new content")
+        },
+      })
+    })
+
     test("preserves BOM when oldString is empty on existing files", async () => {
       await using tmp = await tmpdir()
       const filepath = path.join(tmp.path, "existing.cs")

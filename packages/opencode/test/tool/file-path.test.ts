@@ -135,6 +135,42 @@ describe("file-path.symlinkEscapeError", () => {
     const lexical = path.join(fixture.path, "link", "file.ts")
     expect(symlinkEscapeError(lexical, resolvePath(lexical), path.join(fixture.path, "link"))).toBeUndefined()
   })
+
+  test("allows a symlink escape that resolves inside the worktree", () => {
+    const worktree = path.join(os.tmpdir(), "opencode-worktree")
+    const dir = path.join(worktree, "pkg")
+    const lexical = path.join(dir, "link", "file.txt")
+    const resolved = path.join(worktree, "other", "file.txt")
+    expect(symlinkEscapeError(lexical, resolved, dir, worktree)).toBeUndefined()
+  })
+
+  test("reports a symlink escape that resolves outside both directory and worktree", () => {
+    const worktree = path.join(os.tmpdir(), "opencode-worktree")
+    const dir = path.join(worktree, "pkg")
+    const lexical = path.join(dir, "link", "secret.txt")
+    const resolved = path.join(os.tmpdir(), "opencode-outside", "secret.txt")
+    expect(symlinkEscapeError(lexical, resolved, dir, worktree)).toBe(
+      `Path escapes project directory: ${resolved}`,
+    )
+  })
+
+  test("reports a lexical-inside-worktree escape that resolves outside both", () => {
+    const worktree = path.join(os.tmpdir(), "opencode-worktree")
+    const dir = path.join(worktree, "pkg")
+    const lexical = path.join(worktree, "link", "secret.txt")
+    const resolved = path.join(os.tmpdir(), "opencode-outside", "secret.txt")
+    expect(symlinkEscapeError(lexical, resolved, dir, worktree)).toBe(
+      `Path escapes project directory: ${resolved}`,
+    )
+  })
+
+  test("resolves a relative lexical path against directory", () => {
+    const dir = path.join(os.tmpdir(), "opencode-project")
+    const resolved = path.join(os.tmpdir(), "opencode-outside", "secret.txt")
+    expect(symlinkEscapeError(path.join("link", "secret.txt"), resolved, dir)).toBe(
+      `Path escapes project directory: ${resolved}`,
+    )
+  })
 })
 
 describe("file-path.assertMutablePath", () => {
@@ -208,5 +244,43 @@ describe("file-path.assertMutablePath", () => {
 
     expect(Exit.isSuccess(exit)).toBe(true)
     expect(requests.length).toBe(0)
+  })
+
+  test("allows a symlink escape that resolves inside the worktree without asking", async () => {
+    await using fixture = await tmpdir({ git: true })
+    const pkg = path.join(fixture.path, "pkg")
+    const sibling = path.join(fixture.path, "other")
+    await fs.mkdir(pkg, { recursive: true })
+    await fs.mkdir(sibling, { recursive: true })
+    await fs.symlink(sibling, path.join(pkg, "link"), process.platform === "win32" ? "junction" : "dir")
+    const { requests, ctx } = makeCtx()
+    const target = path.join(pkg, "link", "file.txt")
+
+    const exit = await WithInstance.provide({
+      directory: pkg,
+      fn: async () => Effect.runPromiseExit(assertMutablePath(ctx, target, pkg)),
+    })
+
+    expect(Exit.isSuccess(exit)).toBe(true)
+    expect(requests.length).toBe(0)
+  })
+
+  test("propagates an external_directory denial", async () => {
+    await using fixture = await tmpdir()
+    await using outside = await tmpdir()
+    const ctx: Tool.Context = {
+      ...makeCtx().ctx,
+      ask: () => Effect.die(new Error("external denied")),
+    }
+    const target = path.join(outside.path, "commit-msg.txt")
+
+    const exit = await WithInstance.provide({
+      directory: fixture.path,
+      fn: async () => Effect.runPromiseExit(assertMutablePath(ctx, target, fixture.path)),
+    })
+
+    expect(Exit.isFailure(exit)).toBe(true)
+    if (!Exit.isFailure(exit)) return
+    expect(Cause.pretty(exit.cause)).toContain("external denied")
   })
 })
