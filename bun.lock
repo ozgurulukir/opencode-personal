@@ -256,7 +256,7 @@
         "@zvec/bindings-darwin-arm64": "0.7.1",
         "@zvec/bindings-darwin-x64": "0.7.1",
         "@zvec/bindings-linux-arm64": "0.7.1",
-        "@zvec/bindings-linux-arm64-musl": "0.7.1",
+        "@zvec/bindings-linux-arm64-musl": "0.9.0",
         "@zvec/bindings-linux-x64": "0.7.1",
         "@zvec/bindings-linux-x64-musl": "0.7.1",
         "@zvec/bindings-win32-arm64": "0.7.1",
@@ -1799,7 +1799,7 @@
 
     "@zvec/bindings-linux-arm64": ["@zvec/bindings-linux-arm64@0.7.1", "", { "os": "linux", "cpu": "arm64" }, "sha512-1v2vVL6CYfIXyYkYMmN1VD6YfZhNNuGXPH6LUex/xlAlWhENA1cS5N4wCQN0xQzenSN7pqTnZrzxpI8DDdweIg=="],
 
-    "@zvec/bindings-linux-arm64-musl": ["@zvec/bindings-linux-arm64-musl@0.7.1", "", { "os": "linux", "cpu": "arm64" }, "sha512-gTH80KhojeT7swxdqQFNz3Ew1lUGKxjMlSt6ESPqVRFWcNIU+f3F+7YmMubZrQUyiNWXjnexp7VCkPl/nOa2Hg=="],
+    "@zvec/bindings-linux-arm64-musl": ["@zvec/bindings-linux-arm64-musl@0.9.0", "", { "os": "linux", "cpu": "arm64" }, "sha512-d79lYKdVQjLmWGgdCdNxL3BI1yr8HszwEqIMbhFDi09dXuwQpvFbCOC+cxnI8fWiFbdaa8eYBprFffQjwaD7MQ=="],
 
     "@zvec/bindings-linux-x64": ["@zvec/bindings-linux-x64@0.7.1", "", { "os": "linux", "cpu": "x64" }, "sha512-qwLMZlaRytAj7g7YXOfMWyais5zWbKrUeeLjby0Gaim4ha3aRQXbv7oUXcRBug35rogPhulrSlFkx+gHLIppyw=="],
 
@@ -3806,6 +3806,8 @@
     "@tufjs/models/minimatch": ["minimatch@10.2.5", "", { "dependencies": { "brace-expansion": "^5.0.5" } }, "sha512-MULkVLfKGYDFYejP07QOurDLLQpcjk7Fw+7jXS2R2czRQzR56yHRveU5NDJEOviH+hETZKSkIk5c+T23GjFUMg=="],
 
     "@vscode/emmet-helper/jsonc-parser": ["jsonc-parser@2.3.1", "", {}, "sha512-H8jvkz1O50L3dMZCsLqiuB2tA7muqbSg1AtGEkN0leAqGjsUzDJir3Zwr02BhqdcITPg3ei3mZ+HjMocAknhhg=="],
+
+    "@zvec/zvec/@zvec/bindings-linux-arm64-musl": ["@zvec/bindings-linux-arm64-musl@0.7.1", "", { "os": "linux", "cpu": "arm64" }, "sha512-gTH80KhojeT7swxdqQFNz3Ew1lUGKxjMlSt6ESPqVRFWcNIU+f3F+7YmMubZrQUyiNWXjnexp7VCkPl/nOa2Hg=="],
 
     "ai/@ai-sdk/gateway": ["@ai-sdk/gateway@3.0.202", "", { "dependencies": { "@ai-sdk/provider": "3.0.17", "@ai-sdk/provider-utils": "4.0.54", "@vercel/oidc": "3.2.0" }, "peerDependencies": { "zod": "^3.25.76 || ^4.1.8" } }, "sha512-Ronhnf8CD4r1etZ37foVj+1klJfipLIcIYWH7/+WsotBrB64JdVzz2iC3PpzYYOcqKVcN1gvJPBYeJTCGfStRQ=="],
 
