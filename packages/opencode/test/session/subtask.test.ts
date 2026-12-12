@@ -530,13 +530,13 @@ describe("session.loop.subtask", () => {
       const provider = yield* Provider.Service
       const sync = yield* SyncEvent.Service
 
-      const recorded: Array<{ def: unknown; data: Record<string, any> }> = []
+      const recorded: Array<{ def: unknown; data: Record<string, unknown> }> = []
       const trackedSync: SyncEvent.Interface = {
         ...sync,
-        run: ((def: unknown, data: Record<string, any>) => {
-          recorded.push({ def, data })
-          return sync.run(def as never, data as never)
-        }) as SyncEvent.Interface["run"],
+        run: (def, data, options) => {
+          recorded.push({ def, data: data as Record<string, unknown> })
+          return sync.run(def, data, options)
+        },
       }
 
       const parent = yield* sessions.create({ title: "Subtask Progress Parent", agent: "build" })
