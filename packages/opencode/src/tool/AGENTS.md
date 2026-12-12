@@ -73,7 +73,7 @@ and prevent HTML element injection into prompt contexts.
 
 `tool/file-diff.ts` owns the diff plumbing used by `edit`, `write`, and `apply_patch`: `safeTwoFilesPatch` (wasm patch + canonical error template + `trimDiff`) and `countDiffLines` (additions/deletions count). Do not re-inline `createTwoFilesPatch`/`diffLines` loops.
 
-`tool/file-path.ts` owns `assertMutablePath` — the resolve → containment → external-directory-permission trio used by `edit` and `write`. `apply_patch` keeps its trio inline on purpose: it threads `failedHunks` through the same step, which differs from a plain `Effect.fail`.
+`tool/file-path.ts` owns `assertMutablePath` — the resolve → symlink-escape hard-reject → external-directory-permission trio used by `edit` and `write`. Only a path lexically inside the project that resolves outside (symlink escape) hard-fails via `symlinkEscapeError`; lexically external paths defer to the `external_directory` permission (`ask`/`allow`/`deny`, e.g. `{ "/tmp/opencode/**": "allow" }`), matching `read`/`grep`/`glob`. `apply_patch` keeps its trio inline on purpose: it threads `failedHunks` through the same step, which differs from a plain `Effect.fail`.
 
 The surrounding pipelines (lock span, ask placement, event batching, diagnostics strategy) intentionally stay per-tool: each tool's suite pins those orders as behavior.
 

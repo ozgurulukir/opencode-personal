@@ -14,7 +14,7 @@ import { File } from "../file"
 import { Format } from "../format"
 import * as Bom from "@/util/bom"
 import { Todo } from "../session/todo"
-import { projectContainmentError, resolvePath } from "./file-path"
+import { resolvePath, symlinkEscapeError } from "./file-path"
 import { fileLocks } from "./lock"
 
 export const Parameters = Schema.Struct({
@@ -144,8 +144,11 @@ export const ApplyPatchTool = Tool.define<
           })
           continue
         }
-        const filePath = resolvePath(path.resolve(instance.directory, hunk.path))
-        const containedError = projectContainmentError(filePath, instance.directory)
+        const lexicalPath = path.resolve(instance.directory, hunk.path)
+        const filePath = resolvePath(lexicalPath)
+        // Only symlink escapes hard-fail; lexically external paths defer to
+        // the external_directory ask inside the try below.
+        const containedError = symlinkEscapeError(lexicalPath, filePath, instance.directory)
         if (containedError) {
           failedHunks.push({
             path: hunk.path,
@@ -223,9 +226,8 @@ export const ApplyPatchTool = Tool.define<
 
               const { additions, deletions } = yield* countDiffLines(filePath, oldContent, newContent)
 
-              const movePath = hunk.move_path
-                ? resolvePath(path.resolve(instance.directory, hunk.move_path))
-                : undefined
+              const lexicalMovePath = hunk.move_path ? path.resolve(instance.directory, hunk.move_path) : undefined
+              const movePath = lexicalMovePath ? resolvePath(lexicalMovePath) : undefined
               if (movePath) {
                 // A move whose destination resolves to the source path would write the
                 // new content and then delete that same file, destroying it entirely.
@@ -236,7 +238,9 @@ export const ApplyPatchTool = Tool.define<
                   })
                   break
                 }
-                const moveError = projectContainmentError(movePath, instance.directory)
+                const moveError = lexicalMovePath
+                  ? symlinkEscapeError(lexicalMovePath, movePath, instance.directory)
+                  : undefined
                 if (moveError) {
                   failedHunks.push({
                     path: hunk.path,

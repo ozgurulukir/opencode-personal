@@ -926,6 +926,22 @@ EOF`
     })
   })
 
+  test("adds a file at an absolute path outside the project when the ask allows", async () => {
+    await using outside = await tmpdir()
+    await using fixture = await tmpdir({ git: true })
+    const { ctx } = makeCtx()
+    await WithInstance.provide({
+      directory: fixture.path,
+      fn: async () => {
+        const target = path.join(outside.path, "commit-msg.txt")
+        const patchText = `*** Begin Patch\n*** Add File: ${target}\n+message\n*** End Patch`
+        const result = await execute({ patchText }, ctx)
+        expect(result.metadata.failedHunks.length).toBe(0)
+        expect(await fs.readFile(target, "utf-8")).toBe("message\n")
+      },
+    })
+  })
+
   test("rejects Force Move to the same path without destroying the file", async () => {
     await using fixture = await tmpdir()
     const { ctx } = makeCtx()
