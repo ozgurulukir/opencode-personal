@@ -13,6 +13,7 @@ updates:
     # (and Dependabot auto-rebases can land empty — see #795/#797/#798/#799,
     # whose trees still pinned the old version). Groups below further reduce
     # same-package PR counts by bundling families into one PR.
+    # Phantom hoisting churn runbook: see "Dependabot Bun PRs" in CONTRIBUTING.md (#807).
     open-pull-requests-limit: 5
     allow:
       - dependency-name: "*"

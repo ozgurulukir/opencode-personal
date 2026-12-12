@@ -248,6 +248,37 @@ These are not strictly enforced, they are just general guidelines:
 - **Naming:** Choose concise single-word identifiers when they remain descriptive.
 - **Runtime APIs:** Use Bun helpers such as `Bun.file()` when they fit the use case.
 
+## Dependabot Bun PRs: Phantom Hoisting Churn (#807)
+
+Dependabot's resolver can rewrite the shared root `bun.lock` in ways that move lockfile keys without changing any resolved version — for example hoisting `astro/@astrojs/vite-plugin-astro` to top-level `@astrojs/vite-plugin-astro`, or `@octokit/rest/@octokit/plugin-request-log` to top-level `@octokit/plugin-request-log`. This happened across the #801–#804 batch (2026-12-10) and was fixed once in commit `44191074`. A related failure is the empty effective bump: the PR names a package but its resolved version never changed (same family as #795/#797/#798/#799; #804's original commit never bumped `body-parser`).
+
+### Symptom
+
+- An unrelated bump PR's diff contains only hoisting key moves; the resolved-version diff is empty.
+- Or the package named in the PR title still resolves to the old version.
+
+### Diagnosis
+
+Key movement is not a version change. Compare resolved versions before merging:
+
+1. Confirm the pinned Bun: `bun --version` should print `1.4.2` (root `packageManager`).
+2. On a clean `main` checkout, run `bun install`. If `bun.lock` changes with zero resolved-version changes (and a second run is a no-op), the committed lockfile shape has drifted from what pinned Bun produces — suspect resolver/shape drift, not a real dependency change.
+3. Compare `name@version` resolutions before/after (for example `git diff` filtered to version strings), not just lockfile keys.
+
+### Action
+
+- **Real bump present:** regenerate `bun.lock` with pinned Bun 1.4.2 (`bun install`), verify the resolved-version diff matches the PR's claimed bump and nothing else, then merge.
+- **Shape drift only:** land one explicit regeneration commit on `main` (like `44191074`) with a resolved-version diff proving zero version changes, then rebase the Dependabot PRs onto it.
+- **Empty effective bump:** do not merge. Close the PR or ask Dependabot to regenerate/recreate it.
+
+### Prevention
+
+`.github/dependabot.yml` already caps concurrent bun PRs (`open-pull-requests-limit: 5`), groups same-family updates (babel, aws-sdk, octokit, types, typescript-tooling), and ignores the vendored `@opencode-ai/sdk`. Weekly checklist before reviewing the batch:
+
+- [ ] Does the diff contain only hoisting key moves?
+- [ ] Did the named package's resolved version actually change?
+- [ ] Was the lockfile regenerated with pinned Bun 1.4.2?
+
 ## Feature Requests
 
 For net-new functionality, start with a design conversation. Open an issue describing the problem, your proposed approach (optional), and why it belongs in OpenCode. The core team will help decide whether it should move forward; please wait for that approval instead of opening a feature PR directly.
