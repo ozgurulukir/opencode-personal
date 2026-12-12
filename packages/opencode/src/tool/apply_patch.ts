@@ -1,5 +1,5 @@
 import * as path from "path"
-import { Effect, Schema } from "effect"
+import { Cause, Effect, Exit, Schema } from "effect"
 import * as Tool from "./tool"
 import { Bus } from "../bus"
 import { FileWatcher } from "../file/watcher"
@@ -14,7 +14,7 @@ import { File } from "../file"
 import { Format } from "../format"
 import * as Bom from "@/util/bom"
 import { Todo } from "../session/todo"
-import { projectContainmentError, resolvePath } from "./file-path"
+import { resolvePath, symlinkEscapeError } from "./file-path"
 import { fileLocks } from "./lock"
 
 export const Parameters = Schema.Struct({
@@ -84,6 +84,19 @@ export const ApplyPatchTool = Tool.define<
 
       const instance = yield* InstanceState.context
 
+      // External-directory denial (config deny, user rejection, timeout)
+      // becomes a per-hunk failure like every other hunk error, so sibling
+      // hunks still apply. A plain try/catch cannot do this: Effect
+      // failures and the orDie defect from ctx.ask short-circuit past it.
+      // Interruption is re-raised so aborts still cancel the whole patch.
+      const externalDirectoryError = Effect.fnUntraced(function* (target: string) {
+        const exit = yield* assertExternalDirectoryEffect(ctx, target).pipe(Effect.exit)
+        if (Exit.isSuccess(exit)) return undefined
+        if (Cause.hasInterruptsOnly(exit.cause)) return yield* Effect.failCause(exit.cause)
+        const squashed = Cause.squash(exit.cause)
+        return squashed instanceof Error ? squashed.message : Cause.pretty(exit.cause)
+      })
+
       // Cross-hunk same-path validation: hunks are validated and applied
       // independently, and every hunk derives its content from the same disk
       // snapshot at validation time, so contradictory combinations
@@ -144,17 +157,27 @@ export const ApplyPatchTool = Tool.define<
           })
           continue
         }
-        const filePath = resolvePath(path.resolve(instance.directory, hunk.path))
-        const containedError = projectContainmentError(filePath, instance.directory)
-        if (containedError) {
+        const lexicalPath = path.resolve(instance.directory, hunk.path)
+        const filePath = resolvePath(lexicalPath)
+        // Only symlink escapes hard-fail; lexically external paths defer to
+        // the external_directory ask inside the try below.
+        const escapeError = symlinkEscapeError(lexicalPath, filePath, instance.directory, instance.worktree)
+        if (escapeError) {
           failedHunks.push({
             path: hunk.path,
-            error: containedError,
+            error: escapeError,
           })
           continue
         }
         try {
-          yield* assertExternalDirectoryEffect(ctx, filePath)
+          const mainAskError = yield* externalDirectoryError(filePath)
+          if (mainAskError) {
+            failedHunks.push({
+              path: hunk.path,
+              error: mainAskError,
+            })
+            continue
+          }
 
           switch (hunk.type) {
             case "add": {
@@ -223,10 +246,9 @@ export const ApplyPatchTool = Tool.define<
 
               const { additions, deletions } = yield* countDiffLines(filePath, oldContent, newContent)
 
-              const movePath = hunk.move_path
-                ? resolvePath(path.resolve(instance.directory, hunk.move_path))
-                : undefined
-              if (movePath) {
+              const lexicalMovePath = hunk.move_path ? path.resolve(instance.directory, hunk.move_path) : undefined
+              const movePath = lexicalMovePath ? resolvePath(lexicalMovePath) : undefined
+              if (movePath && lexicalMovePath) {
                 // A move whose destination resolves to the source path would write the
                 // new content and then delete that same file, destroying it entirely.
                 if (movePath === filePath) {
@@ -236,7 +258,12 @@ export const ApplyPatchTool = Tool.define<
                   })
                   break
                 }
-                const moveError = projectContainmentError(movePath, instance.directory)
+                const moveError = symlinkEscapeError(
+                  lexicalMovePath,
+                  movePath,
+                  instance.directory,
+                  instance.worktree,
+                )
                 if (moveError) {
                   failedHunks.push({
                     path: hunk.path,
@@ -244,7 +271,14 @@ export const ApplyPatchTool = Tool.define<
                   })
                   break
                 }
-                yield* assertExternalDirectoryEffect(ctx, movePath)
+                const moveAskError = yield* externalDirectoryError(movePath)
+                if (moveAskError) {
+                  failedHunks.push({
+                    path: hunk.path,
+                    error: moveAskError,
+                  })
+                  break
+                }
                 // Refuse to silently overwrite an existing destination unless the
                 // patch explicitly uses *** Force Move to:. Without this gate, an
                 // LLM hallucinating a move target can destroy user data.

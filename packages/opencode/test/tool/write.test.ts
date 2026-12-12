@@ -153,6 +153,23 @@ describe("tool.write", () => {
     )
   })
 
+  describe("external path", () => {
+    it.instance("writes to an absolute path outside the project when external_directory ask allows", () =>
+      Effect.gen(function* () {
+        const test = yield* TestInstance
+        const dir = path.join(path.dirname(test.directory), `opencode-write-outside-${crypto.randomUUID()}`)
+        const filepath = path.join(dir, "commit-msg.txt")
+        const result = yield* run({ filePath: filepath, content: "message\n" })
+
+        expect(result.output).toContain("Wrote file successfully")
+        const content = yield* Effect.promise(() => fs.readFile(filepath, "utf-8"))
+        expect(content).toBe("message\n")
+
+        yield* Effect.promise(() => fs.rm(dir, { recursive: true, force: true }))
+      }),
+    )
+  })
+
   describe("existing file overwrite", () => {
     it.instance("overwrites existing file content", () =>
       Effect.gen(function* () {
