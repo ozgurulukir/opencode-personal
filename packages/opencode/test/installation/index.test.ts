@@ -1,8 +1,8 @@
 // oxlint-disable typescript/no-unsafe-type-assertion
 import { describe, expect, test } from "bun:test"
 import { Effect, Layer, Stream } from "effect"
-import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
-import { FetchHttpClient } from "effect/unstable/http"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
+import { FetchHttpClient } from "effect/http"
 import { Installation, layer as InstallationLayer } from "../../src/installation"
 
 const encoder = new TextEncoder()
@@ -13,6 +13,10 @@ function handle(stdout: string) {
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(0),
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+    exitStatus: Effect.succeed({
+      _tag: "Exited",
+      code: ChildProcessSpawner.ExitCode(0),
+    } satisfies ChildProcessSpawner.ExitStatus),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     stdin: { [Symbol.for("effect/Sink/TypeId")]: Symbol.for("effect/Sink/TypeId") } as any,

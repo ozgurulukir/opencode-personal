@@ -11,9 +11,9 @@ import {
   PTY_CONNECT_TOKEN_HEADER_VALUE,
 } from "@/server/shared/pty-ticket"
 import { Effect } from "effect"
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
-import { HttpApiBuilder, HttpApiError } from "effect/unstable/httpapi"
-import * as Socket from "effect/unstable/socket/Socket"
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { HttpApiBuilder, HttpApiError } from "effect/http-api"
+import * as Socket from "effect/socket/Socket"
 import { InstanceHttpApi } from "../api"
 import * as ApiError from "../errors"
 import { CursorQuery, Params, PtyPaths } from "../groups/pty"
@@ -117,15 +117,20 @@ export const ptyConnectRoute = HttpRouter.use((router) =>
             ? parsedCursor
             : undefined
         const socket = yield* Effect.orDie(request.upgrade)
-        const write = yield* socket.writer
+        const writer = yield* socket.writer
+        const write = (chunk: Uint8Array | string | Socket.CloseEvent) => writer.write(chunk)
         const closeAccepted = (event: Socket.CloseEvent) =>
-          socket
-            .runRaw(() => Effect.void, { onOpen: write(event).pipe(Effect.catch(() => Effect.void)) })
-            .pipe(
-              Effect.timeout("1 second"),
-              Effect.catchReason("SocketError", "SocketCloseError", () => Effect.void),
-              Effect.catch(() => Effect.void),
-            )
+          Effect.scoped(
+            Effect.gen(function* () {
+              // Acquiring the reader completes the WS handshake, mirroring
+              // the old runRaw(onOpen) behaviour.
+              yield* socket.reader
+              yield* write(event).pipe(Effect.catch(() => Effect.void))
+            }),
+          ).pipe(
+            Effect.timeout("1 second"),
+            Effect.catchCause(() => Effect.void),
+          )
         const registered = yield* WebSocketTracker.register(write(WebSocketTracker.SERVER_CLOSING_EVENT()))
         if (!registered) {
           yield* closeAccepted(WebSocketTracker.SERVER_CLOSING_EVENT())
@@ -158,22 +163,26 @@ export const ptyConnectRoute = HttpRouter.use((router) =>
 
         // No `pending[]`-style early-frame buffer (the legacy Hono handler had one).
         // `request.upgrade` returns a Socket without running the WS handshake; the
-        // handshake fires inside `socket.runRaw` below, AFTER `pty.connect` resolves
-        // and the message callback is registered. The client therefore can't fire
-        // `open` and start sending until the listener is already wired. Don't move
-        // `runRaw` ahead of `pty.connect` without re-introducing a buffer.
-        yield* socket
-          .runRaw((message) => handlePtyInput(handler, message))
-          .pipe(
-            Effect.catchReason("SocketError", "SocketCloseError", () => Effect.void),
-            Effect.ensuring(
-              Effect.sync(() => {
-                closed = true
-                handler.onClose()
-              }),
-            ),
-            Effect.orDie,
-          )
+        // handshake fires when the reader is acquired below, AFTER `pty.connect`
+        // resolves and the message callback is registered. The client therefore
+        // can't fire `open` and start sending until the listener is already wired.
+        // Don't move the reader acquisition ahead of `pty.connect` without
+        // re-introducing a buffer.
+        const reader = yield* socket.reader
+        yield* Effect.forever(
+          Effect.flatMap(reader.pull, (messages) =>
+            Effect.forEach(messages, (message) => handlePtyInput(handler, message), { discard: true }),
+          ),
+        ).pipe(
+          Effect.catchTag("SocketError", () => Effect.void),
+          Effect.ensuring(
+            Effect.sync(() => {
+              closed = true
+              handler.onClose()
+            }),
+          ),
+          Effect.orDie,
+        )
         return HttpServerResponse.empty()
       }),
     )

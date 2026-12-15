@@ -1,7 +1,7 @@
 import type { NotFoundError as StorageNotFoundError } from "@/storage/storage"
 import { SessionShare } from "@/share/session"
 import { Effect } from "effect"
-import { HttpApiError } from "effect/unstable/httpapi"
+import { HttpApiError } from "effect/http-api"
 import * as ApiError from "../errors"
 
 type StorageNotFound = InstanceType<typeof StorageNotFoundError>

@@ -1,4 +1,4 @@
-import { Effect, Option, Schema, SchemaAST } from "effect"
+import { Effect, Option, Schema, SchemaAST, SchemaGetter } from "effect"
 import z from "zod"
 
 /**
@@ -124,7 +124,7 @@ function decode(transformation: SchemaAST.Link["transformation"], value: unknown
   // Bridge to the structural DecodeLink shape — the AST's declared Getter type
   // is wider than the decode-run shape decodeTo actually builds here.
   const link = transformation as unknown as DecodeLink["transformation"]
-  const exit = Effect.runSyncExit(link.decode.run(Option.some(value), EMPTY_PARSE_OPTIONS))
+  const exit = Effect.runSyncExit(SchemaGetter.run(link.decode, Option.some(value), EMPTY_PARSE_OPTIONS))
   if (exit._tag === "Failure") throw new Error(`effect-zod: transform failed: ${String(exit.cause)}`)
   return Option.getOrElse(exit.value, () => value)
 }
@@ -203,19 +203,17 @@ function translateFilter(out: z.ZodTypeAny, filter: SchemaAST.Filter<unknown>): 
       return call(out, "min", payload.minLength)
     case "isMaxLength":
       return call(out, "max", payload.maxLength)
-    case "isLengthBetween": {
+    case "isBetweenLength": {
       const lo = call(out, "min", payload.minimum)
       if (!lo) return undefined
       return call(lo, "max", payload.maximum)
     }
     case "isPattern":
       return call(out, "regex", new RegExp(String(payload.source), String(payload.flags ?? "")))
-    case "isStartsWith":
+    case "isStartingWith":
       return call(out, "startsWith", payload.startsWith)
-    case "isEndsWith":
+    case "isEndingWith":
       return call(out, "endsWith", payload.endsWith)
-    case "isIncludes":
-      return call(out, "includes", payload.includes)
     case "isUUID":
       return call(out, "uuid")
     case "isULID":
@@ -295,12 +293,7 @@ function opt(ast: SchemaAST.AST): z.ZodTypeAny {
 
 type DecodeLink = {
   readonly transformation: {
-    readonly decode: {
-      readonly run: (
-        input: Option.Option<unknown>,
-        options: SchemaAST.ParseOptions,
-      ) => Effect.Effect<Option.Option<unknown>, unknown>
-    }
+    readonly decode: SchemaGetter.Getter<unknown, unknown>
   }
 }
 
@@ -311,7 +304,7 @@ function extractDefault(ast: SchemaAST.AST): { value: unknown } | undefined {
   // a value from Option.none wins.  withDecodingDefault always puts its
   // defaulting Link adjacent to the optional Union.
   for (const link of encoding) {
-    const probe = Effect.runSyncExit(link.transformation.decode.run(Option.none(), {}))
+    const probe = Effect.runSyncExit(SchemaGetter.run(link.transformation.decode, Option.none(), {}))
     if (probe._tag !== "Success") continue
     if (Option.isSome(probe.value)) return { value: probe.value.value }
   }

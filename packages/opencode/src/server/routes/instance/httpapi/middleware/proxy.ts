@@ -1,9 +1,13 @@
 import { ProxyUtil } from "@/server/proxy-util"
 import { Effect, Stream } from "effect"
-import { HttpBody, HttpClient, HttpClientRequest, HttpServerRequest, HttpServerResponse } from "effect/unstable/http"
-import * as Socket from "effect/unstable/socket/Socket"
+import { HttpBody, HttpClient, HttpClientRequest, HttpServerRequest, HttpServerResponse } from "effect/http"
+import * as Socket from "effect/socket/Socket"
 import { WebSocketTracker } from "../websocket-tracker"
 import * as Log from "@opencode-ai/core/util/log"
+
+function effectifyWriter(writer: Socket.Writer) {
+  return (chunk: Uint8Array | string | Socket.CloseEvent) => writer.write(chunk)
+}
 
 function requestBody(request: HttpServerRequest.HttpServerRequest) {
   if (request.method === "GET" || request.method === "HEAD") return HttpBody.empty
@@ -30,18 +34,23 @@ export function websocket(
       const outbound = yield* Socket.makeWebSocket(ProxyUtil.websocketTargetURL(target), {
         protocols: ProxyUtil.websocketProtocols(request.headers),
       })
-      const writeInbound = yield* inbound.writer
-      const writeOutbound = yield* outbound.writer
-      const closeSocket = (socket: Socket.Socket, write: (event: Socket.CloseEvent) => Effect.Effect<void, unknown>) =>
-        socket
-          .runRaw(() => Effect.void, {
-            onOpen: write(WebSocketTracker.SERVER_CLOSING_EVENT()).pipe(Effect.catch(() => Effect.void)),
-          })
-          .pipe(
-            Effect.timeout("1 second"),
-            Effect.catchReason("SocketError", "SocketCloseError", () => Effect.void),
-            Effect.catch(() => Effect.void),
-          )
+      const inboundWriter = yield* inbound.writer
+      const writeInbound = effectifyWriter(inboundWriter)
+      const outboundWriter = yield* outbound.writer
+      const writeOutbound = effectifyWriter(outboundWriter)
+      const closeSocket = (
+        socket: Socket.Socket,
+        write: (event: Socket.CloseEvent) => Effect.Effect<void, unknown>,
+      ) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* socket.reader
+            yield* write(WebSocketTracker.SERVER_CLOSING_EVENT()).pipe(Effect.catch(() => Effect.void))
+          }),
+        ).pipe(
+          Effect.timeout("1 second"),
+          Effect.catchCause(() => Effect.void),
+        )
       const closeAccepted = Effect.all([closeSocket(inbound, writeInbound), closeSocket(outbound, writeOutbound)], {
         concurrency: "unbounded",
         discard: true,
@@ -60,26 +69,34 @@ export function websocket(
         return HttpServerResponse.empty()
       }
 
-      yield* outbound
-        .runRaw((message) => writeInbound(message))
-        .pipe(
-          Effect.catchReason("SocketError", "SocketCloseError", (reason) =>
-            writeInbound(new Socket.CloseEvent(reason.code, reason.closeReason)).pipe(Effect.catch(() => Effect.void)),
-          ),
-          Effect.catch(() =>
-            writeInbound(new Socket.CloseEvent(1011, "proxy error")).pipe(Effect.catch(() => Effect.void)),
-          ),
-          Effect.forkScoped,
-        )
+      const outboundReader = yield* outbound.reader
+      yield* Effect.forever(
+        Effect.flatMap(outboundReader.pull, (messages) =>
+          Effect.forEach(messages, (message) => writeInbound(message), { discard: true }),
+        ),
+      ).pipe(
+        Effect.catchTag("SocketError", (error) => {
+          const reason = error.reason
+          const close =
+            reason._tag === "SocketCloseError" ? new Socket.CloseEvent(reason.code, reason.closeReason) : new Socket.CloseEvent(1011, "proxy error")
+          return writeInbound(close).pipe(Effect.catch(() => Effect.void))
+        }),
+        Effect.forkScoped,
+      )
 
-      yield* inbound
-        .runRaw((message) => {
-          return writeOutbound(typeof message === "string" ? message : message.slice())
-        })
-        .pipe(
-          Effect.catch(() => Effect.void),
-          Effect.ensuring(writeOutbound(new Socket.CloseEvent()).pipe(Effect.catch(() => Effect.void))),
-        )
+      const inboundReader = yield* inbound.reader
+      yield* Effect.forever(
+        Effect.flatMap(inboundReader.pull, (messages) =>
+          Effect.forEach(
+            messages,
+            (message) => writeOutbound(typeof message === "string" ? message : message.slice()),
+            { discard: true },
+          ),
+        ),
+      ).pipe(
+        Effect.catch(() => Effect.void),
+        Effect.ensuring(writeOutbound(new Socket.CloseEvent()).pipe(Effect.catch(() => Effect.void))),
+      )
       return HttpServerResponse.empty()
     }).pipe(Effect.orDie),
   )

@@ -17,12 +17,9 @@ export namespace AppFileSystem {
 
   export type Error = PlatformError | FileSystemError
 
-  export interface DirEntry {
-    readonly name: string
-    readonly type: "file" | "directory" | "symlink" | "other"
-  }
+  export type DirEntry = FileSystem.DirectoryEntry
 
-  export interface Interface extends Omit<FileSystem.FileSystem, "glob"> {
+  export interface Interface extends Omit<FileSystem.FileSystem, "glob" | "readDirectoryEntries"> {
     readonly isDir: (path: string) => Effect.Effect<boolean>
     readonly isFile: (path: string) => Effect.Effect<boolean>
     readonly existsSafe: (path: string) => Effect.Effect<boolean>
@@ -74,7 +71,13 @@ export namespace AppFileSystem {
             const entries = await NFS.readdir(dirPath, { withFileTypes: true })
             return entries.map((e): DirEntry => ({
               name: e.name,
-              type: e.isDirectory() ? "directory" : e.isSymbolicLink() ? "symlink" : e.isFile() ? "file" : "other",
+              type: e.isDirectory()
+                ? "Directory"
+                : e.isSymbolicLink()
+                  ? "SymbolicLink"
+                  : e.isFile()
+                    ? "File"
+                    : "Unknown",
             }))
           },
           catch: (cause) => new FileSystemError({ method: "readDirectoryEntries", cause }),

@@ -18,7 +18,7 @@
  * - State resets after each scenario by default; `.preserveDatabase()` opts out.
  */
 import { Effect } from "effect"
-import { OpenApi } from "effect/unstable/httpapi"
+import { OpenApi } from "effect/http-api"
 import { TestLLMServer } from "../../lib/llm-server"
 import { message } from "./assertions"
 import { warmBackend } from "./backend"

@@ -1,4 +1,4 @@
-import { HttpApi, OpenApi } from "effect/unstable/httpapi"
+import { HttpApi, OpenApi } from "effect/http-api"
 import { MessageGroup } from "./v2/message"
 import { SessionGroup } from "./v2/session"
 
