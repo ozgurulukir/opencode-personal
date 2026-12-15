@@ -122,6 +122,62 @@ for (const genDir of ["src/v2/gen"] as const) {
 
 await $`bun prettier --write src/v2/gen/client/types.gen.ts`
 
+// Post-generation patch: Effect 4.2.1 names Schema.Class-backed OpenAPI
+// components by their encoded side (`PromptEncoded`, `SessionMessageAssistantEncoded`, …),
+// while Schema.Struct schemas keep their `identifier` name. The wire JSON
+// bodies are unchanged — only the generator's type names drifted from the
+// pre-migration contract consumers import (`Prompt`, `SessionMessageAssistant`, …).
+// Rename the generated declarations and references back to the plain names so
+// the SDK surface (and this script's tsc gate) stays stable across regens.
+// Two names are excluded: `NotFoundErrorEncoded` collides with the plain
+// `NotFoundError` the generator also emits (identical body — kept as-is and
+// aliased in `src/v2/client.ts`), and the same holds for the
+// `VcsApplyError` union alias below. Also restore the `config` body-param key
+// that 4.2.1's duplicate-component numbering renamed to `config1` (callers
+// pass `{ config }`).
+{
+  const typesFile = path.join(dir, "src/v2/gen/types.gen.ts")
+  const sdkFile = path.join(dir, "src/v2/gen/sdk.gen.ts")
+  const SKIP = new Set(["NotFoundErrorEncoded"])
+  const renameEncoded = (text: string) => {
+    const names = [...new Set(text.match(/\b[A-Za-z0-9_]+Encoded\b/g) ?? [])].filter((n) => !SKIP.has(n))
+    let out = text
+    // Longest first so e.g. SessionMessageAssistantToolEncoded wins over a
+    // hypothetical SessionMessageAssistantEncoded prefix clash.
+    for (const name of names.sort((a, b) => b.length - a.length)) {
+      out = out.replaceAll(name, name.slice(0, -"Encoded".length))
+    }
+    // The 4.2.1 generator now emits the plain `VcsApplyError` union alias
+    // alongside the renamed body (previously `VcsApplyError2`); the body
+    // rename above would leave a duplicate `VcsApplyError` declaration.
+    out = out.replace(
+      `\nexport type VcsApplyError = VcsApplyErrors[keyof VcsApplyErrors]\n`,
+      "\n",
+    )
+    return out
+  }
+  const typesText = await Bun.file(typesFile).text()
+  const patchedTypes = renameEncoded(typesText)
+  if (patchedTypes !== typesText) await Bun.write(typesFile, patchedTypes)
+  if (/\bPromptEncoded\b/.test(patchedTypes)) {
+    throw new Error("Generated SDK types changed; update the Encoded-name patch")
+  }
+  if ((patchedTypes.match(/^export type VcsApplyError =/gm) ?? []).length !== 1) {
+    throw new Error("Generated SDK VcsApplyError alias changed; update the Encoded-name patch")
+  }
+
+  const sdkText = await Bun.file(sdkFile).text()
+  const patchedSdk = renameEncoded(sdkText)
+    .replaceAll(`key: "config1"`, `key: "config"`)
+    .replaceAll("config1?: Config1", "config?: Config1")
+  if (patchedSdk !== sdkText) await Bun.write(sdkFile, patchedSdk)
+  if (/\bPromptEncoded\b/.test(patchedSdk) || /\bconfig1\b/.test(patchedSdk)) {
+    throw new Error("Generated SDK client changed; update the Encoded-name patch")
+  }
+}
+
+await $`bun prettier --write src/v2/gen/types.gen.ts src/v2/gen/sdk.gen.ts`
+
 await $`rm -rf dist`
 await $`bun tsc`
 await $`rm openapi.json`

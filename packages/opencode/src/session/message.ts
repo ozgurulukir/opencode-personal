@@ -21,7 +21,8 @@ const AuthErrorEffect = Schema.Struct({
 
 const OutputLengthErrorEffect = Schema.Struct({
   name: Schema.Literal("MessageOutputLengthError"),
-  data: Schema.Struct({}),
+  // Record instead of Struct({}): see util/named-schema-error.ts.
+  data: Schema.Record(Schema.String, Schema.Unknown),
 })
 
 const UnknownErrorEffect = Schema.Struct({

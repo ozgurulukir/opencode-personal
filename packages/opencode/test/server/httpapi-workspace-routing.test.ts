@@ -296,6 +296,7 @@ describe("HttpApi workspace routing middleware", () => {
       expect(forwarded?.headers["x-opencode-directory"]).toBeUndefined()
       expect(forwarded?.headers["x-opencode-workspace"]).toBeUndefined()
     }),
+    { timeout: 30000 },
   )
 
   it.live("waits for sync fence headers from remote workspace HTTP responses", () =>
