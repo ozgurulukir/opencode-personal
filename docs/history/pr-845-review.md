@@ -1,57 +1,68 @@
-# PR #845 Round 2 Adversarial Review
+# PR #845 (PR #869) Round 3 Final Review
 
 - Branch: `fix/845-effect-stable-4.2.x`
-- HEAD reviewed: `dc2e9f48` (incl. nit-fix commit, 3 files +21/-6)
-- Base diff: `git diff origin/main...HEAD` (151 files, +6119/-3192; includes this review file's round-1 content)
-- Round-1 baseline: `docs/history/pr-845-review.md` @ `1915724d` — VERDICT=APPROVE_WITH_NITS, TEAM_APPROVED=false, 0 blocking, 8 nits
-- Mode: read-only adversarial re-review (no code edits/commits/push/PR by this reviewer). Verified against installed `effect@4.2.1` / `zod@4.6.7` bundles in the main checkout `node_modules`.
+- HEAD reviewed: `f3cf83a9` (chore(effect): clean decoder residue + stale beta label (#845))
+- Base: `main`; full diff `git diff origin/main...HEAD` (152 files, +6131/-3193; includes this review file itself)
+- Round-2 baseline: `docs/history/pr-845-review.md` @ `dc2e9f48` — VERDICT=APPROVE_WITH_NITS, TEAM_APPROVED=false, 0 blocking, 6 nits (4 round-1 follow-ups + N1/N2)
+- Delta since round 2: `git log dc2e9f48..HEAD` = `334a882d` (round-2 review doc only, 1 file) + `f3cf83a9` (2 source/test files, 5+/5-). `git log f3cf83a9..HEAD` is empty — HEAD is exactly `f3cf83a9`, matching PR #869 `headRefOid`.
+- Mode: read-only final review (read + bash only; no code edits/commits/push/PR/merge by this reviewer). The only file written is this review document.
 
-VERDICT=APPROVE_WITH_NITS
-TEAM_APPROVED=false
+VERDICT=APPROVE
+TEAM_APPROVED=true
 
-The approval flag stays false because remaining follow-up nits (#1, #2, #4, #8, plus two new cosmetic nits N1/N2 below) are still open against this PR: under repo doctrine `TEAM_APPROVED=true` requires a clean APPROVE with zero BLOCKING and zero remaining nits. Reasoning for not waiving #1/#2/#4/#8: they are tracked, documented follow-ups whose runtime/wire behavior is preserved (see disposition table), so they do not block merge — but they are real SDK-surface/regen defects, not closed work, and counting them as "no longer nits" would misrepresent the PR state. No BLOCKING finding was proven in round 2.
+Blocking findings: 0. Nits: 0 (excluding out-of-PR tracked follow-ups #870-#873, listed below and not counted as PR nits).
 
-Blocking findings: 0. Nits: 6 (4 remaining round-1 follow-ups + 2 new cosmetic).
+Rationale: zero BLOCKING and zero NEW nits in the PR diff, and the four remaining round-1 follow-ups are now properly filed as separate OPEN follow-up issues with acceptance criteria (#870-#873, non-blocking rationale confirmed per issue body). The two round-2 cosmetic nits (N1/N2) are fixed in `f3cf83a9` and verified behavior-identical. CI on PR #869 is fully green at this HEAD.
 
-## Disposition of round-1 nits
+## CI confirmation (`gh pr checks 869`, head `f3cf83a9`)
 
-| # | Round-1 nit | Round-2 disposition | Evidence |
-|---|-------------|---------------------|----------|
-| 1 | `permission.ts` Record widening → SDK `PermissionConfig` shape loss | REMAINING-FOLLOW-UP (non-blocking) | `packages/opencode/src/config/permission.ts:23-27,51,75-78`: runtime is `Schema.Record(String, Rule)` with `DeclaredKeys` kept only as a type-level nominal (`Info = Record & DeclaredKeys`); generated `PermissionConfig` (`types.gen.ts:1939-1943`) is `PermissionActionConfig \| { [key: string]: PermissionRuleConfig }`. Re-verified: user key order (security-relevant, `permission/index.ts` iterates `Object.entries`) is preserved by Record parsing; wire shape unchanged; only strictness/autocomplete for action-only keys (`todowrite`, `question`, `webfetch`, `websearch`, `codesearch`, `doom_loop`) regressed. No new breakage evidence. |
-| 2 | Five identical `Config` bodies, param typed `Config1` | REMAINING-FOLLOW-UP (non-blocking) | Re-extracted bodies from `types.gen.ts` (`Config` :2606, `Config1` :2105, `Config2` :2439, `Config3` :2272, `Config4` :1761): byte-identical modulo type name (verified programmatically). `sdk.gen.ts:507,646` params are `config?: Config1` with `key: "config"` body mapping. App call site `global-sync.tsx:468` passes `{ config }` typed as plain `Config` — assignment-compatible. Surface noise only. |
-| 3 | `build.ts` comment claimed non-existent alias in `client.ts` | FIXED in `dc2e9f48` | New comment (`build.ts:132-138`) now reads "both names are exported from the generated types; `src/v2/client.ts` re-exports them via `export *`", which matches reality: `client.ts:1` is exactly `export * from "./gen/types.gen.js"`. Also corrects "Two names excluded" → "One name is excluded" with `VcsApplyError` deduped separately (:139-141). |
-| 4 | `build.ts` `replaceAll` fragility in Encoded-name patch | REMAINING-FOLLOW-UP (non-blocking) | `build.ts:148-152` still uses unbounded `replaceAll` after word-boundary collection. Verified current generated output is clean: single `^export type VcsApplyError =` (:743), zero `PromptEncoded`, zero `config1` in `sdk.gen.ts`, zero other `*Encoded` remnants in `types.gen.ts` besides `NotFoundErrorEncoded`. Assertions at `build.ts:164-177` are reachable-true on current output (not false-positive). Regen-time fragility only, fails loudly. |
-| 5 | `effect-zod.ts` missing `isIncluding` case | FIXED in `dc2e9f48` | `effect-zod.ts:217-218`: `case "isIncluding": return call(out, "includes", payload.includes)`. Verified vs bundles: effect 4.2.1 `Schema.js:4030-4041` defines `isIncluding(includes)` with `id: "effect/schema/isIncluding"`, `payload: { includes }` — operand shape matches exactly (parallel to `isStartingWith`/`isEndingWith` payloads). Zod 4.6.7 `v4/classic/schemas.d.ts:95` declares `ZodString.includes(value: string)`. `call()` helper (:229-232) returns `undefined` if the method is absent, preserving the `.superRefine` fallback. Note: vs origin the case id was already renamed `isIncludes`→`isIncluding` in the migration; `dc2e9f48` re-adds the case dropped in the `1915724d` tree. |
-| 6 | `cross-spawn-spawner.ts` env `undefined` silently skipped under `extendEnv` | FIXED in `dc2e9f48` | `cross-spawn-spawner.ts:118-126`: extend path spreads `process.env` then `delete merged[key]` for `undefined` values. Matches Effect 4.2.1 contract verbatim (`ChildProcess.d.ts` CommandOptions.env: "A variable set to `undefined` is then removed from the child environment"). Non-extend path (:110-117 `convert()`) correctly omits `undefined` entries — absence means unset when env replaces inherited env. `Redacted` unwrapping preserved on both paths. |
-| 7 | `exitStatus` both-null `(code, sig)` → null `Signaled.signal` | FIXED in `dc2e9f48` | `cross-spawn-spawner.ts:454-461`: `(sig ?? "SIGUNKNOWN") as ChildProcess.Signal`. Sentinel safety verified by grep: `Signaled` occurs exactly once in the repo (this producer); `exitStatus` occurs only here plus three test fake handles all returning `{ _tag: "Exited" }` (`local-runner.test.ts`, `installation/index.test.ts`, `project.test.ts`). No production consumer reads `.signal` string values, so no switch can misfire. Both-null reachability confirmed via spawn close-fallback (:306-310, `exit ?? args` when `exit` never fired). |
-| 8 | Empty-payload `Record` widening in `named-schema-error.ts` | REMAINING-FOLLOW-UP (non-blocking) | `named-schema-error.ts:20-35`: empty fields → `Record(String, Unknown)` behind documented `Schema.Codec<DataOf<Fields>, DataOf<Fields>>` cast; also `server/event.ts:9-10` (`Connected`/`Disposed`). Wire `{}` payload preserved; parsing now accepts arbitrary extra data fields on empty-payload errors (permissive-receive). Documented tradeoff, no wire break. |
+All SUCCESS/pass: `typecheck`, `app-tests`, `diff-wasm`, `github-action`, `consistency`, `CodeQL`, `Analyze (actions)`, `Analyze (javascript-typescript)`, `Analyze (python)`, `Analyze (rust)`, `.github/dependabot.yml`. No failing, pending, or skipped-required checks.
 
-Fixed: #3, #5, #6, #7. Remaining follow-ups: #1, #2, #4, #8.
+## Disposition of all round-1/2 nits
 
-## New findings (fresh-eyes pass, round 2)
+| # | Nit | Round-3 disposition | Evidence |
+|---|-----|---------------------|----------|
+| 1 | `permission.ts` Record widening → SDK `PermissionConfig` shape loss | TRACKED out-of-PR in #870 (OPEN, non-blocking) | Issue #870 verified OPEN via `gh issue view 870`: title "SDK PermissionConfig loses declared-key shape after Effect 4.2.1 Record widening", Origin/Evidence/Why-non-blocking/Acceptance-criteria (3 checkboxes: restore declared-key strictness incl. Action-only keys, wire unchanged + key order preserved, typechecks green). Runtime/wire preserved; only generated TS type degraded — non-blocking rationale confirmed. |
+| 2 | Five identical `Config` bodies, param typed `Config1` | TRACKED out-of-PR in #871 (OPEN, non-blocking) | Issue #871 verified OPEN: "SDK emits 5 duplicate Config bodies (Config..Config4), param typed Config1", 3 acceptance checkboxes (single Config / dedupe in build.ts patch, params `config?: Config` with body key `"config"`, SDK build + typechecks green). Wire/runtime identical; generated-surface wart only — rationale confirmed. |
+| 3 | `build.ts` comment claimed non-existent alias in `client.ts` | FIXED in `dc2e9f48` (round 2) | Unchanged since round 2; no delta in `build.ts` in `f3cf83a9`. |
+| 4 | `build.ts` `replaceAll` fragility in Encoded-name patch | TRACKED out-of-PR in #872 (OPEN, non-blocking) | Issue #872 verified OPEN: "SDK build.ts Encoded rename uses unbounded replaceAll", 3 acceptance checkboxes (identifier-aware rename, retain post-patch assertions, regen byte-identical). Build-time only, fails loudly, current output clean — rationale confirmed. Note: issue body labels this "Follow-up nit #4 (filed third in this batch; review numbering #8 in the task brief)" — numbering alias noted, substance matches round-1 #4 / round-2 #4. |
+| 5 | `effect-zod.ts` missing `isIncluding` case | FIXED in `dc2e9f48` (round 2) | Unchanged since round 2; spot-check test suite green (below). |
+| 6 | `cross-spawn-spawner.ts` env `undefined` silently skipped under `extendEnv` | FIXED in `dc2e9f48` (round 2) | Unchanged since round 2. |
+| 7 | `exitStatus` both-null `(code, sig)` → null `Signaled.signal` | FIXED in `dc2e9f48` (round 2) | Unchanged since round 2. |
+| 8 | Empty-payload `Record` widening in `named-schema-error.ts` | TRACKED out-of-PR in #873 (OPEN, non-blocking) | Issue #873 verified OPEN: "Empty-payload errors accept arbitrary fields (Record widening after Effect 4.2.1)", 3 acceptance checkboxes (decide strict-empty representation, pin decode behavior with tests, wire `{}` + typechecks green). Wire preserved; permissive-receive strictness regression only — rationale confirmed. |
+| N1 | `storage.ts` `decodeRoot(x, )` residue (:108,153,167,195) | FIXED in `f3cf83a9` | See verification below. |
+| N2 | `llm.test.ts:1531` title "(beta.107 OtelTracer path)" | FIXED in `f3cf83a9` | See verification below. |
 
-| # | File:line | Severity | Finding |
-|---|-----------|----------|---------|
-| N1 | `packages/opencode/src/storage/storage.ts:108,153,167,195` | NIT | Migration decoders left as `decodeRoot(x, )` with trailing empty argument after dropping the removed `{ onExcessProperty: "preserve" }` option. Behavior-preserving (Effect 4.2.1 `Schema.d.ts:12403`: default `onExcessProperty: "ignore"` "matches the decoder default", and `"preserve"` is not a valid 4.2.1 value), but the `, )` residue is sloppy and should be cleaned (`decodeRoot(x)`). No rerun risk: `decodeUnknownOption` defaults verified. |
-| N2 | `packages/opencode/test/session/llm.test.ts:1531` | NIT | Test title still says "(beta.107 OtelTracer path)" on a 4.2.1 codebase. Cosmetic stale label only; test body unaffected. (Only `beta.107` string left in source besides unrelated `bun.lock` peer-range noise.) |
+Summary: Fixed in-PR — #3, #5, #6, #7 (round 2) + N1, N2 (round 3). Tracked out-of-PR (not PR nits) — #1→#870, #2→#871, #4→#872, #8→#873. Remaining in-PR nits: 0.
 
-Fresh-eyes checks with negative results (no new BLOCKING):
+## Verification of `f3cf83a9` hunks (behavior-identical)
 
-- Leftover unstable imports: none. Zero `effect/unstable/*` in HEAD tree outside `node_modules`; all `effect/http`, `effect/http-api`, `effect/process`, `effect/socket`, `effect/encoding` imports resolve under 4.2.1 (typecheck exit 0, below).
-- Thrown-vs-yielded `TaggedError` misuse: only two `throw`/`die` additions in src diff — accounted-error comment in `account.ts` and the deliberate `Effect.die` for missing `InstanceRef` in `httpapi/event.ts:86` (loud failure by design, round-1 spot-check (c) endorsed). No new `yield* new Error` misuse introduced.
-- `Config`/`Boolean` leftovers: `flag.ts:66-71` correctly migrated to `Config.Boolean(name).pipe(Config.withDefault(false))`; no `Config.schema(...)` remnants. `Schema.Boolean` hits are ordinary schema uses, unchanged.
-- Lockfile beta strings: `bun.lock:2095` pins `effect@4.2.1`; catalog in `package.json` pins `effect`/`@effect/*` to `4.2.1`. No `4.0.0-beta.107` effect strings remain.
-- SDK renames in app: zero `Config1`/`PromptEncoded`/`NotFoundErrorEncoded` in `packages/app/src`; app uses plain `Config` (`global-sync.tsx:2,468`). Zero `Config1`/`PromptEncoded` in any non-generated src.
-- `filesystem.ts` `DirEntry` rename (`file`/`directory`/`symlink`/`other` → `Directory`/`File`/`SymbolicLink`/`Unknown`, `filesystem.ts:20,72-79`): round-1 did not scrutinize this. Verified internally consistent — all consumers already compare against new literals (`file/index.ts:373,381,618`; `tool/read.ts:79-87`), head typecheck passes. Non-blocking.
-- `build.ts` patch assertions reachable-false on current gen output: NO. Verified directly: exactly one `VcsApplyError` body decl, no `PromptEncoded`, no `config1`, `NotFoundError`/`NotFoundErrorEncoded` bodies identical modulo name.
+`git show f3cf83a9`: 2 files, 5 insertions / 5 deletions.
 
-## Spot-checks executed (round 2)
+- N1 `packages/opencode/src/storage/storage.ts` (4 hunks): `decodeRoot(yield* fs.readJson(msgFile), )` → `decodeRoot(yield* fs.readJson(msgFile))` (:108); `decodeSession(session, )` → `decodeSession(session)` (:153); `decodeMessage(message, )` → `decodeMessage(message)` (:167); `decodeSummary(raw, )` → `decodeSummary(raw)` (:195). The four decoders are `Schema.decodeUnknownOption(...)` consts (`storage.ts:55-58`) taking a single value argument — the removed trailing `, ` was an empty slot (no second argument was ever passed; in JS `f(x, )` === `f(x)`). No options object was dropped in this commit (that removal happened earlier: `"preserve"` is not a valid Effect 4.2.1 `onExcessProperty` value, and the 4.2.1 default `"ignore"` "matches the decoder default" per round-2 bundle check). Behavior-identical confirmed. Post-fix grep: zero `, )` residue in the file.
+- N2 `packages/opencode/test/session/llm.test.ts:1531`: test title `"(beta.107 OtelTracer path)"` → `"(OtelTracer path)"`. String-literal-only change to a test name; test body (`state.server` guard onward) untouched. Behavior-identical confirmed.
 
-- `bun test test/util/effect-zod.test.ts` (from `packages/opencode`, Bun 1.4.5): **61 pass, 0 fail**, 161 expect() calls. Includes `isStartingWith`/`isEndingWith` JSON-Schema tests; no `isIncluding` test exists (case verified against bundles instead).
-- `bun run --cwd packages/opencode typecheck`: **exit 0** (`tsgo --noEmit` clean). Environment note: worktree initially lacked gitignored WASM glue (`src/search/wasm/ort-wasm-simd-threaded.*`, produced by `copy-wasm-glue` postinstall) causing one spurious TS2307; copying the gitignored artifacts from the main checkout (same HEAD `dc2e9f48`) made typecheck pass. Not a branch defect. Ad-hoc `node_modules` symlinks used for the runs were removed afterward.
+## New findings (fresh-eyes final pass, round 3)
+
+None. No new BLOCKING and no new nits in the PR diff.
+
+Delta reviewed: `git diff dc2e9f48..HEAD` = round-2 review doc (`334a882d`, docs only) + the verified `f3cf83a9` cosmetic commit. No post-`f3cf83a9` commits (`git log f3cf83a9..HEAD` empty).
+
+Grep sweep (negative results):
+
+- Unstable imports: zero `effect/unstable` anywhere under `packages/` (excluding `node_modules`); zero hits for the combined `effect/unstable|4.0.0-beta|beta.107` pattern in `packages/`.
+- Beta strings: zero `beta.107` / `4.0.0-beta` in `packages/` TS/TSX/JSON sources. Catalog pins `effect: 4.2.1` (`package.json:51`); `bun.lock:2095` resolves `effect@4.2.1`.
+- SDK caller renames: zero `Config1` / `PromptEncoded` / `NotFoundErrorEncoded` in non-generated sources (`packages/app/src`, `packages/opencode/src`, `packages/opencode/test`).
+- Round-2 negative checks (unstable imports resolving under 4.2.1, TaggedError throw/yield, `Config.Boolean` migration, `DirEntry` rename consistency, build.ts assertions reachable-true) carry forward: the only delta since round 2 is the two verified cosmetic hunks, so none of those areas changed.
+
+## Spot-checks executed (round 3)
+
+- `bun run --cwd packages/opencode typecheck` (Bun 1.4.5 from `~/.bun/bin`): **exit 0** (`tsgo --noEmit` clean, no output beyond the command banner).
+- `bun test test/util/effect-zod.test.ts` (from `packages/opencode`): **61 pass, 0 fail**, 161 expect() calls, exit 0.
+- Environment note (same as round 2, not a branch defect): this worktree has no `node_modules` and lacks the gitignored WASM glue (`packages/opencode/src/search/wasm/ort-wasm-simd-threaded.*`, produced by `copy-wasm-glue` postinstall). For the runs above, `node_modules` (root + `packages/opencode`) was symlinked from the main checkout — which is at the identical HEAD `f3cf83a9` on `fix/845-effect-stable-4.2.x` — and the two gitignored WASM artifacts were copied in. All ad-hoc symlinks/copies were removed afterward; `git status` clean.
 
 ## Residual risks
 
-- Full package suites were not run in round 2 (only the mandated targeted test + typecheck). CI must still gate: `httpapi-event`, `httpapi-pty-websocket`, `httpapi-authorization`, `httpapi-config`, config permission/parse, core cross-spawn-spawner, and typechecks for `packages/app` (`tsgo -b`) and `packages/sdk/js`.
-- PTY/proxy/event socket semantics remain contract-read verified, not runtime-exercised on this host; Windows paths (`overlapped` pipes, process-group kill) unexercised.
-- SDK regen remains one Effect minor from patch drift (#4); build script fails loudly on known shapes, which is the correct failure mode.
+- Tracked follow-ups #870-#873 remain open by design and are out-of-PR work (SDK type strictness, Config dedupe, build.ts rename hardening, empty-payload decode strictness). None blocks this merge; each carries acceptance criteria in its issue body.
+- Full package suites were not run locally in round 3 (only the mandated targeted test + typecheck); PR #869 CI (typecheck, app-tests, diff-wasm, github-action, consistency, CodeQL) is fully green at `f3cf83a9` and gates the merge.
+- PTY/proxy/event socket semantics and Windows paths remain contract-read verified from rounds 1-2, not runtime-exercised on this host.
