@@ -29,7 +29,7 @@ export function namedSchemaError<Tag extends string, Fields extends Schema.Struc
   // Decision: keep this widening intentionally. Empty error payloads have no
   // producers with extra fields, and permissive decode avoids rejecting
   // forward-compatible additions; tests pin both decode and wire behavior.
-  // Compatibility cast: the runtime ternary above would widen `dataSchema`
+  // Compatibility cast: the runtime ternary below would widen `dataSchema`
   // to a union, polluting `Data` for non-empty errors; the conditional type
   // restores `Type<Struct<Fields>>` while empty-fields widening stays
   // wire-identical (`{}` both ways).
