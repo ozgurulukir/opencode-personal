@@ -68,6 +68,19 @@ export const experimentalControlScenarios: Scenario[] = [
       "status",
     ),
   http.protected
+    .post("/experimental/worktree", "worktree.create.empty")
+    .at((ctx) => ({ path: "/experimental/worktree", headers: ctx.headers() }))
+    .jsonEffect(
+      200,
+      (body, ctx) =>
+        Effect.gen(function* () {
+          object(body)
+          check(typeof body.directory === "string", "created worktree should include directory")
+          yield* ctx.worktreeRemove(body.directory)
+        }),
+      "status",
+    ),
+  http.protected
     .post("/experimental/worktree", "worktree.create.invalid")
     .at((ctx) => ({ path: "/experimental/worktree", headers: ctx.headers(), body: { name: 1 } }))
     .status(400),
