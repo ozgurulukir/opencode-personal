@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { Effect, Stream } from "effect"
 import * as PlatformError from "effect/PlatformError"
-import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { gitRunner } from "../../src/git/local-runner"
 
 const encoder = new TextEncoder()
@@ -10,6 +10,10 @@ function fakeHandle(opts: { code: number; stdout?: string; stderr?: string }) {
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(0),
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(opts.code)),
+    exitStatus: Effect.succeed({
+      _tag: "Exited",
+      code: ChildProcessSpawner.ExitCode(opts.code),
+    } satisfies ChildProcessSpawner.ExitStatus),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     stdin: { [Symbol.for("effect/Sink/TypeId")]: Symbol.for("effect/Sink/TypeId") } as any,

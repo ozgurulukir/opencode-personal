@@ -1,4 +1,4 @@
-import { ChildProcessSpawner } from "effect/unstable/process"
+import { ChildProcessSpawner } from "effect/process"
 import { expect, test } from "bun:test"
 import { Cause, Effect, Exit, Fiber } from "effect"
 import path from "path"

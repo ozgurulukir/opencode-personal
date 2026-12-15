@@ -18,32 +18,37 @@ export const Rule = Schema.Union([Action, Object])
   .pipe(withStatics((s) => ({ zod: zod(s) })))
 export type Rule = Schema.Schema.Type<typeof Rule>
 
-// Known permission keys get explicit types in the Effect schema for generated
-// docs/types. Runtime config parsing uses Effect's `propertyOrder: "original"`
-// parse option so user key order is preserved for permission precedence.
-const InputObject = Schema.StructWithRest(
-  Schema.Struct({
-    read: Schema.optional(Rule),
-    edit: Schema.optional(Rule),
-    glob: Schema.optional(Rule),
-    grep: Schema.optional(Rule),
-    list: Schema.optional(Rule),
-    bash: Schema.optional(Rule),
-    task: Schema.optional(Rule),
-    external_directory: Schema.optional(Rule),
-    todowrite: Schema.optional(Action),
-    question: Schema.optional(Action),
-    webfetch: Schema.optional(Action),
-    websearch: Schema.optional(Action),
-    codesearch: Schema.optional(Action),
-    repo_clone: Schema.optional(Rule),
-    repo_overview: Schema.optional(Rule),
-    lsp: Schema.optional(Rule),
-    doom_loop: Schema.optional(Action),
-    skill: Schema.optional(Rule),
-  }),
-  [Schema.Record(Schema.String, Rule)],
-)
+// Known permission keys get explicit types for generated docs/types. The
+// runtime schema is intentionally a plain `Schema.Record(Schema.String, Rule)`:
+// Effect 4.2 removed the `propertyOrder: "original"` parse option, and
+// StructWithRest now emits declared keys first (schema order), which would
+// break permission precedence (rules follow the order users write them).
+// Records keep input order, so user key order is preserved end-to-end. The
+// struct below survives only as a type-level nominal — runtime parsing goes
+// through `Record`, and `Info` projects the struct shape over it.
+const DeclaredKeys = Schema.Struct({
+  read: Schema.optional(Rule),
+  edit: Schema.optional(Rule),
+  glob: Schema.optional(Rule),
+  grep: Schema.optional(Rule),
+  list: Schema.optional(Rule),
+  bash: Schema.optional(Rule),
+  task: Schema.optional(Rule),
+  external_directory: Schema.optional(Rule),
+  todowrite: Schema.optional(Action),
+  question: Schema.optional(Action),
+  webfetch: Schema.optional(Action),
+  websearch: Schema.optional(Action),
+  codesearch: Schema.optional(Action),
+  repo_clone: Schema.optional(Rule),
+  repo_overview: Schema.optional(Rule),
+  lsp: Schema.optional(Rule),
+  doom_loop: Schema.optional(Action),
+  skill: Schema.optional(Rule),
+})
+type DeclaredKeys = Schema.Schema.Type<typeof DeclaredKeys>
+
+const InputObject = Schema.Record(Schema.String, Rule)
 
 // Input the user writes in config: either a single Action (shorthand for "*")
 // or an object of per-target rules.
@@ -70,4 +75,4 @@ export const Info = InputSchema.pipe(
     withStatics((s) => ({ zod: zod(s) })),
   )
 type _Info = Schema.Schema.Type<typeof InputObject>
-export type Info = { -readonly [K in keyof _Info]: _Info[K] }
+export type Info = { -readonly [K in keyof _Info]: _Info[K] } & DeclaredKeys

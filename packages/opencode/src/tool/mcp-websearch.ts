@@ -1,5 +1,5 @@
 import { Duration, Effect, Schema } from "effect"
-import { HttpClient, HttpClientRequest } from "effect/unstable/http"
+import { HttpClient, HttpClientRequest } from "effect/http"
 import { readBoundedResponseBytes } from "@/util/network"
 
 // Upper bound for a JSON-RPC response body; the parsed result is truncated

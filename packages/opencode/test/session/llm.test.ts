@@ -1528,7 +1528,7 @@ describe("session.llm.stream", () => {
     })
   })
 
-  test("stamps session.id on AI SDK telemetry spans via the injected OtelTracer (beta.107 OtelTracer path)", async () => {
+  test("stamps session.id on AI SDK telemetry spans via the injected OtelTracer (OtelTracer path)", async () => {
     const server = state.server
     if (!server) {
       throw new Error("Server not initialized")

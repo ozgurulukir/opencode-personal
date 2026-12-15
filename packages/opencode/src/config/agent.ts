@@ -144,7 +144,7 @@ export async function load(dir: string) {
     // One schema-invalid agent file must not fail the whole config load
     // (failures here die the instance state and get cached): decode per-file
     // and skip invalid entries, mirroring the frontmatter-error path above.
-    const parsed = Schema.decodeUnknownExit(Info)(config, { errors: "all", propertyOrder: "original" })
+    const parsed = Schema.decodeUnknownExit(Info)(config, { errors: "all" })
     if (Exit.isSuccess(parsed)) {
       result[config.name] = parsed.value
       continue
@@ -178,7 +178,7 @@ export async function loadMode(dir: string) {
       ...md.data,
       prompt: md.content.trim(),
     }
-    const parsed = Schema.decodeUnknownExit(Info)(config, { errors: "all", propertyOrder: "original" })
+    const parsed = Schema.decodeUnknownExit(Info)(config, { errors: "all" })
     if (Exit.isSuccess(parsed)) {
       result[config.name] = {
         ...parsed.value,

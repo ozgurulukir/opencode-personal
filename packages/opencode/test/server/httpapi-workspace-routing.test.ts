@@ -1,17 +1,18 @@
 import { NodeHttpServer, NodeServices } from "@effect/platform-node"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { describe, expect } from "bun:test"
-import { Context, Effect, Layer, Queue, Ref } from "effect"
+import { Context, Effect, Layer, Queue, Ref, Scope } from "effect"
 import {
   FetchHttpClient,
+  HttpBody,
   HttpClient,
   HttpClientRequest,
   HttpRouter,
   HttpServer,
   HttpServerRequest,
   HttpServerResponse,
-} from "effect/unstable/http"
-import * as Socket from "effect/unstable/socket/Socket"
+} from "effect/http"
+import * as Socket from "effect/socket/Socket"
 import Http from "node:http"
 import { mkdir } from "node:fs/promises"
 import path from "node:path"
@@ -190,24 +191,31 @@ const startRemoteWorkspaceHttpServer = <E, R>(
   )
 
 const listenRemoteWebSocket = () =>
-  listenAdditionalServer((request) => {
-    const sync = syncResponse(request)
-    if (sync) return sync
-    if (requestURL(request).pathname !== "/base/probe") return Effect.succeed(HttpServerResponse.empty({ status: 404 }))
-    return echoWebSocket(request)
-  })
+  listenAdditionalServer(
+    (request): Effect.Effect<HttpServerResponse.HttpServerResponse, HttpBody.HttpBodyError | Socket.SocketError, Scope.Scope> => {
+      const sync = syncResponse(request)
+      if (sync) return sync
+      if (requestURL(request).pathname !== "/base/probe") return Effect.succeed(HttpServerResponse.empty({ status: 404 }))
+      return echoWebSocket(request)
+    },
+  )
 
 const echoWebSocket = (request: HttpServerRequest.HttpServerRequest) =>
   Effect.gen(function* () {
     const socket = yield* Effect.orDie(request.upgrade)
-    const write = yield* socket.writer
-    yield* socket
-      .runRaw((message) => write(`echo:${String(message)}`), {
-        onOpen: write(`protocol:${request.headers["sec-websocket-protocol"] ?? "none"}`).pipe(
-          Effect.catch(() => Effect.void),
-        ),
-      })
-      .pipe(Effect.catch(() => Effect.void))
+    const writer = yield* socket.writer
+    const write = (chunk: Uint8Array | string | Socket.CloseEvent) => writer.write(chunk)
+    // Reader acquisition runs the handshake in 4.2.1, so writing the protocol
+    // line after acquiring it mirrors the old runRaw(onOpen).
+    const reader = yield* socket.reader
+    yield* write(`protocol:${request.headers["sec-websocket-protocol"] ?? "none"}`).pipe(
+      Effect.catch(() => Effect.void),
+    )
+    yield* Effect.forever(
+      Effect.flatMap(reader.pull, (messages) =>
+        Effect.forEach(messages, (message) => write(`echo:${String(message)}`), { discard: true }),
+      ),
+    ).pipe(Effect.catch(() => Effect.void))
     return HttpServerResponse.empty()
   })
 
@@ -288,6 +296,7 @@ describe("HttpApi workspace routing middleware", () => {
       expect(forwarded?.headers["x-opencode-directory"]).toBeUndefined()
       expect(forwarded?.headers["x-opencode-workspace"]).toBeUndefined()
     }),
+    { timeout: 30000 },
   )
 
   it.live("waits for sync fence headers from remote workspace HTTP responses", () =>
@@ -395,13 +404,18 @@ describe("HttpApi workspace routing middleware", () => {
       const socket = yield* Socket.makeWebSocket(
         `${(yield* serverUrl).replace(/^http/, "ws")}/probe?workspace=${workspace.id}`,
         {
-          closeCodeIsError: () => false,
           protocols: "chat",
         },
       )
       const messages = yield* Queue.unbounded<string>()
-      yield* socket.runRaw((message) => Queue.offer(messages, String(message))).pipe(Effect.forkScoped)
-      const write = yield* socket.writer
+      const reader = yield* socket.reader
+      yield* Effect.forever(
+        Effect.flatMap(reader.pull, (pullMessages) =>
+          Effect.forEach(pullMessages, (message) => Queue.offer(messages, String(message)), { discard: true }),
+        ),
+      ).pipe(Effect.forkScoped)
+      const writer = yield* socket.writer
+      const write = (chunk: Uint8Array | string | Socket.CloseEvent) => writer.write(chunk)
 
       expect(yield* Queue.take(messages)).toBe("protocol:chat")
       yield* write("hello")

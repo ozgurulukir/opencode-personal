@@ -10,8 +10,8 @@ import {
   HttpServer,
   HttpServerRequest,
   HttpServerResponse,
-} from "effect/unstable/http"
-import * as Socket from "effect/unstable/socket/Socket"
+} from "effect/http"
+import * as Socket from "effect/socket/Socket"
 import { HttpApiProxy } from "../../src/server/routes/instance/httpapi/middleware/proxy"
 import { testEffect } from "../lib/effect"
 
@@ -52,16 +52,21 @@ function listenTestServer<E, R>(handler: TestHandler<E, R>) {
 function echoWebSocket(request: HttpServerRequest.HttpServerRequest) {
   return Effect.gen(function* () {
     const socket = yield* Effect.orDie(request.upgrade)
-    const write = yield* socket.writer
+    const writer = yield* socket.writer
+    const write = (chunk: Uint8Array | string | Socket.CloseEvent) => writer.write(chunk)
     // The upstream announces the negotiated protocol, then echoes every
     // received frame. The assertions use those messages to prove proxy flow.
-    yield* socket
-      .runRaw((message) => write(`echo:${String(message)}`), {
-        onOpen: write(`protocol:${request.headers["sec-websocket-protocol"] ?? "none"}`).pipe(
-          Effect.catch(() => Effect.void),
-        ),
-      })
-      .pipe(Effect.catch(() => Effect.void))
+    // In 4.2.1 the reader acquisition runs the handshake, so writing the
+    // protocol line after acquiring it mirrors the old runRaw(onOpen).
+    const reader = yield* socket.reader
+    yield* write(`protocol:${request.headers["sec-websocket-protocol"] ?? "none"}`).pipe(
+      Effect.catch(() => Effect.void),
+    )
+    yield* Effect.forever(
+      Effect.flatMap(reader.pull, (messages) =>
+        Effect.forEach(messages, (message) => write(`echo:${String(message)}`), { discard: true }),
+      ),
+    ).pipe(Effect.catch(() => Effect.void))
     return HttpServerResponse.empty()
   })
 }
@@ -222,12 +227,17 @@ describe("HttpApi workspace proxy", () => {
       const proxyUrl = yield* listenServer((request) => HttpApiProxy.websocket(request, `${upstreamUrl}/echo`))
 
       const socket = yield* Socket.makeWebSocket(`${proxyUrl.replace(/^http/, "ws")}/proxy`, {
-        closeCodeIsError: () => false,
         protocols: "chat",
       })
       const messages = yield* Queue.unbounded<string>()
-      yield* socket.runRaw((message) => Queue.offer(messages, String(message))).pipe(Effect.forkScoped)
-      const write = yield* socket.writer
+      const reader = yield* socket.reader
+      yield* Effect.forever(
+        Effect.flatMap(reader.pull, (pullMessages) =>
+          Effect.forEach(pullMessages, (message) => Queue.offer(messages, String(message)), { discard: true }),
+        ),
+      ).pipe(Effect.forkScoped)
+      const writer = yield* socket.writer
+      const write = (chunk: Uint8Array | string | Socket.CloseEvent) => writer.write(chunk)
 
       expect(yield* Queue.take(messages)).toBe("protocol:chat")
       yield* write("hello")

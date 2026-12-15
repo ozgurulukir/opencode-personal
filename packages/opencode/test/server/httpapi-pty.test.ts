@@ -8,8 +8,8 @@ import * as Log from "@opencode-ai/core/util/log"
 import { resetDatabase } from "../fixture/db"
 import { disposeAllInstances, tmpdir, tmpdirScoped } from "../fixture/fixture"
 import { Config, Effect, Layer, Queue, Schema } from "effect"
-import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/unstable/http"
-import * as Socket from "effect/unstable/socket/Socket"
+import { HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http"
+import * as Socket from "effect/socket/Socket"
 import { ExperimentalHttpApiServer } from "../../src/server/routes/instance/httpapi/server"
 import { Pty } from "../../src/pty"
 import { testEffect } from "../lib/effect"
@@ -145,16 +145,26 @@ describe("pty HttpApi bridge", () => {
 
         const socket = yield* Socket.makeWebSocket(
           `${(yield* serverUrl()).replace(/^http/, "ws")}${PtyPaths.connect.replace(":ptyID", info.id)}?cursor=-1&directory=${encodeURIComponent(dir)}`,
-          { closeCodeIsError: () => false },
         )
         const messages = yield* Queue.unbounded<string>()
-        yield* socket
-          .runRaw((message) =>
-            Queue.offer(messages, typeof message === "string" ? message : new TextDecoder().decode(message)),
-          )
+        const reader = yield* socket.reader
+        yield* Effect.forever(
+          Effect.flatMap(reader.pull, (pullMessages) =>
+            Effect.forEach(
+              pullMessages,
+              (message) =>
+                Queue.offer(
+                  messages,
+                  typeof message === "string" ? message : new TextDecoder().decode(message),
+                ),
+              { discard: true },
+            ),
+          ),
+        )
           .pipe(Effect.catch(() => Effect.void))
           .pipe(Effect.forkScoped)
-        const write = yield* socket.writer
+        const writer = yield* socket.writer
+        const write = (chunk: Uint8Array | string | Socket.CloseEvent) => writer.write(chunk)
 
         const takeUntil = (expected: string, seen = ""): Effect.Effect<string, unknown> =>
           Effect.gen(function* () {
