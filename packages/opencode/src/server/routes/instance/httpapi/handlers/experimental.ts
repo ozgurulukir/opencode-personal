@@ -102,9 +102,9 @@ export const experimentalHandlers = HttpApiBuilder.group(InstanceHttpApi, "exper
     })
 
     const worktreeCreate = Effect.fn("ExperimentalHttpApi.worktreeCreate")(function* (ctx: {
-      payload: Worktree.CreateInput | undefined
+      payload: Worktree.CreateInput | void
     }) {
-      const info = yield* worktreeSvc.create(ctx.payload)
+      const info = yield* worktreeSvc.create(ctx.payload === undefined ? undefined : ctx.payload)
       // createFromInfo returns after setup and forks boot; without waiting
       // for the ready/failed lifecycle the route would return info for a
       // worktree the background boot may compensate away (delete directory,
