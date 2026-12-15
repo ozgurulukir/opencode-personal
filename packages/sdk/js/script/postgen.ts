@@ -2,27 +2,28 @@
 // generator entry point so they can be exercised without regenerating the
 // whole client (see test/postgen.test.ts).
 
-const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/g
-
 const SKIP_ENCODED = new Set(["NotFoundErrorEncoded"])
+
+// Match string/template literals and comments before identifiers so a name
+// mentioned in prose or a literal is never rewritten as a type reference.
+const RENAME_TOKEN =
+  /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\/|\b[A-Za-z0-9_]+Encoded\b)/g
 
 /** Rename whole-token `*Encoded` type names back to their public SDK names. */
 export function renameEncodedNames(text: string): string {
-  const names = [...new Set(text.match(/\b[A-Za-z0-9_]+Encoded\b/g) ?? [])].filter((name) => !SKIP_ENCODED.has(name))
-  let out = text
-  // Longest first so a shorter name cannot win against a longer prefix clash.
-  for (const name of names.sort((a, b) => b.length - a.length)) {
-    const escaped = name.replace(REGEX_SPECIAL, "\\$&")
-    out = out.replace(new RegExp(`\\b${escaped}\\b`, "g"), name.slice(0, -"Encoded".length))
-  }
+  const out = text.replace(RENAME_TOKEN, (token) => {
+    if (/^["'`]/.test(token) || token.startsWith("//") || token.startsWith("/*")) return token
+    if (SKIP_ENCODED.has(token)) return token
+    return token.slice(0, -"Encoded".length)
+  })
   // 4.2.1 emits the plain union alias alongside the body; the body rename
   // above would otherwise leave a duplicate `VcsApplyError` declaration.
   return out.replace("\nexport type VcsApplyError = VcsApplyErrors[keyof VcsApplyErrors]\n", "\n")
 }
 
-const CONFIG_DECLARATION = /^export type (Config|Config[1-4]) = \{\n[\s\S]*?^\}\n/gm
+const CONFIG_DECLARATION = /^export type (Config|Config\d+) = \{\n[\s\S]*?^\}\n/gm
 
-/** Collapse the generator's five identical Config bodies into one `Config`. */
+/** Collapse the generator's identical Config bodies into one `Config`. */
 export function dedupeConfigTypes(text: string): string {
   const declarations = [...text.matchAll(CONFIG_DECLARATION)].map((match) => ({ name: match[1]!, block: match[0] }))
   const canonical = declarations.find((declaration) => declaration.name === "Config")
@@ -37,10 +38,12 @@ export function dedupeConfigTypes(text: string): string {
   }
   let out = text
   for (const duplicate of duplicates.sort((a, b) => b.block.length - a.block.length)) {
-    out = out.replace(duplicate.block, "")
+    // Consume the separator too, otherwise removals leave surplus blank lines.
+    const withSeparator = `${duplicate.block}\n`
+    out = out.replace(out.includes(withSeparator) ? withSeparator : duplicate.block, "")
   }
-  out = out.replace(/\bConfig[1-4]\b/g, "Config")
-  if (/\bConfig[1-4]\b/.test(out)) throw new Error("Generated SDK types changed; Config dedupe left a numbered name")
+  out = out.replace(/\bConfig\d+\b/g, "Config")
+  if (/\bConfig\d+\b/.test(out)) throw new Error("Generated SDK types changed; Config dedupe left a numbered name")
   return out
 }
 
@@ -49,10 +52,14 @@ export function dedupeConfigTypes(text: string): string {
  * generated `Config` client class declared in sdk.gen.ts.
  */
 export function useCanonicalConfigParam(text: string): string {
-  const withoutImport = text.replace(/^  Config1,\n/m, "")
-  if (withoutImport === text) throw new Error("Generated SDK client changed; missing Config1 type import")
-  const out = withoutImport.replace(/\bConfig1\b/g, 'import("./types.gen.js").Config')
-  if (/\bConfig1\b/.test(out)) throw new Error("Generated SDK client changed; Config1 still referenced")
+  const withoutImport = text.replace(/^  Config\d+,\n/gm, "")
+  if (withoutImport === text) throw new Error("Generated SDK client changed; missing Config type import")
+  // The lookbehind keeps `private _config?: Config2` (a client class field)
+  // untouched while retargeting public `config?: ConfigN` params.
+  const out = withoutImport.replace(/(?<![\w])config\?: Config\d+\b/g, 'config?: import("./types.gen.js").Config')
+  if (/(?<![\w])config\?: Config\d+\b/.test(out) || /^  Config\d+,$/m.test(out)) {
+    throw new Error("Generated SDK client changed; numbered Config reference survived")
+  }
   if (!out.includes('config?: import("./types.gen.js").Config')) {
     throw new Error("Generated SDK client changed; update param did not use the canonical Config type")
   }
@@ -66,11 +73,17 @@ const ACTION_ONLY_KEYS = ["todowrite", "question", "webfetch", "websearch", "cod
 
 /** Restore declared-key autocomplete on PermissionConfig from the server schema. */
 export function restorePermissionConfig(typesText: string, permissionSource: string): string {
-  const declared = [...permissionSource.matchAll(/^  (\w+): Schema\.optional\((Rule|Action)\),$/gm)].map((match) => ({
-    key: match[1]!,
-    kind: match[2]!,
-  }))
-  if (declared.length === 0) throw new Error("Server permission schema changed; no DeclaredKeys found")
+  const block = permissionSource.match(/const DeclaredKeys = Schema\.Struct\(\{([\s\S]*?)\n\}\)/)?.[1]
+  if (!block) throw new Error("Server permission schema changed; DeclaredKeys block missing")
+  const lines = block
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const declared = lines.map((line) => {
+    const match = line.match(/^(\w+): Schema\.optional\((Rule|Action)\),$/)
+    if (!match) throw new Error(`Server permission schema changed; unexpected DeclaredKeys line: ${line}`)
+    return { key: match[1]!, kind: match[2]! }
+  })
   for (const key of ACTION_ONLY_KEYS) {
     if (declared.find((entry) => entry.key === key)?.kind !== "Action") {
       throw new Error(`Server permission schema changed; ${key} is no longer Action-only`)
