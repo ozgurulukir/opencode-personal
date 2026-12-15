@@ -33,7 +33,8 @@ const isInBackoff = (s: State, key: string): boolean => {
 }
 
 export const Event = {
-  Updated: BusEvent.define("lsp.updated", Schema.Struct({})),
+  // Record instead of Struct({}): see server/event.ts (empty-struct drift).
+  Updated: BusEvent.define("lsp.updated", Schema.Record(Schema.String, Schema.Unknown)),
 }
 
 const Position = Schema.Struct({

@@ -1,7 +1,7 @@
 import * as Log from "@opencode-ai/core/util/log"
 import { ConfigProvider, Context, Effect, Exit, Layer, Scope } from "effect"
-import { HttpRouter, HttpServer } from "effect/unstable/http"
-import { OpenApi } from "effect/unstable/httpapi"
+import { HttpRouter, HttpServer } from "effect/http"
+import { OpenApi } from "effect/http-api"
 import * as HttpApiServer from "#httpapi-server"
 import { MDNS } from "./mdns"
 import { initProjectors } from "./projectors"
@@ -103,7 +103,7 @@ export async function listen(opts: ListenOptions): Promise<Listener> {
   if (!resolved) throw new Error(`Failed to start server on port ${opts.port}`)
 
   const server = Context.get(resolved.ctx, HttpServer.HttpServer)
-  if (server.address._tag !== "TcpAddress") {
+  if (server.address._tag !== "InetAddressV4" && server.address._tag !== "InetAddressV6") {
     await Effect.runPromise(Scope.close(resolved.scope, Exit.void))
     throw new Error(`Unexpected HttpServer address tag: ${server.address._tag}`)
   }

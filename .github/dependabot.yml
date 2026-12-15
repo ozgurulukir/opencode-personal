@@ -24,17 +24,7 @@ updates:
       # (#786 proposed 1.14.48 → 1.19.6 from npm while the fork generated its
       # own client). The workspace version is bumped by regenerating the SDK.
       - dependency-name: "@opencode-ai/sdk"
-      # effect-stack is PAUSED until the stable 4.2.x migration lands
-      # (#845; #841 failed typecheck with 52 errors: beta→stable breaking
-      # removals). The #838 beta-line spike aligned the catalog to
-      # 4.0.0-beta.107 without lifting this pause: the move to 4.2.1 is
-      # still a breaking migration (TaggedErrorClass/Config.boolean/
-      # unstable httpapi removals), and the `effect-stack` group below
-      # ensures future bumps move atomically once unpaused. The stable
-      # migration PR removes these entries when it bumps the catalog.
-      - dependency-name: "effect"
-      - dependency-name: "@effect/*"
-        versions: ["*"]
+      # effect/@effect/* move atomically via the `effect-stack` group below.
       # web-tree-sitter is pinned to 0.25.10: @opentui/core 0.9.17 bundles its
       # tree-sitter worker JS glue from 0.25.10, and a newer wasm (0.26+ renamed
       # the file and changed the ABI) makes Parser.init fail so highlighting
@@ -70,14 +60,10 @@ updates:
       # Peer-pinned stacks that only move together: @opentui/core/keymap/solid
       # pin each other exactly (a solid-only bump installs a second core copy
       # and splits the module graph, #833), and effect/@effect/* peer-pin by
-      # exact beta version (an opentelemetry-only bump leaves unsatisfiable
+      # exact version (an opentelemetry-only bump leaves unsatisfiable
       # peers, #832). Ungrouped, each package got its own broken PR.
       #
-      # effect-stack is PAUSED via `ignore` above (#845): beta.107 → 4.2.1
-      # is a breaking migration (TaggedErrorClass/Config.boolean/unstable
-      # httpapi removals — #841 failed typecheck with 52 errors), not a
-      # semver-minor bump. The catalog is aligned at 4.0.0-beta.107 (#838);
-      # when the 4.2.x migration unpauses Dependabot, this group moves the
+      # effect-stack is unpaused at 4.2.1 (stable): this group moves the
       # stack atomically in one PR.
       opentui:
         patterns:

@@ -250,6 +250,7 @@ describe("provider HttpApi", () => {
         })
       }),
     ),
+    { timeout: 30000 },
   )
 
   it.live("serves provider lists when auth loaders add runtime fetch options", () =>

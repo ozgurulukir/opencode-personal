@@ -5,8 +5,8 @@
 // passed explicitly (deps-object pattern); InstanceState.context resolves from
 // the layer context.
 import { Cause, Effect, Exit, Latch } from "effect"
-import { ChildProcess } from "effect/unstable/process"
-import { ChildProcessSpawner } from "effect/unstable/process/ChildProcessSpawner"
+import { ChildProcess } from "effect/process"
+import { ChildProcessSpawner } from "effect/process/ChildProcessSpawner"
 import * as Stream from "effect/Stream"
 import * as DateTime from "effect/DateTime"
 import { ulid } from "ulid"

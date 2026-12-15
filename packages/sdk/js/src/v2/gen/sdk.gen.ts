@@ -23,7 +23,7 @@ import type {
   AuthSetResponses,
   CommandExecutePayload,
   CommandListResponses,
-  Config as Config3,
+  Config1,
   ConfigGetResponses,
   ConfigProvidersResponses,
   ConfigUpdateErrors,
@@ -102,8 +102,8 @@ import type {
   ProjectListResponses,
   ProjectUpdateErrors,
   ProjectUpdateResponses,
-  Prompt,
   PromptAppendPayload,
+  Prompt,
   ProviderAuthResponses,
   ProviderListResponses,
   ProviderOauthAuthorizeErrors,
@@ -504,7 +504,7 @@ export class Config extends HeyApiClient {
    */
   public update<ThrowOnError extends boolean = false>(
     parameters?: {
-      config?: Config3
+      config?: Config1
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<GlobalConfigUpdateResponses, GlobalConfigUpdateErrors, ThrowOnError> {
@@ -643,7 +643,7 @@ export class Config2 extends HeyApiClient {
     parameters?: {
       directory?: string
       workspace?: string
-      config?: Config3
+      config?: Config1
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<ConfigUpdateResponses, ConfigUpdateErrors, ThrowOnError> {

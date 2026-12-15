@@ -1,10 +1,12 @@
 import { Bus } from "@/bus"
+import { InstanceRef } from "@/effect/instance-ref"
+import type { InstanceContext } from "@/project/instance"
 import * as Log from "@opencode-ai/core/util/log"
 import { Effect, Schema } from "effect"
 import * as Stream from "effect/Stream"
-import { HttpServerResponse } from "effect/unstable/http"
-import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/unstable/httpapi"
-import * as Sse from "effect/unstable/encoding/Sse"
+import { HttpServerResponse } from "effect/http"
+import { HttpApi, HttpApiBuilder, HttpApiEndpoint, HttpApiGroup, HttpApiSchema, OpenApi } from "effect/http-api"
+import * as Sse from "effect/encoding/Sse"
 import { WorkspaceRoutingQuery } from "./middleware/workspace-routing"
 
 const log = Log.create({ service: "server" })
@@ -39,8 +41,17 @@ function eventData(data: unknown): Sse.Event {
   }
 }
 
-function eventResponse(bus: Bus.Interface) {
-  const events = bus.subscribeAll().pipe(Stream.takeUntil((event) => event.type === Bus.InstanceDisposed.type))
+function eventResponse(bus: Bus.Interface, instance: InstanceContext) {
+  // The response stream is consumed in a fresh fiber by the HTTP server, so
+  // the request-scoped InstanceRef from the handler effect does not carry
+  // over. Bus.subscribe resolves InstanceState lazily at stream-consumption
+  // time; provide the captured instance explicitly so that lookup succeeds.
+  const events = bus
+    .subscribeAll()
+    .pipe(
+      Stream.provideService(InstanceRef, instance),
+      Stream.takeUntil((event) => event.type === Bus.InstanceDisposed.type),
+    )
   const heartbeat = Stream.tick("10 seconds").pipe(
     Stream.drop(1),
     Stream.map(() => ({ id: Bus.createID(), type: "server.heartbeat", properties: {} })),
@@ -72,7 +83,9 @@ export const eventHandlers = HttpApiBuilder.group(EventApi, "event", (handlers) 
     return handlers.handleRaw(
       "subscribe",
       Effect.fn("EventHttpApi.subscribe")(function* () {
-        return eventResponse(bus)
+        const instance = yield* InstanceRef
+        if (!instance) return yield* Effect.die(new Error("instance context missing for event stream"))
+        return eventResponse(bus, instance)
       }),
     )
   }),

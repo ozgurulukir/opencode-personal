@@ -41,8 +41,8 @@ Read the nearest guide when working in a package or performance-sensitive area:
 
 ## Technologies
 
-- **Runtime & orchestration:** Bun `1.4.5` (`packageManager`; catalog pins the whole Effect stack — `effect`, `@effect/platform-node`, `@effect/opentelemetry` — to `4.0.0-beta.107`; the former `@effect/platform-node-shared` override is gone because `^4.0.0-beta.107` now resolves within the aligned stack) + Turbo.
-- **Backend:** Effect `4.0.0-beta.107` (`effect/unstable/httpapi` + `Schema` at API boundaries; Hono only in shims; `zod` for config, skill frontmatter, and SDK-client boundaries) + Drizzle ORM (beta).
+- **Runtime & orchestration:** Bun `1.4.5` (`packageManager`; catalog pins the whole Effect stack — `effect`, `@effect/platform-node`, `@effect/opentelemetry` — to `4.2.1` (stable)) + Turbo.
+- **Backend:** Effect `4.2.1` (`effect/http-api` + `Schema` at API boundaries; Hono only in shims; `zod` for config, skill frontmatter, and SDK-client boundaries) + Drizzle ORM (beta).
 - **Frontend & TUI:** SolidJS, OpenTUI, Astro/Starlight (`packages/web`).
 
 ## Code Style & Engineering Rules

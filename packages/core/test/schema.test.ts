@@ -10,7 +10,7 @@ describe("schema", () => {
       }
     }
 
-    class QuestionID extends Newtype<QuestionID>()("QuestionID", Schema.String.check(Schema.isStartsWith("que"))) {
+    class QuestionID extends Newtype<QuestionID>()("QuestionID", Schema.String.check(Schema.isStartingWith("que"))) {
       static create(id: string): QuestionID {
         return this.make(id)
       }

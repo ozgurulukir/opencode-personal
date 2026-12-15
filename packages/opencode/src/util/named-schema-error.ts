@@ -16,9 +16,23 @@ import { zod } from "@opencode-ai/core/effect-zod"
  *   - instance `toObject()` returning `{ name, data }`
  *   - `new X({ ...data }, { cause })`
  */
+type DataOf<F extends Schema.Struct.Fields> = [keyof F] extends [never]
+  ? Record<string, unknown>
+  : Schema.Schema.Type<Schema.Struct<F>>
+
 export function namedSchemaError<Tag extends string, Fields extends Schema.Struct.Fields>(tag: Tag, fields: Fields) {
   // Wire shape matches the original NamedError output so the SDK stays stable.
-  const dataSchema = Schema.Struct(fields)
+  // Effect 4.2.1 encodes an empty Struct as `{"not":{"type":"null"}}`, which
+  // the SDK generator turns into `unknown`; pre-migration it was a record
+  // type (`{[key: string]: unknown}`), which consumers index into. An empty
+  // Record encodes identically on the wire (`{}`) but stays record-shaped.
+  // Compatibility cast: the runtime ternary above would widen `dataSchema`
+  // to a union, polluting `Data` for non-empty errors; the conditional type
+  // restores `Type<Struct<Fields>>` while empty-fields widening stays
+  // wire-identical (`{}` both ways).
+  const dataSchema = (
+    Object.keys(fields).length === 0 ? Schema.Record(Schema.String, Schema.Unknown) : Schema.Struct(fields)
+  ) as unknown as Schema.Codec<DataOf<Fields>, DataOf<Fields>>
   const wire = z
     .object({
       name: z.literal(tag),
@@ -32,7 +46,7 @@ export function namedSchemaError<Tag extends string, Fields extends Schema.Struc
     data: dataSchema,
   }).annotate({ identifier: tag })
 
-  type Data = Schema.Schema.Type<typeof dataSchema>
+  type Data = DataOf<Fields>
 
   class NamedSchemaError extends Error {
     static readonly Schema = wire

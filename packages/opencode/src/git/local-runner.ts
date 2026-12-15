@@ -1,5 +1,5 @@
 import { Effect, Stream } from "effect"
-import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process"
+import { ChildProcess, ChildProcessSpawner } from "effect/process"
 
 export type GitResult = { code: number; text: string; stderr: string }
 

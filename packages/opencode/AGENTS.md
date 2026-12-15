@@ -265,7 +265,7 @@ Use these rules when writing or migrating Effect code.
 
 - Use `Schema.Class` for multi-field data.
 - Use branded schemas (`Schema.brand`) for single-value types.
-- Use `Schema.TaggedErrorClass` for typed errors.
+- Use `Schema.TaggedError` for typed errors.
 - Use `Schema.Defect` instead of `unknown` for defect-like causes.
 - In `Effect.gen` / `Effect.fn`, prefer `yield* new MyError(...)` over `yield* Effect.fail(new MyError(...))` for direct early-failure branches.
 - `Option.getOrElse(() => defaultValue)` already returns a non-nullable value — the `?? defaultValue` fallback after it is dead code. This pattern was copy-pasted across `grep.ts` and `glob.ts`.
