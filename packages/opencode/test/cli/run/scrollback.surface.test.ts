@@ -915,3 +915,30 @@ test("renders promoted task markdown without a leading blank row", async () => {
     out.scrollback.destroy()
   }
 })
+
+test("emits the final block exactly once when streaming ends in blank lines", async () => {
+  const out = await setup()
+
+  try {
+    // Regression (PR #844 review): trailing blank lines finalise every
+    // top-level block (committedBlockCount === blockCount) while commitMarkdownBlocks
+    // can still fail mid-stream, engaging the row fallback. The fallback must
+    // clamp committedBlocks the same way the main path does (blockCount - 1);
+    // advancing to committedBlockCount permanently skipped the final block at
+    // completion.
+    await out.scrollback.append(assistant("First paragraph.\n\nSecond paragraph.\n\n\n"))
+    await out.scrollback.complete()
+
+    const commits = claim(out.renderer)
+    try {
+      const output = render(commits)
+      expect(output).toContain("First paragraph.")
+      expect(output).toContain("Second paragraph.")
+      expect(output.split("Second paragraph.").length - 1).toBe(1)
+    } finally {
+      destroy(commits)
+    }
+  } finally {
+    out.scrollback.destroy()
+  }
+})

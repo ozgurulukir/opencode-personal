@@ -90,7 +90,14 @@ export class SpinnerRenderable extends Renderable {
   }
 
   private restart() {
-    this.animationFps = this._autoplay && this.glyphs.length > 1 ? 1000 / this._interval : undefined
+    // animationFps must be positive and finite (the base setter throws
+    // RangeError otherwise); a non-positive/non-finite interval means "no
+    // animation" rather than a crash — mirrors the autoplay-off path.
+    const interval = this._interval
+    this.animationFps =
+      this._autoplay && this.glyphs.length > 1 && Number.isFinite(interval) && interval > 0
+        ? 1000 / interval
+        : undefined
     this.requestRender()
   }
 

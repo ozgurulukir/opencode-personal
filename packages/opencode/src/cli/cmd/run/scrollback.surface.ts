@@ -334,8 +334,13 @@ export class RunScrollbackStream {
     // commitMarkdownBlocks failed because block children are not yet
     // populated. Commit the uncommitted surface rows so the user sees
     // incremental progress instead of a blank gap while waiting for blocks
-    // to stabilize. Advance committedBlocks to committedBlockCount so the
+    // to stabilize. Advance committedBlocks to the main path's target so the
     // next successful commitMarkdownBlocks call doesn't re-commit these rows.
+    // The blockCount-1 clamp matches the main path: committedBlockCount counts
+    // parser-finalised top-level blocks, which can equal blockCount while the
+    // last block is still uncommitted; advancing past it here would make the
+    // L291 guard block the main path (and the done path) permanently. When
+    // blockCount is 0 there is nothing to advance past the row commit below.
     if (!done && contentChanged && active.surface.height > active.committedRows) {
       if (!active.fallbackWarned) {
         Log.Default.warn("scrollback: streaming row-fallback engaged", {
@@ -349,7 +354,7 @@ export class RunScrollbackStream {
       if (targetRows > active.committedRows) {
         active.surface.commitRows(active.committedRows, targetRows, { trailingNewline: false })
         active.committedRows = targetRows
-        active.committedBlocks = renderable.committedBlockCount
+        active.committedBlocks = Math.min(renderable.committedBlockCount, Math.max(blockCount - 1, 0))
         active.rendered = true
         return true
       }
