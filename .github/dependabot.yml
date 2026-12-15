@@ -24,8 +24,13 @@ updates:
       # (#786 proposed 1.14.48 → 1.19.6 from npm while the fork generated its
       # own client). The workspace version is bumped by regenerating the SDK.
       - dependency-name: "@opencode-ai/sdk"
-      # effect-stack PAUSED until the #845 migration lands (#841 failed
-      # typecheck with 52 errors: beta→stable breaking removals). The
+      # effect-stack is PAUSED until the stable 4.2.x migration lands
+      # (#845; #841 failed typecheck with 52 errors: beta→stable breaking
+      # removals). The #838 beta-line spike aligned the catalog to
+      # 4.0.0-beta.107 without lifting this pause: the move to 4.2.1 is
+      # still a breaking migration (TaggedErrorClass/Config.boolean/
+      # unstable httpapi removals), and the `effect-stack` group below
+      # ensures future bumps move atomically once unpaused. The stable
       # migration PR removes these entries when it bumps the catalog.
       - dependency-name: "effect"
       - dependency-name: "@effect/*"
@@ -68,10 +73,12 @@ updates:
       # exact beta version (an opentelemetry-only bump leaves unsatisfiable
       # peers, #832). Ungrouped, each package got its own broken PR.
       #
-      # effect-stack is PAUSED below via `ignore` (#845): 4.0.0-beta.65 → 4.2.1
+      # effect-stack is PAUSED via `ignore` above (#845): beta.107 → 4.2.1
       # is a breaking migration (TaggedErrorClass/Config.boolean/unstable
       # httpapi removals — #841 failed typecheck with 52 errors), not a
-      # semver-minor bump. Remove the ignore entries in the #845 migration PR.
+      # semver-minor bump. The catalog is aligned at 4.0.0-beta.107 (#838);
+      # when the 4.2.x migration unpauses Dependabot, this group moves the
+      # stack atomically in one PR.
       opentui:
         patterns:
           - "@opentui/*"

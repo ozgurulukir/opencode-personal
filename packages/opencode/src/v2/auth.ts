@@ -44,9 +44,9 @@ export class Account extends Schema.Class<Account>("AuthV2.Account")({
   credential: Credential,
 }) {}
 
-export class AuthFileWriteError extends Schema.TaggedErrorClass<AuthFileWriteError>()("AuthV2.FileWriteError", {
+export class AuthFileWriteError extends Schema.TaggedError<AuthFileWriteError>()("AuthV2.FileWriteError", {
   operation: Schema.Union([Schema.Literal("migrate"), Schema.Literal("write")]),
-  cause: Schema.Defect,
+  cause: Schema.Defect(),
 }) {}
 
 /**
@@ -55,7 +55,7 @@ export class AuthFileWriteError extends Schema.TaggedErrorClass<AuthFileWriteErr
  * that only exist on disk. Writes that target an env-only account fail loudly
  * instead of reporting success while changing nothing.
  */
-export class AuthEnvOnlyWriteError extends Schema.TaggedErrorClass<AuthEnvOnlyWriteError>()(
+export class AuthEnvOnlyWriteError extends Schema.TaggedError<AuthEnvOnlyWriteError>()(
   "AuthV2.EnvOnlyWriteError",
   {
     operation: Schema.Union([Schema.Literal("update"), Schema.Literal("activate"), Schema.Literal("remove")]),

@@ -36,6 +36,7 @@ const originalWorkspaces = Flag.OPENCODE_EXPERIMENTAL_WORKSPACES
 type Method = "get" | "post" | "put" | "delete" | "patch"
 type QuerySchema = { readonly fields: Record<string, unknown> }
 type OpenApiSchema = {
+  readonly $ref?: string
   readonly anyOf?: readonly OpenApiSchema[]
   readonly enum?: readonly string[]
   readonly maximum?: number
@@ -133,6 +134,20 @@ function pathParameter(operation: OpenApiOperation | undefined, name: string) {
   return (operation?.parameters ?? []).find((param) => param.in === "path" && param.name === name)
 }
 
+// Since Effect β107 the OpenAPI generator hoists shared parameter schemas
+// into `#/components/schemas/Union_*` and emits `$ref`s instead of inlining.
+// The compatibility contract is the *resolved* shape, so dereference one
+// `$ref` hop before comparing (a dangling ref resolves to the schema itself
+// and fails the comparison loudly instead of silently passing).
+function resolveRef(
+  schemas: Record<string, OpenApiSchema> | undefined,
+  schema: OpenApiSchema | undefined,
+): OpenApiSchema | undefined {
+  if (!schema?.$ref) return schema
+  const name = schema.$ref.split("/").pop()
+  return (name && schemas?.[name]) || schema
+}
+
 function assertAdvertisedQueryParamsAreRuntimeFields(input: {
   readonly method: Method
   readonly operation: OpenApiOperation | undefined
@@ -199,27 +214,40 @@ describe("httpapi query schema drift", () => {
     "OpenAPI query and path schemas preserve compatibility metadata",
     Effect.sync(() => {
       const spec = OpenApi.fromApi(PublicApi)
+      const schemas = (spec as { components?: { schemas?: Record<string, OpenApiSchema> } }).components?.schemas
       for (const expected of numericSdkQueryParams) {
         expect(
-          queryParameter(spec.paths[openApiPath(expected.path)]?.[expected.method], expected.name)?.schema,
+          resolveRef(
+            schemas,
+            queryParameter(spec.paths[openApiPath(expected.path)]?.[expected.method], expected.name)?.schema,
+          ),
           `${expected.method.toUpperCase()} ${expected.path} ${expected.name}`,
         ).toEqual(expected.schema)
       }
       for (const expected of booleanSdkQueryParams) {
         expect(
-          queryParameter(spec.paths[openApiPath(expected.path)]?.[expected.method], expected.name)?.schema,
+          resolveRef(
+            schemas,
+            queryParameter(spec.paths[openApiPath(expected.path)]?.[expected.method], expected.name)?.schema,
+          ),
           `${expected.method.toUpperCase()} ${expected.path} ${expected.name}`,
         ).toEqual(QueryBooleanOpenApi)
       }
       for (const expected of queryParamPatterns) {
         expect(
-          queryParameter(spec.paths[openApiPath(expected.path)]?.[expected.method], expected.name)?.schema,
+          resolveRef(
+            schemas,
+            queryParameter(spec.paths[openApiPath(expected.path)]?.[expected.method], expected.name)?.schema,
+          ),
           `${expected.method.toUpperCase()} ${expected.path} ${expected.name}`,
         ).toEqual({ type: "string", pattern: expected.pattern })
       }
       for (const expected of pathParamPatterns) {
         expect(
-          pathParameter(spec.paths[openApiPath(expected.path)]?.[expected.method], expected.name)?.schema,
+          resolveRef(
+            schemas,
+            pathParameter(spec.paths[openApiPath(expected.path)]?.[expected.method], expected.name)?.schema,
+          ),
           `${expected.method.toUpperCase()} ${expected.path} ${expected.name}`,
         ).toEqual({ type: "string", pattern: expected.pattern })
       }

@@ -89,10 +89,9 @@ function toZvecError(op: string, e: unknown): ZvecError {
   return new ZvecError(code, `Zvec ${op.toLowerCase().replace(/_/g, " ")} failed: ${msg}`, { cause: e })
 }
 
-const lockRetrySchedule = Schedule.exponential(100, 1.7).pipe(
-  Schedule.either(Schedule.spaced(2_000)),
+const lockRetrySchedule = Schedule.min([Schedule.exponential(100, 1.7), Schedule.spaced(2_000)]).pipe(
   Schedule.jittered,
-  Schedule.while((meta) => meta.elapsed < LOCK_RETRY_TIMEOUT_MS),
+  Schedule.upTo({ duration: LOCK_RETRY_TIMEOUT_MS }),
 )
 
 // upsertSync/deleteSync return per-doc ZVecStatus {ok, code, message}. A fully-failed
@@ -292,7 +291,7 @@ export class ZvecIndex {
       const outcome = yield* Effect.try({
         try: () => openNative(mod, self.path, buildSchema(mod, dimension), dimension),
         catch: (e) => toZvecError("OPEN_FAILED", e),
-      }).pipe(Effect.retry({ while: isWriteLockError, schedule: lockRetrySchedule }))
+      }).pipe(Effect.retry({ while: (e: unknown) => e instanceof ZvecError && isWriteLockError(e), schedule: lockRetrySchedule }))
       if (outcome.migrated) {
         // The manifest maps the destroyed vectors (chunk ids / mtimes / hashes) —
         // wipe it so consumers re-embed into the fresh collection. A failed wipe

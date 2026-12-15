@@ -27,7 +27,7 @@ function emptyCredential() {
   }
 }
 
-function validateCredential<A, E, R>(
+function validateCredential<A, E, R extends HttpServerRequest.HttpServerRequest>(
   effect: Effect.Effect<A, E, R>,
   credential: ServerAuth.DecodedCredentials,
   config: ServerAuth.Info,
@@ -45,9 +45,7 @@ function validateCredential<A, E, R>(
 }
 
 function decodeCredential(input: string) {
-  return Encoding.decodeBase64String(input)
-    .asEffect()
-    .pipe(
+  return Effect.fromResult(Encoding.decodeBase64String(input)).pipe(
       Effect.match({
         onFailure: emptyCredential,
         onSuccess: (header) => {

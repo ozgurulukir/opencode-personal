@@ -92,13 +92,13 @@ export const Event = {
   ),
 }
 
-export class RejectedError extends Schema.TaggedErrorClass<RejectedError>()("PermissionRejectedError", {}) {
+export class RejectedError extends Schema.TaggedError<RejectedError>()("PermissionRejectedError", {}) {
   override get message() {
     return "The user rejected permission to use this specific tool call."
   }
 }
 
-export class CorrectedError extends Schema.TaggedErrorClass<CorrectedError>()("PermissionCorrectedError", {
+export class CorrectedError extends Schema.TaggedError<CorrectedError>()("PermissionCorrectedError", {
   feedback: Schema.String,
 }) {
   override get message() {
@@ -106,7 +106,7 @@ export class CorrectedError extends Schema.TaggedErrorClass<CorrectedError>()("P
   }
 }
 
-export class DeniedError extends Schema.TaggedErrorClass<DeniedError>()("PermissionDeniedError", {
+export class DeniedError extends Schema.TaggedError<DeniedError>()("PermissionDeniedError", {
   ruleset: Schema.Any,
   source: Schema.optional(Schema.String),
 }) {
@@ -116,7 +116,7 @@ export class DeniedError extends Schema.TaggedErrorClass<DeniedError>()("Permiss
   }
 }
 
-export class TimedOutError extends Schema.TaggedErrorClass<TimedOutError>()("PermissionTimedOutError", {
+export class TimedOutError extends Schema.TaggedError<TimedOutError>()("PermissionTimedOutError", {
   timeoutMs: Schema.Number,
 }) {
   override get message() {

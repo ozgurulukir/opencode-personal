@@ -28,7 +28,7 @@ export const VcsDiffQuery = Schema.Struct({
   mode: Vcs.Mode,
 })
 
-export class ApiVcsApplyError extends Schema.ErrorClass<ApiVcsApplyError>("VcsApplyError")(
+export class ApiVcsApplyError extends Schema.Error<ApiVcsApplyError>("VcsApplyError")(
   {
     name: Schema.Literal("VcsApplyError"),
     data: Schema.Struct({
