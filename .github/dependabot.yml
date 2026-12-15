@@ -24,6 +24,12 @@ updates:
       # (#786 proposed 1.14.48 → 1.19.6 from npm while the fork generated its
       # own client). The workspace version is bumped by regenerating the SDK.
       - dependency-name: "@opencode-ai/sdk"
+      # effect-stack PAUSED until the #845 migration lands (#841 failed
+      # typecheck with 52 errors: beta→stable breaking removals). The
+      # migration PR removes these entries when it bumps the catalog.
+      - dependency-name: "effect"
+      - dependency-name: "@effect/*"
+        versions: ["*"]
     groups:
       # Families that share a lockfile subtree and release together. One PR
       # per family instead of one conflicting PR per package. `@babel/*` has
@@ -55,6 +61,11 @@ updates:
       # and splits the module graph, #833), and effect/@effect/* peer-pin by
       # exact beta version (an opentelemetry-only bump leaves unsatisfiable
       # peers, #832). Ungrouped, each package got its own broken PR.
+      #
+      # effect-stack is PAUSED below via `ignore` (#845): 4.0.0-beta.65 → 4.2.1
+      # is a breaking migration (TaggedErrorClass/Config.boolean/unstable
+      # httpapi removals — #841 failed typecheck with 52 errors), not a
+      # semver-minor bump. Remove the ignore entries in the #845 migration PR.
       opentui:
         patterns:
           - "@opentui/*"
