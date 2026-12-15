@@ -129,10 +129,12 @@ await $`bun prettier --write src/v2/gen/client/types.gen.ts`
 // pre-migration contract consumers import (`Prompt`, `SessionMessageAssistant`, …).
 // Rename the generated declarations and references back to the plain names so
 // the SDK surface (and this script's tsc gate) stays stable across regens.
-// Two names are excluded: `NotFoundErrorEncoded` collides with the plain
-// `NotFoundError` the generator also emits (identical body — kept as-is and
-// aliased in `src/v2/client.ts`), and the same holds for the
-// `VcsApplyError` union alias below. Also restore the `config` body-param key
+// One name is excluded: `NotFoundErrorEncoded` is kept as-is because the
+// generator also emits a plain `NotFoundError` with an identical body
+// (renaming would collide, and both names are exported from the generated
+// types; `src/v2/client.ts` re-exports them via `export *`). The
+// `VcsApplyError` union alias below is deduped separately for the same
+// collision reason. Also restore the `config` body-param key
 // that 4.2.1's duplicate-component numbering renamed to `config1` (callers
 // pass `{ config }`).
 {

@@ -214,6 +214,8 @@ function translateFilter(out: z.ZodTypeAny, filter: SchemaAST.Filter<unknown>): 
       return call(out, "startsWith", payload.startsWith)
     case "isEndingWith":
       return call(out, "endsWith", payload.endsWith)
+    case "isIncluding":
+      return call(out, "includes", payload.includes)
     case "isUUID":
       return call(out, "uuid")
     case "isULID":

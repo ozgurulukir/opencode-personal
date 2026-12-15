@@ -115,7 +115,15 @@ export const make = Effect.gen(function* () {
       }
       return out
     }
-    return opts.extendEnv ? { ...globalThis.process.env, ...convert(opts.env) } : convert(opts.env)
+    if (!opts.extendEnv) return convert(opts.env)
+    // `undefined` unsets the variable (Effect contract): spread first, then
+    // delete the undefined keys so they don't inherit the parent value.
+    const merged: Record<string, string | undefined> = { ...globalThis.process.env }
+    for (const [key, value] of Object.entries(opts.env ?? {})) {
+      if (Predicate.isUndefined(value)) delete merged[key]
+      else merged[key] = typeof value === "string" ? value : Redacted.value(value)
+    }
+    return merged
   }
 
   const input = (
@@ -446,7 +454,10 @@ export const make = Effect.gen(function* () {
             exitStatus: Effect.map(Deferred.await(signal), ([code, sig]) =>
               Predicate.isNotNull(code)
                 ? ({ _tag: "Exited", code: ExitCode(code) } as const)
-                : ({ _tag: "Signaled", signal: sig as ChildProcess.Signal } as const),
+                // Both-null only via the close-fallback when `exit` never fired;
+                // no real signal occurred, so use a synthetic sentinel that
+                // cannot match a real signal name (keeps `signal` non-null).
+                : ({ _tag: "Signaled", signal: (sig ?? "SIGUNKNOWN") as ChildProcess.Signal } as const),
             ),
             kill: (opts?: ChildProcess.KillOptions) => {
               const sig = opts?.killSignal ?? "SIGTERM"
