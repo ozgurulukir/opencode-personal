@@ -23,7 +23,6 @@ import type {
   AuthSetResponses,
   CommandExecutePayload,
   CommandListResponses,
-  Config1,
   ConfigGetResponses,
   ConfigProvidersResponses,
   ConfigUpdateErrors,
@@ -504,7 +503,7 @@ export class Config extends HeyApiClient {
    */
   public update<ThrowOnError extends boolean = false>(
     parameters?: {
-      config?: Config1
+      config?: import("./types.gen.js").Config
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<GlobalConfigUpdateResponses, GlobalConfigUpdateErrors, ThrowOnError> {
@@ -643,7 +642,7 @@ export class Config2 extends HeyApiClient {
     parameters?: {
       directory?: string
       workspace?: string
-      config?: Config1
+      config?: import("./types.gen.js").Config
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<ConfigUpdateResponses, ConfigUpdateErrors, ThrowOnError> {
