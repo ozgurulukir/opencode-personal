@@ -136,7 +136,7 @@
     "effect": "catalog:",
     "fuzzysort": "catalog:",
     "gitlab-ai-provider": "6.23.1",
-    "glob": "14.0.6",
+    "glob": "14.0.9",
     "google-auth-library": "10.9.1",
     "gray-matter": "4.0.3",
     "ignore": "7.0.10",
