@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test"
 import path from "path"
 import { tool, type ModelMessage } from "ai"
-import { Cause, Effect, Exit, Stream } from "effect"
+import { Cause, Effect, Exit, Layer, Stream } from "effect"
 import z from "zod"
 import { makeRuntime } from "../../src/effect/run-service"
 import { LLM, approvalPatterns } from "../../src/session/llm"
@@ -18,6 +18,8 @@ import { MessageV2 } from "../../src/session/message-v2"
 import { SessionID, MessageID } from "../../src/session/schema"
 import { AppRuntime } from "../../src/effect/app-runtime"
 import * as EffectLogger from "@opencode-ai/core/effect/logger"
+import * as OtelTracer from "@effect/opentelemetry/OtelTracer"
+import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base"
 
 // Test-local port of the removed synchronous `MessageV2.toModelMessages`
 // wrapper: tests drive the Effect variant through a plain runPromise so
@@ -1524,5 +1526,108 @@ describe("session.llm.stream", () => {
         expect(config?.maxOutputTokens).toBe(ProviderTransform.maxOutputTokens(resolved))
       },
     })
+  })
+
+  test("stamps session.id on AI SDK telemetry spans via the injected OtelTracer (beta.107 OtelTracer path)", async () => {
+    const server = state.server
+    if (!server) {
+      throw new Error("Server not initialized")
+    }
+
+    const providerID = "vivgrid"
+    const modelID = "gemini-3.1-pro-preview"
+    const fixture = await loadFixture(providerID, modelID)
+    const model = fixture.model
+
+    const exporter = new InMemorySpanExporter()
+    const tracerProvider = new BasicTracerProvider({
+      spanProcessors: [new SimpleSpanProcessor(exporter)],
+    })
+    const otelTracer = tracerProvider.getTracer("session.llm.telemetry.test")
+
+    const request = waitRequest(
+      "/chat/completions",
+      new Response(createChatStream("Hello"), {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      }),
+    )
+
+    await using tmp = await tmpdir({
+      init: async (dir) => {
+        await Bun.write(
+          path.join(dir, "opencode.json"),
+          JSON.stringify({
+            $schema: "https://opencode.ai/config.json",
+            enabled_providers: [providerID],
+            experimental: { openTelemetry: true },
+            provider: {
+              [providerID]: {
+                options: {
+                  apiKey: "test-key",
+                  baseURL: `${server.url.origin}/v1`,
+                },
+              },
+            },
+          }),
+        )
+      },
+    })
+
+    const sessionID = SessionID.make("session-telemetry-1")
+    const tracerLayer = Layer.succeed(OtelTracer.OtelTracer, otelTracer)
+    const traced = makeRuntime(
+      LLM.Service,
+      Layer.provideMerge(LLM.defaultLayer, tracerLayer),
+    )
+    const tracedDrain = (input: LLM.StreamInput) =>
+      traced.runPromise((svc) => svc.stream(input).pipe(Stream.runDrain))
+
+    try {
+      await WithInstance.provide({
+        directory: tmp.path,
+        fn: async () => {
+          const resolved = await getModel(ProviderID.make(providerID), ModelID.make(model.id))
+          const agent = {
+            name: "test",
+            mode: "primary",
+            options: {},
+            permission: [{ permission: "*", pattern: "*", action: "allow" }],
+            temperature: 0.4,
+            topP: 0.8,
+          } satisfies Agent.Info
+
+          const user = {
+            id: MessageID.make("msg_user-telemetry-1"),
+            sessionID,
+            role: "user",
+            time: { created: Date.now() },
+            agent: agent.name,
+            model: { providerID: ProviderID.make(providerID), modelID: resolved.id, variant: "high" },
+          } satisfies MessageV2.User
+
+          await tracedDrain({
+            user,
+            sessionID,
+            model: resolved,
+            agent,
+            system: { prefix: "", suffix: "You are a helpful assistant." },
+            messages: [{ role: "user", content: "Hello" }],
+            tools: {},
+          })
+
+          await request
+        },
+      })
+
+      await tracerProvider.forceFlush()
+      const spans = exporter.getFinishedSpans()
+      expect(spans.length).toBeGreaterThan(0)
+      const sessionSpan = spans.find((span) => span.name === "ai.generateText" || span.name.startsWith("ai."))
+      expect(sessionSpan).toBeDefined()
+      expect(spans.some((span) => span.attributes["session.id"] === sessionID)).toBe(true)
+    } finally {
+      await tracerProvider.shutdown().catch(() => {})
+    }
   })
 })

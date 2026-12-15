@@ -24,8 +24,8 @@
       "github"
     ],
     "catalog": {
-      "@effect/opentelemetry": "4.0.0-beta.65",
-      "@effect/platform-node": "4.0.0-beta.65",
+      "@effect/opentelemetry": "4.0.0-beta.107",
+      "@effect/platform-node": "4.0.0-beta.107",
       "@types/bun": "1.4.5",
       "@types/cross-spawn": "6.0.6",
       "@octokit/rest": "22.0.1",
@@ -48,7 +48,7 @@
       "dompurify": "3.4.17",
       "drizzle-kit": "1.0.0-beta.19-d95b7a4",
       "drizzle-orm": "1.0.0-beta.19-d95b7a4",
-      "effect": "4.0.0-beta.65",
+      "effect": "4.0.0-beta.107",
       "ai": "6.0.344",
       "cross-spawn": "7.0.6",
       "hono": "4.13.23",
@@ -119,7 +119,6 @@
     "web-tree-sitter"
   ],
   "overrides": {
-    "@effect/platform-node-shared": "4.0.0-beta.107",
     "@types/bun": "catalog:",
     "@types/node": "catalog:"
   },

@@ -35,8 +35,8 @@ export function attach<A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A
   if (instance && workspace !== undefined) return attachWith(effect, { instance, workspace })
   const fiber = Fiber.getCurrent()
   return attachWith(effect, {
-    instance: instance ?? (fiber ? Context.getReferenceUnsafe(fiber.context, InstanceRef) : undefined),
-    workspace: workspace ?? (fiber ? Context.getReferenceUnsafe(fiber.context, WorkspaceRef) : undefined),
+    instance: instance ?? (fiber ? Context.get(fiber.context, InstanceRef) : undefined),
+    workspace: workspace ?? (fiber ? Context.get(fiber.context, WorkspaceRef) : undefined),
   })
 }
 

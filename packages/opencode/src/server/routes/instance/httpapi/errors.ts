@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 
-export class ApiNotFoundError extends Schema.ErrorClass<ApiNotFoundError>("NotFoundError")(
+export class ApiNotFoundError extends Schema.Error<ApiNotFoundError>("NotFoundError")(
   {
     name: Schema.Literal("NotFoundError"),
     data: Schema.Struct({
@@ -22,7 +22,7 @@ export function notFound(message: string) {
 // shape (that shape is only produced by schema-validation failures via the
 // schema-error middleware). Declare this class so handlers can fail with a 400
 // whose body matches the declared contract.
-export class ApiBadRequestError extends Schema.ErrorClass<ApiBadRequestError>("BadRequest")(
+export class ApiBadRequestError extends Schema.Error<ApiBadRequestError>("BadRequest")(
   {
     name: Schema.Literal("BadRequest"),
     data: Schema.Struct({
@@ -39,7 +39,7 @@ export function badRequest(message: string) {
   })
 }
 
-export class ApiUnauthorizedError extends Schema.ErrorClass<ApiUnauthorizedError>("Unauthorized")(
+export class ApiUnauthorizedError extends Schema.Error<ApiUnauthorizedError>("Unauthorized")(
   {
     name: Schema.Literal("Unauthorized"),
     data: Schema.Struct({

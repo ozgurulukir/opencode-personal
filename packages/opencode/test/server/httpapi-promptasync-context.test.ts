@@ -2,16 +2,15 @@
 // Effect.forkIn loses the request's InstanceRef/WorkspaceRef. It does not —
 // forkIn preserves Context.Reference values via standard fiber inheritance.
 //
-// The companion claim that the streaming prompt handler "captures and
-// provides" those services is true and load-bearing: Stream.fromEffect's
-// body runs detached from the request fiber's context, so the explicit
-// Effect.provideService calls there are required, not defensive duplication.
+// The companion claim that the prompt handler "captures and provides"
+// those services is true and load-bearing: the prompt work runs detached
+// from the request fiber (its own runtime), so only the explicit
+// Effect.provideService calls carry the context across.
 
 import { NodeHttpServer, NodeServices } from "@effect/platform-node"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { describe, expect } from "bun:test"
 import { Deferred, Effect, Layer, Scope } from "effect"
-import * as Stream from "effect/Stream"
 import { HttpClient, HttpRouter, HttpServerResponse } from "effect/unstable/http"
 import * as Socket from "effect/unstable/socket/Socket"
 import { mkdir } from "node:fs/promises"
@@ -127,55 +126,64 @@ describe("HttpApi handler context inheritance", () => {
     }),
   )
 
-  // Mirrors handlers/session.ts:255 prompt — the streaming handler reads
-  // InstanceRef/WorkspaceRef in the request fiber and re-provides them to
-  // the Stream.fromEffect body. This test locks in why the explicit
-  // provides are required: without them the stream body sees undefined.
-  it.live("Stream.fromEffect body needs explicit provides — inheritance does not carry through", () =>
+  // Mirrors handlers/session.ts prompt: the handler reads InstanceRef/
+  // WorkspaceRef in the request fiber and re-provides them to the prompt
+  // Effect it runs — the work itself executes detached from the request
+  // fiber (promptSvc.loop), so the provides are what carry the instance
+  // context across. This test locks in that a detached runtime run does not
+  // inherit the request context, and that the explicit provides restore it.
+  // (The original Stream.fromEffect mirror is gone: prod streams a
+  // precomputed Stream.make body, and β107 no longer runs Stream.fromEffect
+  // bodies under HttpServerResponse.stream at all.)
+  it.live("prompt Effect needs explicit provides — detached runs do not inherit request context", () =>
     Effect.gen(function* () {
       const { dir, workspace } = yield* setupWorkspace("local-stream")
       const withoutCapture = yield* Deferred.make<Capture>()
       const withCapture = yield* Deferred.make<Capture>()
 
-      yield* HttpRouter.add(
-        "POST",
-        "/stream-probe-without",
+      const captureWork = (target: Deferred.Deferred<Capture>) =>
         Effect.gen(function* () {
-          return HttpServerResponse.stream(
-            Stream.fromEffect(
-              Effect.gen(function* () {
-                yield* Deferred.succeed(withoutCapture, yield* captureInstance)
-                return ""
-              }),
-            ).pipe(Stream.encodeText),
-            { contentType: "application/json" },
+          // A detached fiber without the provides fails the InstanceRef /
+          // WorkspaceRef lookup; swallow the defect and record "no context"
+          // so the assertion below can tell the two variants apart.
+          const captured = yield* captureInstance.pipe(
+            Effect.catchCause(() => Effect.succeed({} satisfies Capture)),
           )
-        }),
-      ).pipe(Layer.provide(instanceContextTestLayer), HttpRouter.serve, Layer.build)
+          yield* Deferred.succeed(target, captured)
+        })
+
+      // Run the work on a fresh runtime, the way the prompt loop does —
+      // no request fiber context rides along.
+      const runDetached = (work: Effect.Effect<void>) =>
+        Effect.promise(() => Effect.runPromise(work).then(() => undefined, () => undefined))
 
       yield* HttpRouter.add(
         "POST",
-        "/stream-probe-with",
-        Effect.gen(function* () {
-          const instance = yield* InstanceRef
-          const workspaceID = yield* WorkspaceRef
-          return HttpServerResponse.stream(
-            Stream.fromEffect(
-              Effect.gen(function* () {
-                yield* Deferred.succeed(withCapture, yield* captureInstance)
-                return ""
-              }).pipe(Effect.provideService(InstanceRef, instance), Effect.provideService(WorkspaceRef, workspaceID)),
-            ).pipe(Stream.encodeText),
-            { contentType: "application/json" },
-          )
-        }),
+        "/stream-probe",
+        (request) =>
+          Effect.gen(function* () {
+            const provided = new URL(request.url, "http://localhost").searchParams.get("provided") === "1"
+            if (!provided) {
+              yield* runDetached(captureWork(withoutCapture))
+            } else {
+              const instance = yield* InstanceRef
+              const workspaceID = yield* WorkspaceRef
+              yield* runDetached(
+                captureWork(withCapture).pipe(
+                  Effect.provideService(InstanceRef, instance),
+                  Effect.provideService(WorkspaceRef, workspaceID),
+                ),
+              )
+            }
+            return HttpServerResponse.empty({ status: 204 })
+          }),
       ).pipe(Layer.provide(instanceContextTestLayer), HttpRouter.serve, Layer.build)
 
       const queryString = `directory=${encodeURIComponent(dir)}&workspace=${encodeURIComponent(workspace.id)}`
-      const responseWithout = yield* HttpClient.post(`/stream-probe-without?${queryString}`)
-      yield* responseWithout.text
-      const responseWith = yield* HttpClient.post(`/stream-probe-with?${queryString}`)
-      yield* responseWith.text
+      const withoutResponse = yield* HttpClient.post(`/stream-probe?${queryString}`)
+      expect(withoutResponse.status).toBe(204)
+      const withResponse = yield* HttpClient.post(`/stream-probe?${queryString}&provided=1`)
+      expect(withResponse.status).toBe(204)
 
       const without = yield* Deferred.await(withoutCapture).pipe(Effect.timeout("2 seconds"))
       expect(without.directory).toBeUndefined()
@@ -187,3 +195,8 @@ describe("HttpApi handler context inheritance", () => {
     }),
   )
 })
+
+
+
+
+

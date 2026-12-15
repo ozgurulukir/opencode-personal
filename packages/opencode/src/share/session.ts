@@ -13,7 +13,7 @@ export interface Interface {
 }
 
 /** Typed share failure for a missing account token; the handler maps it to 401. */
-export class ShareAccountError extends Schema.TaggedErrorClass<ShareAccountError>()("SessionShare.AccountError", {
+export class ShareAccountError extends Schema.TaggedError<ShareAccountError>()("SessionShare.AccountError", {
   message: Schema.String,
 }) {}
 

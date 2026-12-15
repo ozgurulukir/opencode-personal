@@ -165,50 +165,57 @@ function applyChecks(out: z.ZodTypeAny, checks: SchemaAST.Checks, ast: SchemaAST
 }
 
 // Translate a well-known Effect Schema filter into a native Zod method call on
-// `out`. Dispatch is keyed on `filter.annotations.meta._tag`, which every
-// built-in check factory (isInt, isGreaterThan, isPattern, …) attaches at
-// construction time. Returns `undefined` for unrecognised filters so the
+// `out`. Dispatch is keyed on `filter.annotations.representation.id`, which
+// every built-in check factory (isInt, isGreaterThan, isPattern, …) attaches
+// at construction time; the numeric/string payload rides on
+// `representation.payload` (isPattern serialises its RegExp as
+// `{ source, flags }`). Returns `undefined` for unrecognised filters so the
 // caller can fall back to the generic .superRefine path.
+type FilterRepresentation = { readonly id?: unknown; readonly payload?: Record<string, unknown> | null }
+
 function translateFilter(out: z.ZodTypeAny, filter: SchemaAST.Filter<unknown>): z.ZodTypeAny | undefined {
-  const meta = (filter.annotations as { meta?: Record<string, unknown> } | undefined)?.meta
-  if (!meta || typeof meta._tag !== "string") return undefined
-  switch (meta._tag) {
+  const representation = (
+    filter.annotations as { representation?: FilterRepresentation } | undefined
+  )?.representation
+  if (!representation || typeof representation.id !== "string") return undefined
+  const payload = representation.payload ?? {}
+  switch (representation.id.slice("effect/schema/".length)) {
     case "isInt":
       return call(out, "int")
     case "isFinite":
       return call(out, "finite")
     case "isGreaterThan":
-      return call(out, "gt", meta.exclusiveMinimum)
+      return call(out, "gt", payload.exclusiveMinimum)
     case "isGreaterThanOrEqualTo":
-      return call(out, "gte", meta.minimum)
+      return call(out, "gte", payload.minimum)
     case "isLessThan":
-      return call(out, "lt", meta.exclusiveMaximum)
+      return call(out, "lt", payload.exclusiveMaximum)
     case "isLessThanOrEqualTo":
-      return call(out, "lte", meta.maximum)
+      return call(out, "lte", payload.maximum)
     case "isBetween": {
-      const lo = meta.exclusiveMinimum ? call(out, "gt", meta.minimum) : call(out, "gte", meta.minimum)
+      const lo = payload.exclusiveMinimum ? call(out, "gt", payload.minimum) : call(out, "gte", payload.minimum)
       if (!lo) return undefined
-      return meta.exclusiveMaximum ? call(lo, "lt", meta.maximum) : call(lo, "lte", meta.maximum)
+      return payload.exclusiveMaximum ? call(lo, "lt", payload.maximum) : call(lo, "lte", payload.maximum)
     }
     case "isMultipleOf":
-      return call(out, "multipleOf", meta.divisor)
+      return call(out, "multipleOf", payload.divisor)
     case "isMinLength":
-      return call(out, "min", meta.minLength)
+      return call(out, "min", payload.minLength)
     case "isMaxLength":
-      return call(out, "max", meta.maxLength)
+      return call(out, "max", payload.maxLength)
     case "isLengthBetween": {
-      const lo = call(out, "min", meta.minimum)
+      const lo = call(out, "min", payload.minimum)
       if (!lo) return undefined
-      return call(lo, "max", meta.maximum)
+      return call(lo, "max", payload.maximum)
     }
     case "isPattern":
-      return call(out, "regex", meta.regExp)
+      return call(out, "regex", new RegExp(String(payload.source), String(payload.flags ?? "")))
     case "isStartsWith":
-      return call(out, "startsWith", meta.startsWith)
+      return call(out, "startsWith", payload.startsWith)
     case "isEndsWith":
-      return call(out, "endsWith", meta.endsWith)
+      return call(out, "endsWith", payload.endsWith)
     case "isIncludes":
-      return call(out, "includes", meta.includes)
+      return call(out, "includes", payload.includes)
     case "isUUID":
       return call(out, "uuid")
     case "isULID":

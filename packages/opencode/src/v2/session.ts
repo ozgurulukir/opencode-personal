@@ -81,7 +81,7 @@ export class Info extends Schema.Class<Info>("Session.Info")({
   // session_diff storage and is assembled by V1 separately.
 }) {}
 
-export class NotFoundError extends Schema.TaggedErrorClass<NotFoundError>()(
+export class NotFoundError extends Schema.TaggedError<NotFoundError>()(
   "Session.NotFoundError",
   {
     sessionID: SessionID,

@@ -118,9 +118,7 @@ describe("cross-spawn spawner", () => {
     fx.effect(
       "fails for invalid cwd",
       Effect.gen(function* () {
-        const exit = yield* Effect.exit(
-          ChildProcess.make("echo", ["test"], { cwd: "/nonexistent/directory/path" }).asEffect(),
-        )
+        const exit = yield* Effect.exit(ChildProcess.make("echo", ["test"], { cwd: "/nonexistent/directory/path" }))
         expect(Exit.isFailure(exit)).toBe(true)
       }),
     )
