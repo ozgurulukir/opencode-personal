@@ -270,15 +270,16 @@ async function buildTreeSitterWorkerBundle(): Promise<string> {
   console.log("Bundling tree-sitter worker...")
   let workerSrc = await Bun.file(parserWorker).text()
   const wasmImportSpecs = [
-    "web-tree-sitter/web-tree-sitter.wasm", // current (see patches/@opentui%2Fcore@0.2.16.patch)
-    "web-tree-sitter/tree-sitter.wasm", // pre-0.26.11 filename, kept as fallback
+    "web-tree-sitter/web-tree-sitter.wasm", // >= 0.26.11 filename
+    "web-tree-sitter/tree-sitter.wasm", // pre-0.26.11 filename (pinned 0.25.10)
   ]
-  const dynLine = wasmImportSpecs
-    .map(
-      (spec) =>
-        `let treeWasm = await resolveBundledFilePath(() => import("${spec}", { with: { type: "wasm" } }), () => import.meta.resolve("${spec}"), import.meta.url);`,
-    )
-    .find((line) => workerSrc.includes(line))
+  const dynLines = wasmImportSpecs.flatMap((spec) => [
+    // @opentui/core >= 0.6 shape (resolveAssetPath + treeSitterWasmPath override)
+    `let treeWasm = treeSitterWasmPath ?? resolveAssetPath("${spec}", () => new URL(import.meta.resolve("${spec}")));`,
+    // @opentui/core < 0.6 shape (resolveBundledFilePath + dynamic wasm import)
+    `let treeWasm = await resolveBundledFilePath(() => import("${spec}", { with: { type: "wasm" } }), () => import.meta.resolve("${spec}"), import.meta.url);`,
+  ])
+  const dynLine = dynLines.find((line) => workerSrc.includes(line))
   if (!dynLine) {
     throw new Error(
       "Cannot patch parser.worker.js: expected WASM asset loading code not found. " +
@@ -288,9 +289,13 @@ async function buildTreeSitterWorkerBundle(): Promise<string> {
   // Resolve the wasm next to the web-tree-sitter JS the bundler will inline,
   // so the pair always matches regardless of root/nested hoisting.
   const wtsDir = path.dirname(Bun.resolveSync("web-tree-sitter", path.dirname(parserWorker)))
-  const wasmBase64 = Buffer.from(await Bun.file(path.join(wtsDir, "web-tree-sitter.wasm")).arrayBuffer()).toString(
-    "base64",
-  )
+  const wasmNames = ["web-tree-sitter.wasm", "tree-sitter.wasm"]
+  const wasmName = wasmNames.find((name) => fs.existsSync(path.join(wtsDir, name)))
+  if (!wasmName)
+    throw new Error(
+      `Cannot find web-tree-sitter wasm in ${wtsDir}: expected one of ${wasmNames.join(", ")}. To fix, check the pinned web-tree-sitter version.`,
+    )
+  const wasmBase64 = Buffer.from(await Bun.file(path.join(wtsDir, wasmName)).arrayBuffer()).toString("base64")
   const apply = (from: string, to: string) => {
     if (!workerSrc.includes(from)) {
       throw new Error(`Cannot patch parser.worker.js: expected block not found: ${from.slice(0, 80)}...`)
@@ -298,6 +303,20 @@ async function buildTreeSitterWorkerBundle(): Promise<string> {
     workerSrc = workerSrc.replace(from, to)
   }
   apply(dynLine, `let treeWasmBytes = Uint8Array.from(atob("${wasmBase64}"), (c) => c.charCodeAt(0));`)
+  // @opentui/core >= 0.6 threads an optional treeSitterWasmPath override through
+  // initialize(); the inlined bytes make it dead, and the bundled-output check
+  // below asserts no dangling reference survives.
+  for (const [from, to] of [
+    ["initialize({ dataPath, treeSitterWasmPath })", "initialize({ dataPath })"],
+    [
+      "worker.initialize({ dataPath: message.dataPath, treeSitterWasmPath: message.treeSitterWasmPath })",
+      "worker.initialize({ dataPath: message.dataPath })",
+    ],
+  ] as const) {
+    if (workerSrc.includes(from)) {
+      workerSrc = workerSrc.replace(from, to)
+    }
+  }
   apply(
     `await Parser.init({
         locateFile() {

@@ -90,7 +90,7 @@ They have the same name and same two-press pattern, but different substrates, di
 
 ## Unified TUI Spinner component
 
-The `Spinner` component (`component/spinner.tsx`) wraps the native `<spinner>` element with an `animations_enabled` KV check and a `⋯` fallback. It supports variants (`"dots"`, `"knight-rider"`, `"blocks"`) with centralized configurations in `ui/spinner-config.ts`. All TUI callers (prompt, footer, dialogs) use `<Spinner>` rather than native `<spinner>` elements to ensure consistent fallback behavior and animation toggling.
+The `Spinner` component (`component/spinner.tsx`) wraps the vendored `<spinner>` element (`component/spinner-renderable.ts`, registered via `@opentui/solid` `extend`) with an `animations_enabled` KV check and a `⋯` fallback. It supports variants (`"dots"`, `"knight-rider"`, `"blocks"`) with centralized configurations in `ui/spinner-config.ts`. All TUI callers (prompt, footer, dialogs) use `<Spinner>` rather than raw `<spinner>` elements to ensure consistent fallback behavior and animation toggling.
 
 ## `createFrames` layout vs color generation
 

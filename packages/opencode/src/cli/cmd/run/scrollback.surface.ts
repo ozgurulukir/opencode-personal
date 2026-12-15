@@ -55,15 +55,18 @@ function commitMarkdownBlocks(input: {
     return false
   }
 
-  const first = input.renderable._blockStates[input.startBlock]
-  const last = input.renderable._blockStates[input.endBlockExclusive - 1]
+  // One child per top-level block, in order.
+  const blocks = input.renderable.getChildren()
+  const first = blocks[input.startBlock]
+  const last = blocks[input.endBlockExclusive - 1]
   if (!first || !last) {
     return false
   }
 
-  const next = input.renderable._blockStates[input.endBlockExclusive]
-  const start = first.renderable.y
-  const end = next ? next.renderable.y : last.renderable.y + last.renderable.height
+  // A block goes out with the gap above it; the gap below waits for the next block, which may never show one.
+  const previous = blocks[input.startBlock - 1]
+  const start = previous ? previous.y + previous.height : first.y
+  const end = last.y + last.height
 
   input.beforeCommit?.()
   input.surface.commitRows(start, end, {
@@ -145,7 +148,7 @@ export class RunScrollbackStream {
               id,
               content: "",
               filetype: body.filetype,
-              syntaxStyle: entrySyntax(commit, this.theme),
+              syntaxStyle: entrySyntax(commit, this.theme, surface.renderContext.nativeScene),
               width: "100%",
               wrapMode: "word",
               drawUnstyledText: false,
@@ -156,10 +159,9 @@ export class RunScrollbackStream {
           : new MarkdownRenderable(surface.renderContext, {
               id,
               content: "",
-              syntaxStyle: entrySyntax(commit, this.theme),
+              syntaxStyle: entrySyntax(commit, this.theme, surface.renderContext.nativeScene),
               width: "100%",
               streaming: true,
-              internalBlockMode: "top-level",
               tableOptions: { widthMode: "content" },
               fg: entryColor(commit, this.theme),
               treeSitterClient: this.treeSitterClient,
@@ -282,7 +284,10 @@ export class RunScrollbackStream {
     await active.surface.settle()
     active.lastSettledContent = active.content
 
-    const targetBlockCount = done ? renderable._blockStates.length : renderable._stableBlockCount
+    const blockCount = renderable.getChildren().length
+    // A committed block goes out once a block follows it, so its line ending is known; the last one waits for the
+    // caller's line ending at completion.
+    const targetBlockCount = done ? blockCount : Math.min(renderable.committedBlockCount, blockCount - 1)
     if (targetBlockCount <= active.committedBlocks) {
       return false
     }
@@ -293,7 +298,8 @@ export class RunScrollbackStream {
         renderable,
         startBlock: active.committedBlocks,
         endBlockExclusive: targetBlockCount,
-        trailingNewline: done && targetBlockCount === renderable._blockStates.length ? trailingNewline : false,
+        // Blocks followed by another end their rows; the gap above the next block goes out with that block.
+        trailingNewline: done ? trailingNewline : true,
         beforeCommit: () => this.flushPendingSpacer(active),
       })
     ) {
@@ -304,7 +310,7 @@ export class RunScrollbackStream {
 
     // Last-resort flush: when the stream is done but the final markdown block
     // is still unstable (incomplete fence, trailing whitespace-only block, or
-    // a `_blockStates` entry that settle() did not populate), commitMarkdownBlocks
+    // a block child that settle() did not populate), commitMarkdownBlocks
     // returns false and finishActive() would destroy the surface -- losing the
     // accumulated content from scrollback even though it was persisted to the
     // DB (hence "text appears after restart but is missing during streaming").
@@ -318,18 +324,23 @@ export class RunScrollbackStream {
       })
       this.flushPendingSpacer(active)
       active.surface.commitRows(0, active.surface.height, { trailingNewline })
-      active.committedBlocks = renderable._blockStates.length
+      active.committedBlocks = blockCount
       active.committedRows = active.surface.height
       active.rendered = true
       return true
     }
 
     // Streaming fallback: settle parsed new content (contentChanged) but
-    // commitMarkdownBlocks failed because _blockStates entries are not yet
+    // commitMarkdownBlocks failed because block children are not yet
     // populated. Commit the uncommitted surface rows so the user sees
     // incremental progress instead of a blank gap while waiting for blocks
-    // to stabilize. Advance committedBlocks to _stableBlockCount so the
+    // to stabilize. Advance committedBlocks to the main path's target so the
     // next successful commitMarkdownBlocks call doesn't re-commit these rows.
+    // The blockCount-1 clamp matches the main path: committedBlockCount counts
+    // parser-finalised top-level blocks, which can equal blockCount while the
+    // last block is still uncommitted; advancing past it here would make the
+    // L291 guard block the main path (and the done path) permanently. When
+    // blockCount is 0 there is nothing to advance past the row commit below.
     if (!done && contentChanged && active.surface.height > active.committedRows) {
       if (!active.fallbackWarned) {
         Log.Default.warn("scrollback: streaming row-fallback engaged", {
@@ -343,7 +354,7 @@ export class RunScrollbackStream {
       if (targetRows > active.committedRows) {
         active.surface.commitRows(active.committedRows, targetRows, { trailingNewline: false })
         active.committedRows = targetRows
-        active.committedBlocks = renderable._stableBlockCount
+        active.committedBlocks = Math.min(renderable.committedBlockCount, Math.max(blockCount - 1, 0))
         active.rendered = true
         return true
       }

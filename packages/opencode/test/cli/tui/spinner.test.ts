@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test"
 import { createColors, createFrames, deriveInactiveColor, deriveTrailColors } from "../../../src/cli/cmd/tui/ui/spinner"
 import { RGBA } from "@opentui/core"
+import { createTestRenderer } from "@opentui/core/testing"
+import { SpinnerRenderable } from "../../../src/cli/cmd/tui/component/spinner-renderable"
 
 describe("tui spinner ui utilities", () => {
   test("createFrames generates block frames correctly", () => {
@@ -76,5 +78,31 @@ describe("tui spinner-config factories", () => {
 
     const knight = getSpinnerConfig("knight-rider")
     expect(knight.interval).toBe(40)
+  })
+})
+
+// Regression (PR #844 review): the vendored SpinnerRenderable must not throw
+// when interval is non-positive/non-finite — the base animationFps setter
+// throws RangeError for 1000/interval when interval<=0 or NaN, and SpinnerProps
+// exposes interval publicly.
+describe("spinner renderable interval guard", () => {
+  test("constructs and stays inert with interval 0, negative, NaN, Infinity", async () => {
+    const view = await createTestRenderer({ width: 20, height: 5 })
+    try {
+      for (const interval of [0, -10, Number.NaN, Number.POSITIVE_INFINITY]) {
+        const spinner = new SpinnerRenderable(view.renderer, {
+          frames: ["a", "b"],
+          interval,
+        })
+        expect(spinner.animationFps).toBeUndefined()
+        spinner.interval = 80
+        expect(spinner.animationFps).toBe(1000 / 80)
+        spinner.interval = interval
+        expect(spinner.animationFps).toBeUndefined()
+        spinner.destroy()
+      }
+    } finally {
+      view.renderer.destroy()
+    }
   })
 })
