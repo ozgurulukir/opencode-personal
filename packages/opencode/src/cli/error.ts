@@ -27,7 +27,7 @@ export function FormatError(input: unknown) {
     return `MCP server "${(input as ErrorLike).data?.name}" failed. Note, opencode does not support MCP authentication yet.`
   }
 
-  // AccountServiceError, AccountTransportError: TaggedErrorClass
+  // AccountServiceError, AccountTransportError: TaggedError
   if (isTaggedError(input, "AccountServiceError") || isTaggedError(input, "AccountTransportError")) {
     return (input as ErrorLike).message ?? ""
   }
