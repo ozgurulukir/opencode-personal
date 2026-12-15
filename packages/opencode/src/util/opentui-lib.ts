@@ -35,8 +35,8 @@ function findBundledLib(): string | undefined {
  *
  * When real copies of these libraries are shipped next to the binary, point
  * OpenTUI at the native library before the renderer is created, and register
- * the <spinner> component explicitly because the side-effect-only import from
- * "opentui-spinner/solid" can be dropped by the bundler.
+ * the <spinner> component explicitly because the side-effect-only import of
+ * the vendored spinner renderable can be dropped by the bundler.
  */
 function isBunRuntime(): boolean {
   const name = path.basename(process.execPath).toLowerCase()
@@ -65,15 +65,15 @@ export async function setupOpenTUILib(): Promise<void> {
     }
   }
 
-  // opentui-spinner's peer dependencies resolve to an older @opentui version.
-  // Its side-effect-only import can also be dropped by the bundler. Register
-  // the <spinner> element explicitly against the same @opentui/solid instance
-  // the app uses. Only do this when the native lib is present (compiled binary)
-  // or when running under Bun directly (dev); skip during the pre-copy smoke
-  // test that runs the binary before libopentui.* has been copied next to it.
+  // The vendored spinner renderable registers itself on import, but that
+  // side-effect import can be dropped by the bundler. Register the <spinner>
+  // element explicitly against the same @opentui/solid instance the app uses.
+  // Only do this when the native lib is present (compiled binary) or when
+  // running under Bun directly (dev); skip during the pre-copy smoke test
+  // that runs the binary before libopentui.* has been copied next to it.
   if (bundledPath || runningUnderBun) {
     const { extend } = await import("@opentui/solid")
-    const { SpinnerRenderable } = await import("opentui-spinner")
-    extend({ spinner: SpinnerRenderable as any })
+    const { SpinnerRenderable } = await import("../cli/cmd/tui/component/spinner-renderable")
+    extend({ spinner: SpinnerRenderable })
   }
 }

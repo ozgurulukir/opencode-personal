@@ -45,11 +45,14 @@ function render(commits: ClaimedCommit[]) {
   return commits.map(renderCommit).join("")
 }
 
-function renderRows(commit: ClaimedCommit, width = 80) {
+function renderRows(commit: ClaimedCommit) {
+  // 0.9 snapshots merge inter-block gap rows into the following row's text as a
+  // leading newline, so fixed-width byte slicing misaligns. Decode whole and
+  // split on the snapshot's own line breaks instead.
   const raw = decoder.decode(commit.snapshot.getRealCharBytes(true))
-  return Array.from({ length: commit.snapshot.height }, (_, index) =>
-    raw.slice(index * width, (index + 1) * width).trimEnd(),
-  )
+  const lines = raw.split("\n").map((line) => line.trimEnd())
+  if (lines.at(-1) === "") lines.pop()
+  return lines
 }
 
 function destroy(commits: ClaimedCommit[]) {
@@ -844,7 +847,7 @@ test("flushes incomplete code fence content on complete even when the final bloc
 
   try {
     // Stream an incomplete code fence (no closing ```), then finalize.
-    // Regression: when MarkdownRenderable's final _blockStates entry is still
+    // Regression: when MarkdownRenderable's final block child is still
     // unstable after settle(), commitMarkdownBlocks returned false and
     // finishActive destroyed the surface -- content was lost from scrollback
     // but persisted in DB (visible after restart).
@@ -905,6 +908,33 @@ test("renders promoted task markdown without a leading blank row", async () => {
       expect(output.startsWith("\n")).toBe(false)
       expect(output).toContain("Summary:")
       expect(output).toContain("Local interactive mode")
+    } finally {
+      destroy(commits)
+    }
+  } finally {
+    out.scrollback.destroy()
+  }
+})
+
+test("emits the final block exactly once when streaming ends in blank lines", async () => {
+  const out = await setup()
+
+  try {
+    // Regression (PR #844 review): trailing blank lines finalise every
+    // top-level block (committedBlockCount === blockCount) while commitMarkdownBlocks
+    // can still fail mid-stream, engaging the row fallback. The fallback must
+    // clamp committedBlocks the same way the main path does (blockCount - 1);
+    // advancing to committedBlockCount permanently skipped the final block at
+    // completion.
+    await out.scrollback.append(assistant("First paragraph.\n\nSecond paragraph.\n\n\n"))
+    await out.scrollback.complete()
+
+    const commits = claim(out.renderer)
+    try {
+      const output = render(commits)
+      expect(output).toContain("First paragraph.")
+      expect(output).toContain("Second paragraph.")
+      expect(output.split("Second paragraph.").length - 1).toBe(1)
     } finally {
       destroy(commits)
     }

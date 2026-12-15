@@ -186,7 +186,7 @@ This symptom means the DB path has full content but the TUI streaming path lost 
 
 ## `MarkdownRenderable` settle/commit quirks (`@opentui/core`)
 
-`MarkdownRenderable._blockStates` / `_stableBlockCount` / `settle()` are external `@opentui/core` APIs (not indexed by codebase-memory-mcp). `settle()` resolving does NOT guarantee all `_blockStates` entries are populated — `commitMarkdownBlocks` can return false on the final block (incomplete code fence, whitespace-only trailing block). `flushActive` has a force-commit fallback (`done && surface.height > committedRows`) to prevent content loss before `finishActive` destroys the surface.
+`MarkdownRenderable.getChildren()` / `committedBlockCount` / `settle()` are external `@opentui/core` APIs (not indexed by codebase-memory-mcp). One child per top-level block, in order. `settle()` resolving does NOT guarantee all block children are populated — `commitMarkdownBlocks` can return false on the final block (incomplete code fence, whitespace-only trailing block). `flushActive` has a force-commit fallback (`done && surface.height > committedRows`) to prevent content loss before `finishActive` destroys the surface.
 
 ## `settle()` throttle and content-change skip
 
@@ -194,7 +194,7 @@ This symptom means the DB path has full content but the TUI streaming path lost 
 
 1. **Throttle** (`SETTLE_THROTTLE_MS = 16`): `writeStreaming` skips `flushActive` when less than 16ms since last settle. Text bodies are exempt (they use `render()`, not `settle()`).
 2. **Content-change check**: `flushActive` skips settle when `active.content === active.lastSettledContent` (redundant re-parse). `lastSettledContent` is updated after each settle and reset in `createEntry`.
-3. **Streaming fallback**: When `commitMarkdownBlocks` returns false during streaming (`!done`), uncommitted surface rows are committed at row-level (`commitRows`) with `committedBlocks = _stableBlockCount` to prevent double-commit on next call.
+3. **Streaming fallback**: When `commitMarkdownBlocks` returns false during streaming (`!done`), uncommitted surface rows are committed at row-level (`commitRows`) with `committedBlocks = committedBlockCount` to prevent double-commit on next call.
 
 `finishActive` always calls `flushActive(true, ...)` — throttle and content-check are bypassed when `done=true`.
 
