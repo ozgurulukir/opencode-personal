@@ -23,7 +23,7 @@ import type {
   AuthSetResponses,
   CommandExecutePayload,
   CommandListResponses,
-  Config as Config3,
+  Config1,
   ConfigGetResponses,
   ConfigProvidersResponses,
   ConfigUpdateErrors,
@@ -102,8 +102,8 @@ import type {
   ProjectListResponses,
   ProjectUpdateErrors,
   ProjectUpdateResponses,
-  Prompt,
   PromptAppendPayload,
+  PromptEncoded,
   ProviderAuthResponses,
   ProviderListResponses,
   ProviderOauthAuthorizeErrors,
@@ -504,11 +504,11 @@ export class Config extends HeyApiClient {
    */
   public update<ThrowOnError extends boolean = false>(
     parameters?: {
-      config?: Config3
+      config1?: Config1
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<GlobalConfigUpdateResponses, GlobalConfigUpdateErrors, ThrowOnError> {
-    const params = buildClientParams([parameters], [{ args: [{ key: "config", map: "body" }] }])
+    const params = buildClientParams([parameters], [{ args: [{ key: "config1", map: "body" }] }])
     return (options?.client ?? this.client).patch<GlobalConfigUpdateResponses, GlobalConfigUpdateErrors, ThrowOnError>({
       url: "/global/config",
       ...options,
@@ -643,7 +643,7 @@ export class Config2 extends HeyApiClient {
     parameters?: {
       directory?: string
       workspace?: string
-      config?: Config3
+      config1?: Config1
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<ConfigUpdateResponses, ConfigUpdateErrors, ThrowOnError> {
@@ -654,7 +654,7 @@ export class Config2 extends HeyApiClient {
           args: [
             { in: "query", key: "directory" },
             { in: "query", key: "workspace" },
-            { key: "config", map: "body" },
+            { key: "config1", map: "body" },
           ],
         },
       ],
@@ -4433,7 +4433,7 @@ export class Session3 extends HeyApiClient {
       sessionID: string
       directory?: string
       workspace?: string
-      prompt: Prompt
+      prompt: PromptEncoded
       delivery?: SessionDelivery
       agent?: string
       model?: {
