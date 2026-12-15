@@ -5,139 +5,133 @@ export type ClientOptions = {
 }
 
 export type Event =
-  | EventTuiPromptAppend1
-  | EventTuiCommandExecute1
-  | EventTuiToastShow1
-  | EventTuiSessionSelect1
-  | EventServerConnected1
-  | EventGlobalDisposed1
-  | EventServerInstanceDisposed1
-  | EventFileEdited1
-  | EventFileWatcherUpdated1
-  | EventLspClientDiagnostics1
-  | EventLspUpdated1
-  | EventMessagePartDelta1
-  | EventPermissionAsked1
-  | EventPermissionReplied1
-  | EventSessionDiff1
-  | EventSessionError1
-  | EventSkillLoaded1
-  | EventSkillUnloaded1
-  | EventSkillWarning1
-  | EventQuestionAsked1
-  | EventQuestionReplied1
-  | EventQuestionRejected1
-  | EventTodoUpdated1
-  | EventSessionStatus1
-  | EventSessionIdle1
-  | EventSessionCompacted1
-  | EventMcpToolsChanged1
-  | EventMcpBrowserOpenFailed1
-  | EventMcpStatusChanged1
-  | EventCommandExecuted1
-  | EventProjectUpdated1
-  | EventVcsBranchUpdated1
-  | EventWorktreeReady1
-  | EventWorktreeFailed1
-  | EventWorkspaceReady1
-  | EventWorkspaceFailed1
-  | EventWorkspaceStatus1
-  | EventPtyCreated1
-  | EventPtyUpdated1
-  | EventPtyExited1
-  | EventPtyDeleted1
-  | EventSessionNextAgentSwitched1
-  | EventSessionNextModelSwitched1
-  | EventSessionNextPrompted1
-  | EventSessionNextSynthetic1
-  | EventSessionNextShellStarted1
-  | EventSessionNextShellEnded1
-  | EventSessionNextStepStarted1
-  | EventSessionNextStepEnded1
-  | EventSessionNextStepFailed1
-  | EventSessionNextTextStarted1
-  | EventSessionNextTextDelta1
-  | EventSessionNextTextEnded1
-  | EventSessionNextReasoningStarted1
-  | EventSessionNextReasoningDelta1
-  | EventSessionNextReasoningEnded1
-  | EventSessionNextToolInputStarted1
-  | EventSessionNextToolInputDelta1
-  | EventSessionNextToolInputEnded1
-  | EventSessionNextToolCalled1
-  | EventSessionNextToolProgress1
-  | EventSessionNextToolSuccess1
-  | EventSessionNextToolFailed1
-  | EventSessionNextRetried1
-  | EventSessionNextCompactionStarted1
-  | EventSessionNextCompactionDelta1
-  | EventSessionNextCompactionEnded1
-  | EventSessionNextUpdated1
-  | EventSessionNextDeleted1
-  | EventSessionNextStatus1
-  | EventSessionNextTodo1
-  | EventSessionNextDiff1
-  | EventSessionNextPermissionAsked1
-  | EventSessionNextPermissionReplied1
-  | EventMessageUpdated1
-  | EventMessageRemoved1
-  | EventMessagePartUpdated1
-  | EventMessagePartUpdatedBatch1
-  | EventMessagePartRemoved1
-  | EventMessageUpdatedBatch1
-  | EventSessionCreated1
-  | EventSessionUpdated1
-  | EventSessionDeleted1
+  | EventTuiPromptAppend
+  | EventTuiCommandExecute
+  | EventTuiToastShow
+  | EventTuiSessionSelect
+  | EventServerConnected
+  | EventGlobalDisposed
+  | EventServerInstanceDisposed
+  | EventFileEdited
+  | EventFileWatcherUpdated
+  | EventLspClientDiagnostics
+  | EventLspUpdated
+  | EventMessagePartDelta
+  | EventPermissionAsked
+  | EventPermissionReplied
+  | EventSessionDiff
+  | EventSessionError
+  | EventSkillLoaded
+  | EventSkillUnloaded
+  | EventSkillWarning
+  | EventQuestionAsked
+  | EventQuestionReplied
+  | EventQuestionRejected
+  | EventTodoUpdated
+  | EventSessionStatus
+  | EventSessionIdle
+  | EventSessionCompacted
+  | EventMcpToolsChanged
+  | EventMcpBrowserOpenFailed
+  | EventMcpStatusChanged
+  | EventCommandExecuted
+  | EventProjectUpdated
+  | EventVcsBranchUpdated
+  | EventWorkspaceReady
+  | EventWorkspaceFailed
+  | EventWorkspaceStatus
+  | EventWorktreeReady
+  | EventWorktreeFailed
+  | EventPtyCreated
+  | EventPtyUpdated
+  | EventPtyExited
+  | EventPtyDeleted
+  | EventSessionNextAgentSwitched
+  | EventSessionNextModelSwitched
+  | EventSessionNextPrompted
+  | EventSessionNextSynthetic
+  | EventSessionNextShellStarted
+  | EventSessionNextShellEnded
+  | EventSessionNextStepStarted
+  | EventSessionNextStepEnded
+  | EventSessionNextStepFailed
+  | EventSessionNextTextStarted
+  | EventSessionNextTextDelta
+  | EventSessionNextTextEnded
+  | EventSessionNextReasoningStarted
+  | EventSessionNextReasoningDelta
+  | EventSessionNextReasoningEnded
+  | EventSessionNextToolInputStarted
+  | EventSessionNextToolInputDelta
+  | EventSessionNextToolInputEnded
+  | EventSessionNextToolCalled
+  | EventSessionNextToolProgress
+  | EventSessionNextToolSuccess
+  | EventSessionNextToolFailed
+  | EventSessionNextRetried
+  | EventSessionNextCompactionStarted
+  | EventSessionNextCompactionDelta
+  | EventSessionNextCompactionEnded
+  | EventSessionNextUpdated
+  | EventSessionNextDeleted
+  | EventSessionNextStatus
+  | EventSessionNextTodo
+  | EventSessionNextDiff
+  | EventSessionNextPermissionAsked
+  | EventSessionNextPermissionReplied
+  | EventMessageUpdated
+  | EventMessageRemoved
+  | EventMessagePartUpdated
+  | EventMessagePartUpdatedBatch
+  | EventMessagePartRemoved
+  | EventMessageUpdatedBatch
+  | EventSessionCreated
+  | EventSessionUpdated
+  | EventSessionDeleted
 
-export type Session = {
+export type OAuth = {
+  type: "oauth"
+  refresh: string
+  access: string
+  expires: number
+  accountId?: string
+  enterpriseUrl?: string
+}
+
+export type ApiAuth = {
+  type: "api"
+  key: string
+  metadata?: {
+    [key: string]: string
+  }
+}
+
+export type WellKnownAuth = {
+  type: "wellknown"
+  key: string
+  token: string
+}
+
+export type Auth = OAuth | ApiAuth | WellKnownAuth
+
+export type EffectHttpApiErrorInternalServerError = {
+  _tag: "InternalServerError"
+}
+
+export type PermissionRequest = {
   id: string
-  slug: string
-  projectID: string
-  workspaceID?: string
-  directory: string
-  path?: string
-  parentID?: string
-  summary?: {
-    additions: number
-    deletions: number
-    files: number
-    diffs?: Array<SnapshotFileDiff>
-  }
-  share?: {
-    url: string
-  }
-  title: string
-  agent?: string
-  model?: {
-    id: string
-    providerID: string
-    variant?: string
-  }
-  version: string
-  time: {
-    created: number
-    updated: number
-    compacting?: number
-    archived?: number
-  }
-  permission?: PermissionRuleset
-  revert?: {
-    messageID: string | string
-    partID?: string
-    snapshot?: string
-    diff?: string
-  }
-}
-
-export type PermissionRuleset = Array<PermissionRule>
-
-export type PermissionRule = {
+  sessionID: string
   permission: string
-  pattern: string
-  action: PermissionAction
+  patterns: Array<string>
+  metadata: {
+    [key: string]: unknown
+  }
+  always: Array<string>
+  tool?: {
+    messageID: string
+    callID: string
+  }
 }
-
-export type PermissionAction = "allow" | "deny" | "ask"
 
 export type SnapshotFileDiff = {
   file?: string
@@ -147,7 +141,268 @@ export type SnapshotFileDiff = {
   status?: "added" | "deleted" | "modified"
 }
 
-export type Message = UserMessage | AssistantMessage
+export type ProviderAuthError = {
+  name: "ProviderAuthError"
+  data: {
+    providerID: string
+    message: string
+  }
+}
+
+export type UnknownError = {
+  name: "UnknownError"
+  data: {
+    message: string
+  }
+}
+
+export type MessageOutputLengthError = {
+  name: "MessageOutputLengthError"
+  data: {
+    [key: string]: unknown
+  }
+}
+
+export type MessageAbortedError = {
+  name: "MessageAbortedError"
+  data: {
+    message: string
+  }
+}
+
+export type StructuredOutputError = {
+  name: "StructuredOutputError"
+  data: {
+    message: string
+    retries: number
+  }
+}
+
+export type ContextOverflowError = {
+  name: "ContextOverflowError"
+  data: {
+    message: string
+    responseBody?: string
+  }
+}
+
+export type ApiError = {
+  name: "APIError"
+  data: {
+    message: string
+    statusCode?: number
+    isRetryable: boolean
+    responseHeaders?: {
+      [key: string]: string
+    }
+    responseBody?: string
+    metadata?: {
+      [key: string]: string
+    }
+  }
+}
+
+export type QuestionOption = {
+  /**
+   * Display text (1-5 words, concise)
+   */
+  label: string
+  /**
+   * Explanation of choice
+   */
+  description: string
+}
+
+export type QuestionInfo = {
+  /**
+   * Complete question
+   */
+  question: string
+  /**
+   * Very short label (max 30 chars)
+   */
+  header: string
+  /**
+   * Available choices
+   */
+  options: Array<QuestionOption>
+  multiple?: boolean
+  custom?: boolean
+}
+
+export type QuestionTool = {
+  messageID: string
+  callID: string
+}
+
+export type QuestionRequest = {
+  id: string
+  sessionID: string
+  /**
+   * Questions to ask
+   */
+  questions: Array<QuestionInfo>
+  tool?: QuestionTool
+}
+
+export type QuestionAnswer = Array<string>
+
+export type QuestionReplied = {
+  sessionID: string
+  requestID: string
+  answers: Array<QuestionAnswer>
+}
+
+export type QuestionRejected = {
+  sessionID: string
+  requestID: string
+}
+
+export type Todo = {
+  /**
+   * Brief description of the task
+   */
+  content: string
+  /**
+   * Current status of the task: pending, in_progress, completed, cancelled
+   */
+  status: "pending" | "in_progress" | "completed" | "cancelled"
+  /**
+   * Priority level of the task: high, medium, low
+   */
+  priority: "high" | "medium" | "low"
+}
+
+export type SessionStatus =
+  | {
+      type: "idle"
+    }
+  | {
+      type: "retry"
+      attempt: number
+      message: string
+      action?: {
+        reason: string
+        provider: string
+        title: string
+        message: string
+        label: string
+        link?: string
+      }
+      next: number
+    }
+  | {
+      type: "busy"
+    }
+
+export type McpStatusConnected = {
+  status: "connected"
+}
+
+export type McpStatusDisabled = {
+  status: "disabled"
+}
+
+export type McpStatusFailed = {
+  status: "failed"
+  error: string
+}
+
+export type McpStatusNeedsAuth = {
+  status: "needs_auth"
+}
+
+export type McpStatusNeedsClientRegistration = {
+  status: "needs_client_registration"
+  error: string
+}
+
+export type McpStatus =
+  McpStatusConnected | McpStatusDisabled | McpStatusFailed | McpStatusNeedsAuth | McpStatusNeedsClientRegistration
+
+export type Project = {
+  id: string
+  worktree: string
+  vcs?: "git"
+  name?: string
+  icon?: {
+    url?: string
+    override?: string
+    color?: string
+  }
+  commands?: {
+    /**
+     * Startup script to run when creating a new workspace (worktree)
+     */
+    start?: string
+  }
+  time: {
+    created: number
+    updated: number
+    initialized?: number
+  }
+  sandboxes: Array<string>
+}
+
+export type Pty = {
+  id: string
+  title: string
+  command: string
+  args: Array<string>
+  cwd: string
+  status: "running" | "exited"
+  pid: number
+}
+
+export type Prompt = {
+  text: string
+  files?: Array<PromptFileAttachment>
+  agents?: Array<PromptAgentAttachment>
+  subtask?: PromptSubtaskAttachment
+  synthetic?: Array<string>
+  ignored?: Array<string>
+}
+
+export type OutputFormatText = {
+  type: "text"
+}
+
+export type JsonSchema = {
+  [key: string]: unknown
+}
+
+export type OutputFormatJsonSchema = {
+  type: "json_schema"
+  schema: JsonSchema
+  retryCount?: number
+}
+
+export type OutputFormat = OutputFormatText | OutputFormatJsonSchema
+
+export type UserMessage = {
+  id: string
+  sessionID: string
+  role: "user"
+  time: {
+    created: number
+  }
+  format?: OutputFormat
+  summary?: {
+    title?: string
+    body?: string
+    diffs: Array<SnapshotFileDiff>
+  }
+  agent: string
+  model: {
+    providerID: string
+    modelID: string
+    variant?: string
+  }
+  system?: string
+  tools?: {
+    [key: string]: boolean
+  }
+}
 
 export type AssistantMessage = {
   id: string
@@ -191,170 +446,183 @@ export type AssistantMessage = {
   finish?: string
 }
 
-export type ApiError = {
-  name: "APIError"
-  data: {
-    message: string
-    statusCode?: number
-    isRetryable: boolean
-    responseHeaders?: {
-      [key: string]: string
-    }
-    responseBody?: string
-    metadata?: {
-      [key: string]: string
-    }
-  }
-}
+export type Message = UserMessage | AssistantMessage
 
-export type ContextOverflowError = {
-  name: "ContextOverflowError"
-  data: {
-    message: string
-    responseBody?: string
-  }
-}
-
-export type StructuredOutputError = {
-  name: "StructuredOutputError"
-  data: {
-    message: string
-    retries: number
-  }
-}
-
-export type MessageAbortedError = {
-  name: "MessageAbortedError"
-  data: {
-    message: string
-  }
-}
-
-export type MessageOutputLengthError = {
-  name: "MessageOutputLengthError"
-  data: unknown
-}
-
-export type UnknownError = {
-  name: "UnknownError"
-  data: {
-    message: string
-  }
-}
-
-export type ProviderAuthError = {
-  name: "ProviderAuthError"
-  data: {
-    providerID: string
-    message: string
-  }
-}
-
-export type UserMessage = {
+export type TextPart = {
   id: string
   sessionID: string
-  role: "user"
-  time: {
-    created: number
+  messageID: string
+  type: "text"
+  text: string
+  synthetic?: boolean
+  ignored?: boolean
+  time?: {
+    start: number
+    end?: number
   }
-  format?: OutputFormat
-  summary?: {
-    title?: string
-    body?: string
-    diffs: Array<SnapshotFileDiff>
+  metadata?: {
+    [key: string]: unknown
   }
+}
+
+export type SubtaskPart = {
+  id: string
+  sessionID: string
+  messageID: string
+  type: "subtask"
+  prompt: string
+  description: string
   agent: string
-  model: {
+  model?: {
     providerID: string
     modelID: string
-    variant?: string
   }
-  system?: string
-  tools?: {
-    [key: string]: boolean
-  }
+  command?: string
 }
 
-export type OutputFormat = OutputFormatTextEncoded | OutputFormatJsonSchemaEncoded
-
-export type OutputFormatJsonSchemaEncoded = {
-  type: "json_schema"
-  schema: JsonSchema
-  retryCount?: number
-}
-
-export type JsonSchema = {
-  [key: string]: unknown
-}
-
-export type OutputFormatTextEncoded = {
-  type: "text"
-}
-
-export type Part =
-  | TextPart
-  | SubtaskPart
-  | ReasoningPart
-  | FilePart
-  | ToolPart
-  | StepStartPart
-  | StepFinishPart
-  | SnapshotPart
-  | PatchPart
-  | AgentPart
-  | RetryPart
-  | CompactionPart
-
-export type CompactionPart = {
+export type ReasoningPart = {
   id: string
   sessionID: string
   messageID: string
-  type: "compaction"
-  auto: boolean
-  overflow?: boolean
-  tail_start_id?: string
-}
-
-export type RetryPart = {
-  id: string
-  sessionID: string
-  messageID: string
-  type: "retry"
-  attempt: number
-  error: ApiError
+  type: "reasoning"
+  text: string
+  metadata?: {
+    [key: string]: unknown
+  }
   time: {
-    created: number
+    start: number
+    end?: number
   }
 }
 
-export type AgentPart = {
+export type FilePartSourceText = {
+  value: string
+  start: number
+  end: number
+}
+
+export type FileSource = {
+  text: FilePartSourceText
+  type: "file"
+  path: string
+}
+
+export type Range = {
+  start: {
+    line: number
+    character: number
+  }
+  end: {
+    line: number
+    character: number
+  }
+}
+
+export type SymbolSource = {
+  text: FilePartSourceText
+  type: "symbol"
+  path: string
+  range: Range
+  name: string
+  kind: number
+}
+
+export type ResourceSource = {
+  text: FilePartSourceText
+  type: "resource"
+  clientName: string
+  uri: string
+}
+
+export type FilePartSource = FileSource | SymbolSource | ResourceSource
+
+export type FilePart = {
   id: string
   sessionID: string
   messageID: string
-  type: "agent"
-  name: string
-  source?: {
-    value: string
+  type: "file"
+  mime: string
+  filename?: string
+  url: string
+  source?: FilePartSource
+}
+
+export type ToolStatePending = {
+  status: "pending"
+  input: {
+    [key: string]: unknown
+  }
+  raw: string
+}
+
+export type ToolStateRunning = {
+  status: "running"
+  input: {
+    [key: string]: unknown
+  }
+  title?: string
+  metadata?: {
+    [key: string]: unknown
+  }
+  time: {
+    start: number
+  }
+}
+
+export type ToolStateCompleted = {
+  status: "completed"
+  input: {
+    [key: string]: unknown
+  }
+  output: string
+  title: string
+  metadata: {
+    [key: string]: unknown
+  }
+  time: {
+    start: number
+    end: number
+    compacted?: number
+  }
+  attachments?: Array<FilePart>
+}
+
+export type ToolStateError = {
+  status: "error"
+  input: {
+    [key: string]: unknown
+  }
+  error: string
+  metadata?: {
+    [key: string]: unknown
+  }
+  time: {
     start: number
     end: number
   }
 }
 
-export type PatchPart = {
+export type ToolState = ToolStatePending | ToolStateRunning | ToolStateCompleted | ToolStateError
+
+export type ToolPart = {
   id: string
   sessionID: string
   messageID: string
-  type: "patch"
-  hash: string
-  files: Array<string>
+  type: "tool"
+  callID: string
+  tool: string
+  state: ToolState
+  metadata?: {
+    [key: string]: unknown
+  }
 }
 
-export type SnapshotPart = {
+export type StepStartPart = {
   id: string
   sessionID: string
   messageID: string
-  type: "snapshot"
-  snapshot: string
+  type: "step-start"
+  snapshot?: string
 }
 
 export type StepFinishPart = {
@@ -377,489 +645,27 @@ export type StepFinishPart = {
   }
 }
 
-export type StepStartPart = {
+export type SnapshotPart = {
   id: string
   sessionID: string
   messageID: string
-  type: "step-start"
-  snapshot?: string
+  type: "snapshot"
+  snapshot: string
 }
 
-export type ToolPart = {
+export type PatchPart = {
   id: string
   sessionID: string
   messageID: string
-  type: "tool"
-  callID: string
-  tool: string
-  state: ToolState
-  metadata?: {
-    [key: string]: unknown
-  }
+  type: "patch"
+  hash: string
+  files: Array<string>
 }
 
-export type ToolState = ToolStatePending | ToolStateRunning | ToolStateCompleted | ToolStateError
-
-export type ToolStateError = {
-  status: "error"
-  input: {
-    [key: string]: unknown
-  }
-  error: string
-  metadata?: {
-    [key: string]: unknown
-  }
-  time: {
-    start: number
-    end: number
-  }
-}
-
-export type ToolStateCompleted = {
-  status: "completed"
-  input: {
-    [key: string]: unknown
-  }
-  output: string
-  title: string
-  metadata: {
-    [key: string]: unknown
-  }
-  time: {
-    start: number
-    end: number
-    compacted?: number
-  }
-  attachments?: Array<FilePart>
-}
-
-export type FilePart = {
+export type AgentPart = {
   id: string
   sessionID: string
   messageID: string
-  type: "file"
-  mime: string
-  filename?: string
-  url: string
-  source?: FilePartSource
-}
-
-export type FilePartSource = FileSource | SymbolSource | ResourceSource
-
-export type ResourceSource = {
-  text: FilePartSourceText
-  type: "resource"
-  clientName: string
-  uri: string
-}
-
-export type FilePartSourceText = {
-  value: string
-  start: number
-  end: number
-}
-
-export type SymbolSource = {
-  text: FilePartSourceText
-  type: "symbol"
-  path: string
-  range: Range
-  name: string
-  kind: number
-}
-
-export type Range = {
-  start: {
-    line: number
-    character: number
-  }
-  end: {
-    line: number
-    character: number
-  }
-}
-
-export type FileSource = {
-  text: FilePartSourceText
-  type: "file"
-  path: string
-}
-
-export type ToolStateRunning = {
-  status: "running"
-  input: {
-    [key: string]: unknown
-  }
-  title?: string
-  metadata?: {
-    [key: string]: unknown
-  }
-  time: {
-    start: number
-  }
-}
-
-export type ToolStatePending = {
-  status: "pending"
-  input: {
-    [key: string]: unknown
-  }
-  raw: string
-}
-
-export type ReasoningPart = {
-  id: string
-  sessionID: string
-  messageID: string
-  type: "reasoning"
-  text: string
-  metadata?: {
-    [key: string]: unknown
-  }
-  time: {
-    start: number
-    end?: number
-  }
-}
-
-export type SubtaskPart = {
-  id: string
-  sessionID: string
-  messageID: string
-  type: "subtask"
-  prompt: string
-  description: string
-  agent: string
-  model?: {
-    providerID: string
-    modelID: string
-  }
-  command?: string
-}
-
-export type TextPart = {
-  id: string
-  sessionID: string
-  messageID: string
-  type: "text"
-  text: string
-  synthetic?: boolean
-  ignored?: boolean
-  time?: {
-    start: number
-    end?: number
-  }
-  metadata?: {
-    [key: string]: unknown
-  }
-}
-
-export type PromptEncoded = {
-  text: string
-  files?: Array<PromptFileAttachmentEncoded>
-  agents?: Array<PromptAgentAttachmentEncoded>
-  subtask?: PromptSubtaskAttachmentEncoded
-  synthetic?: Array<string>
-  ignored?: Array<string>
-}
-
-export type Pty = {
-  id: string
-  title: string
-  command: string
-  args: Array<string>
-  cwd: string
-  status: "running" | "exited"
-  pid: number
-}
-
-export type Project = {
-  id: string
-  worktree: string
-  vcs?: "git"
-  name?: string
-  icon?: {
-    url?: string
-    override?: string
-    color?: string
-  }
-  commands?: {
-    /**
-     * Startup script to run when creating a new workspace (worktree)
-     */
-    start?: string
-  }
-  time: {
-    created: number
-    updated: number
-    initialized?: number
-  }
-  sandboxes: Array<string>
-}
-
-export type McpStatus =
-  McpStatusConnected | McpStatusDisabled | McpStatusFailed | McpStatusNeedsAuth | McpStatusNeedsClientRegistration
-
-export type McpStatusNeedsClientRegistration = {
-  status: "needs_client_registration"
-  error: string
-}
-
-export type McpStatusNeedsAuth = {
-  status: "needs_auth"
-}
-
-export type McpStatusFailed = {
-  status: "failed"
-  error: string
-}
-
-export type McpStatusDisabled = {
-  status: "disabled"
-}
-
-export type McpStatusConnected = {
-  status: "connected"
-}
-
-export type SessionStatus =
-  | {
-      type: "idle"
-    }
-  | {
-      type: "retry"
-      attempt: number
-      message: string
-      action?: {
-        reason: string
-        provider: string
-        title: string
-        message: string
-        label: string
-        link?: string
-      }
-      next: number
-    }
-  | {
-      type: "busy"
-    }
-
-export type Todo = {
-  /**
-   * Brief description of the task
-   */
-  content: string
-  /**
-   * Current status of the task: pending, in_progress, completed, cancelled
-   */
-  status: "pending" | "in_progress" | "completed" | "cancelled"
-  /**
-   * Priority level of the task: high, medium, low
-   */
-  priority: "high" | "medium" | "low"
-}
-
-export type QuestionRejectedEncoded = {
-  sessionID: string
-  requestID: string
-}
-
-export type QuestionRepliedEncoded = {
-  sessionID: string
-  requestID: string
-  answers: Array<QuestionAnswer>
-}
-
-export type QuestionAnswer = Array<string>
-
-export type QuestionRequestEncoded = {
-  id: string
-  sessionID: string
-  /**
-   * Questions to ask
-   */
-  questions: Array<QuestionInfoEncoded>
-  tool?: QuestionToolEncoded
-}
-
-export type QuestionToolEncoded = {
-  messageID: string
-  callID: string
-}
-
-export type QuestionInfoEncoded = {
-  /**
-   * Complete question
-   */
-  question: string
-  /**
-   * Very short label (max 30 chars)
-   */
-  header: string
-  /**
-   * Available choices
-   */
-  options: Array<QuestionOptionEncoded>
-  multiple?: boolean
-  custom?: boolean
-}
-
-export type QuestionOptionEncoded = {
-  /**
-   * Display text (1-5 words, concise)
-   */
-  label: string
-  /**
-   * Explanation of choice
-   */
-  description: string
-}
-
-export type PermissionRequestEncoded = {
-  id: string
-  sessionID: string
-  permission: string
-  patterns: Array<string>
-  metadata: {
-    [key: string]: unknown
-  }
-  always: Array<string>
-  tool?: {
-    messageID: string
-    callID: string
-  }
-}
-
-export type EffectHttpApiErrorNotFoundEncoded = {
-  _tag: "NotFound"
-}
-
-export type EffectHttpApiErrorForbiddenEncoded = {
-  _tag: "Forbidden"
-}
-
-export type VcsApplyErrorEncoded = {
-  name: "VcsApplyError"
-  data: {
-    message: string
-    reason: "non-git" | "not-clean"
-  }
-}
-
-export type WorkspaceWarpErrorEncoded = {
-  name: "WorkspaceWarpError"
-  data: {
-    message: string
-  }
-}
-
-export type EffectHttpApiErrorBadRequestEncoded = {
-  _tag: "BadRequest"
-}
-
-export type Workspace = {
-  id: string
-  type: string
-  name: string
-  branch: string | null
-  directory: string | null
-  extra: unknown | null
-  projectID: string
-  timeUsed: number | "Infinity" | "-Infinity" | "NaN"
-}
-
-export type Workspace1 = {
-  id: string
-  type: string
-  name: string
-  branch: string
-  directory: string
-  extra: unknown
-  projectID: string
-  timeUsed: number | "Infinity" | "-Infinity" | "NaN"
-}
-
-export type NotFoundErrorEncoded = {
-  name: "NotFoundError"
-  data: {
-    message: string
-  }
-}
-
-export type SessionSelectPayload = {
-  type: "tui.session.select"
-  properties: {
-    /**
-     * Session ID to navigate to
-     */
-    sessionID: string
-  }
-}
-
-export type ToastShowPayload = {
-  type: "tui.toast.show"
-  properties: {
-    title?: string
-    message: string
-    variant: "info" | "success" | "warning" | "error"
-    duration?: number
-  }
-}
-
-export type CommandExecutePayload = {
-  type: "tui.command.execute"
-  properties: {
-    command:
-      | "session.list"
-      | "session.new"
-      | "session.share"
-      | "session.interrupt"
-      | "session.compact"
-      | "session.page.up"
-      | "session.page.down"
-      | "session.line.up"
-      | "session.line.down"
-      | "session.half.page.up"
-      | "session.half.page.down"
-      | "session.first"
-      | "session.last"
-      | "prompt.clear"
-      | "prompt.submit"
-      | "agent.cycle"
-      | string
-  }
-}
-
-export type PromptAppendPayload = {
-  type: "tui.prompt.append"
-  properties: {
-    text: string
-  }
-}
-
-export type V2SessionMessagesResponse = {
-  items: Array<SessionMessage>
-  cursor: {
-    previous?: string
-    next?: string
-  }
-}
-
-export type SubtaskPartInput = {
-  id?: string
-  type: "subtask"
-  prompt: string
-  description: string
-  agent: string
-  model?: {
-    providerID: string
-    modelID: string
-  }
-  command?: string
-}
-
-export type AgentPartInput = {
-  id?: string
   type: "agent"
   name: string
   source?: {
@@ -869,67 +675,29 @@ export type AgentPartInput = {
   }
 }
 
-export type FilePartInput = {
-  id?: string
-  type: "file"
-  mime: string
-  filename?: string
-  url: string
-  source?: FilePartSource
-}
-
-export type TextPartInput = {
-  id?: string
-  type: "text"
-  text: string
-  synthetic?: boolean
-  ignored?: boolean
-  time?: {
-    start: number
-    end?: number
-  }
-  metadata?: {
-    [key: string]: unknown
+export type RetryPart = {
+  id: string
+  sessionID: string
+  messageID: string
+  type: "retry"
+  attempt: number
+  error: ApiError
+  time: {
+    created: number
   }
 }
 
-export type V2CommandResponse = {
-  user?: SessionMessageUserEncoded
-  assistant?: SessionMessageAssistantEncoded
+export type CompactionPart = {
+  id: string
+  sessionID: string
+  messageID: string
+  type: "compaction"
+  auto: boolean
+  overflow?: boolean
+  tail_start_id?: string
 }
 
-export type EffectHttpApiErrorInternalServerErrorEncoded = {
-  _tag: "InternalServerError"
-}
-
-export type UnauthorizedEncoded = {
-  name: "Unauthorized"
-  data: {
-    message: string
-  }
-}
-
-export type V2PromptResponse = {
-  user?: SessionMessageUserEncoded
-  assistant?: SessionMessageAssistantEncoded
-}
-
-export type V2SessionsResponse = {
-  items: Array<SessionInfoEncoded>
-  cursor: {
-    previous?: string
-    next?: string
-  }
-}
-
-export type BadRequestEncoded = {
-  name: "BadRequest"
-  data: {
-    message: string
-  }
-}
-
-export type Part1 =
+export type Part =
   | TextPart
   | SubtaskPart
   | ReasoningPart
@@ -943,7 +711,17 @@ export type Part1 =
   | RetryPart
   | CompactionPart
 
-export type Session8 = {
+export type PermissionAction = "allow" | "deny" | "ask"
+
+export type PermissionRule = {
+  permission: string
+  pattern: string
+  action: PermissionAction
+}
+
+export type PermissionRuleset = Array<PermissionRule>
+
+export type Session = {
   id: string
   slug: string
   projectID: string
@@ -980,1791 +758,6 @@ export type Session8 = {
     partID?: string
     snapshot?: string
     diff?: string
-  }
-}
-
-export type Session7 = {
-  id: string
-  slug: string
-  projectID: string
-  workspaceID?: string
-  directory: string
-  path?: string
-  parentID?: string
-  summary?: {
-    additions: number
-    deletions: number
-    files: number
-    diffs?: Array<SnapshotFileDiff>
-  }
-  share?: {
-    url: string
-  }
-  title: string
-  agent?: string
-  model?: {
-    id: string
-    providerID: string
-    variant?: string
-  }
-  version: string
-  time: {
-    created: number
-    updated: number
-    compacting?: number
-    archived?: number
-  }
-  permission?: PermissionRuleset
-  revert?: {
-    messageID: string | string
-    partID?: string
-    snapshot?: string
-    diff?: string
-  }
-}
-
-export type Session6 = {
-  id: string
-  slug: string
-  projectID: string
-  workspaceID?: string
-  directory: string
-  path?: string
-  parentID?: string
-  summary?: {
-    additions: number
-    deletions: number
-    files: number
-    diffs?: Array<SnapshotFileDiff>
-  }
-  share?: {
-    url: string
-  }
-  title: string
-  agent?: string
-  model?: {
-    id: string
-    providerID: string
-    variant?: string
-  }
-  version: string
-  time: {
-    created: number
-    updated: number
-    compacting?: number
-    archived?: number
-  }
-  permission?: PermissionRuleset
-  revert?: {
-    messageID: string | string
-    partID?: string
-    snapshot?: string
-    diff?: string
-  }
-}
-
-export type Session5 = {
-  id: string
-  slug: string
-  projectID: string
-  workspaceID?: string
-  directory: string
-  path?: string
-  parentID?: string
-  summary?: {
-    additions: number
-    deletions: number
-    files: number
-    diffs?: Array<SnapshotFileDiff>
-  }
-  share?: {
-    url: string
-  }
-  title: string
-  agent?: string
-  model?: {
-    id: string
-    providerID: string
-    variant?: string
-  }
-  version: string
-  time: {
-    created: number
-    updated: number
-    compacting?: number
-    archived?: number
-  }
-  permission?: PermissionRuleset
-  revert?: {
-    messageID: string | string
-    partID?: string
-    snapshot?: string
-    diff?: string
-  }
-}
-
-export type Session4 = {
-  id: string
-  slug: string
-  projectID: string
-  workspaceID?: string
-  directory: string
-  path?: string
-  parentID?: string
-  summary?: {
-    additions: number
-    deletions: number
-    files: number
-    diffs?: Array<SnapshotFileDiff>
-  }
-  share?: {
-    url: string
-  }
-  title: string
-  agent?: string
-  model?: {
-    id: string
-    providerID: string
-    variant?: string
-  }
-  version: string
-  time: {
-    created: number
-    updated: number
-    compacting?: number
-    archived?: number
-  }
-  permission?: PermissionRuleset
-  revert?: {
-    messageID: string | string
-    partID?: string
-    snapshot?: string
-    diff?: string
-  }
-}
-
-export type Session3 = {
-  id: string
-  slug: string
-  projectID: string
-  workspaceID?: string
-  directory: string
-  path?: string
-  parentID?: string
-  summary?: {
-    additions: number
-    deletions: number
-    files: number
-    diffs?: Array<SnapshotFileDiff>
-  }
-  share?: {
-    url: string
-  }
-  title: string
-  agent?: string
-  model?: {
-    id: string
-    providerID: string
-    variant?: string
-  }
-  version: string
-  time: {
-    created: number
-    updated: number
-    compacting?: number
-    archived?: number
-  }
-  permission?: PermissionRuleset
-  revert?: {
-    messageID: string | string
-    partID?: string
-    snapshot?: string
-    diff?: string
-  }
-}
-
-export type Session2 = {
-  id: string
-  slug: string
-  projectID: string
-  workspaceID?: string
-  directory: string
-  path?: string
-  parentID?: string
-  summary?: {
-    additions: number
-    deletions: number
-    files: number
-    diffs?: Array<SnapshotFileDiff>
-  }
-  share?: {
-    url: string
-  }
-  title: string
-  agent?: string
-  model?: {
-    id: string
-    providerID: string
-    variant?: string
-  }
-  version: string
-  time: {
-    created: number
-    updated: number
-    compacting?: number
-    archived?: number
-  }
-  permission?: PermissionRuleset
-  revert?: {
-    messageID: string | string
-    partID?: string
-    snapshot?: string
-    diff?: string
-  }
-}
-
-export type Session1 = {
-  id: string
-  slug: string
-  projectID: string
-  workspaceID?: string
-  directory: string
-  path?: string
-  parentID?: string
-  summary?: {
-    additions: number
-    deletions: number
-    files: number
-    diffs?: Array<SnapshotFileDiff>
-  }
-  share?: {
-    url: string
-  }
-  title: string
-  agent?: string
-  model?: {
-    id: string
-    providerID: string
-    variant?: string
-  }
-  version: string
-  time: {
-    created: number
-    updated: number
-    compacting?: number
-    archived?: number
-  }
-  permission?: PermissionRuleset
-  revert?: {
-    messageID: string | string
-    partID?: string
-    snapshot?: string
-    diff?: string
-  }
-}
-
-export type ProviderAuthAuthorizationEncoded = {
-  url: string
-  method: "auto" | "code"
-  instructions: string
-}
-
-export type ProviderAuthMethodEncoded = {
-  type: "oauth" | "api"
-  label: string
-  prompts?: Array<
-    | {
-        type: "text"
-        key: string
-        message: string
-        placeholder?: string
-        when?: {
-          key: string
-          op: "eq" | "neq"
-          value: string
-        }
-      }
-    | {
-        type: "select"
-        key: string
-        message: string
-        options: Array<{
-          label: string
-          value: string
-          hint?: string
-        }>
-        when?: {
-          key: string
-          op: "eq" | "neq"
-          value: string
-        }
-      }
-  >
-}
-
-export type Provider = {
-  id: string
-  name: string
-  source: "env" | "config" | "custom" | "api"
-  env: Array<string>
-  key?: string
-  options: {
-    [key: string]: unknown
-  }
-  models: {
-    [key: string]: Model
-  }
-}
-
-export type Model = {
-  id: string
-  providerID: string
-  api: {
-    id: string
-    url: string
-    npm: string
-    supportsMaxOutputTokens?: boolean
-  }
-  name: string
-  family?: string
-  capabilities: {
-    temperature: boolean
-    reasoning: boolean
-    attachment: boolean
-    toolcall: boolean
-    input: {
-      text: boolean
-      audio: boolean
-      image: boolean
-      video: boolean
-      pdf: boolean
-    }
-    output: {
-      text: boolean
-      audio: boolean
-      image: boolean
-      video: boolean
-      pdf: boolean
-    }
-    interleaved:
-      | boolean
-      | {
-          field: "reasoning_content" | "reasoning_details"
-        }
-  }
-  cost: {
-    input: number
-    output: number
-    cache: {
-      read: number
-      write: number
-    }
-    experimentalOver200K?: {
-      input: number
-      output: number
-      cache: {
-        read: number
-        write: number
-      }
-    }
-  }
-  limit: {
-    context: number
-    input?: number
-    output: number
-  }
-  status: "alpha" | "beta" | "deprecated" | "active"
-  options: {
-    [key: string]: unknown
-  }
-  headers: {
-    [key: string]: string
-  }
-  release_date: string
-  variants?: {
-    [key: string]: {
-      [key: string]: unknown
-    }
-  }
-}
-
-export type Pty3 = {
-  id: string
-  title: string
-  command: string
-  args: Array<string>
-  cwd: string
-  status: "running" | "exited"
-  pid: number
-}
-
-export type Pty2 = {
-  id: string
-  title: string
-  command: string
-  args: Array<string>
-  cwd: string
-  status: "running" | "exited"
-  pid: number
-}
-
-export type Pty1 = {
-  id: string
-  title: string
-  command: string
-  args: Array<string>
-  cwd: string
-  status: "running" | "exited"
-  pid: number
-}
-
-export type Project3 = {
-  id: string
-  worktree: string
-  vcs?: "git"
-  name?: string
-  icon?: {
-    url?: string
-    override?: string
-    color?: string
-  }
-  commands?: {
-    /**
-     * Startup script to run when creating a new workspace (worktree)
-     */
-    start?: string
-  }
-  time: {
-    created: number
-    updated: number
-    initialized?: number
-  }
-  sandboxes: Array<string>
-}
-
-export type Project2 = {
-  id: string
-  worktree: string
-  vcs?: "git"
-  name?: string
-  icon?: {
-    url?: string
-    override?: string
-    color?: string
-  }
-  commands?: {
-    /**
-     * Startup script to run when creating a new workspace (worktree)
-     */
-    start?: string
-  }
-  time: {
-    created: number
-    updated: number
-    initialized?: number
-  }
-  sandboxes: Array<string>
-}
-
-export type Project1 = {
-  id: string
-  worktree: string
-  vcs?: "git"
-  name?: string
-  icon?: {
-    url?: string
-    override?: string
-    color?: string
-  }
-  commands?: {
-    /**
-     * Startup script to run when creating a new workspace (worktree)
-     */
-    start?: string
-  }
-  time: {
-    created: number
-    updated: number
-    initialized?: number
-  }
-  sandboxes: Array<string>
-}
-
-export type McpUnsupportedOAuthErrorEncoded = {
-  error: string
-}
-
-export type McpStatus2 =
-  McpStatusConnected | McpStatusDisabled | McpStatusFailed | McpStatusNeedsAuth | McpStatusNeedsClientRegistration
-
-export type McpStatus1 =
-  McpStatusConnected | McpStatusDisabled | McpStatusFailed | McpStatusNeedsAuth | McpStatusNeedsClientRegistration
-
-export type McpRemoteConfig = {
-  /**
-   * Type of MCP server connection
-   */
-  type: "remote"
-  /**
-   * URL of the remote MCP server
-   */
-  url: string
-  enabled?: boolean
-  headers?: {
-    [key: string]: string
-  }
-  /**
-   * OAuth authentication configuration for the MCP server. Set to false to disable OAuth auto-detection.
-   */
-  oauth?: McpOAuthConfig | false
-  timeout?: number
-}
-
-export type McpOAuthConfig = {
-  clientId?: string
-  clientSecret?: string
-  scope?: string
-  redirectUri?: string
-}
-
-export type McpLocalConfig = {
-  /**
-   * Type of MCP server connection
-   */
-  type: "local"
-  /**
-   * Command and arguments to run the MCP server
-   */
-  command: Array<string>
-  environment?: {
-    [key: string]: string
-  }
-  enabled?: boolean
-  timeout?: number
-}
-
-export type FormatterStatus = {
-  name: string
-  extensions: Array<string>
-  enabled: boolean
-}
-
-export type LspStatus = {
-  id: string
-  name: string
-  root: string
-  status: "connected" | "error"
-}
-
-export type Agent = {
-  name: string
-  description?: string
-  mode: "subagent" | "primary" | "all"
-  native?: boolean
-  hidden?: boolean
-  topP?: number
-  temperature?: number
-  color?: string
-  permission: PermissionRuleset
-  model?: {
-    modelID: string
-    providerID: string
-  }
-  variant?: string
-  prompt?: string
-  options: {
-    [key: string]: unknown
-  }
-  steps?: number
-}
-
-export type Command = {
-  name: string
-  description?: string
-  agent?: string
-  model?: string
-  source?: "command" | "mcp" | "skill"
-  template: string
-  subtask?: boolean
-  hints: Array<string>
-}
-
-export type VcsFileDiff = {
-  file: string
-  patch?: string
-  additions: number
-  deletions: number
-  status?: "added" | "deleted" | "modified"
-}
-
-export type VcsFileStatus = {
-  file: string
-  additions: number
-  deletions: number
-  status: "added" | "deleted" | "modified"
-}
-
-export type VcsInfo = {
-  branch?: string
-  default_branch?: string
-}
-
-export type Path = {
-  home: string
-  state: string
-  config: string
-  worktree: string
-  directory: string
-}
-
-export type File = {
-  path: string
-  added: number
-  removed: number
-  status: "added" | "deleted" | "modified"
-}
-
-export type FileContent = {
-  type: "text" | "binary"
-  content: string
-  diff?: string
-  patch?: {
-    oldFileName?: string
-    newFileName?: string
-    oldHeader?: string
-    newHeader?: string
-    hunks: Array<{
-      oldStart: number
-      oldLines: number
-      newStart: number
-      newLines: number
-      lines: Array<string>
-    }>
-    index?: string
-  }
-  encoding?: "base64"
-  mimeType?: string
-}
-
-export type FileNode = {
-  name: string
-  path: string
-  absolute: string
-  type: "file" | "directory"
-  ignored: boolean
-}
-
-export type Symbol = {
-  name: string
-  kind: number
-  location: {
-    uri: string
-    range: Range
-  }
-}
-
-export type McpResource = {
-  name: string
-  uri: string
-  description?: string
-  mimeType?: string
-  client: string
-}
-
-export type GlobalSession = {
-  id: string
-  slug: string
-  projectID: string
-  workspaceID?: string
-  directory: string
-  path?: string
-  parentID?: string
-  summary?: {
-    additions: number
-    deletions: number
-    files: number
-    diffs?: Array<SnapshotFileDiff>
-  }
-  share?: {
-    url: string
-  }
-  title: string
-  agent?: string
-  model?: {
-    id: string
-    providerID: string
-    variant?: string
-  }
-  version: string
-  time: {
-    created: number
-    updated: number
-    compacting?: number
-    archived?: number
-  }
-  permission?: PermissionRuleset
-  revert?: {
-    messageID: string | string
-    partID?: string
-    snapshot?: string
-    diff?: string
-  }
-  project: ProjectSummary | null
-}
-
-export type ProjectSummary = {
-  id: string
-  name?: string
-  worktree: string
-}
-
-export type WorktreeResetInput = {
-  directory: string
-}
-
-export type WorktreeRemoveInput = {
-  directory: string
-}
-
-export type Worktree = {
-  name: string
-  branch: string
-  directory: string
-}
-
-export type WorktreeCreateInput = {
-  name?: string
-  /**
-   * Additional startup script to run after the project's start command
-   */
-  startCommand?: string
-}
-
-export type ToolIds = Array<string>
-
-export type ToolList = Array<ToolListItem>
-
-export type ToolListItem = {
-  id: string
-  description: string
-  parameters: unknown
-}
-
-export type ConsoleState = {
-  consoleManagedProviders: Array<string>
-  activeOrgName?: string
-  switchableOrgCount: number
-}
-
-export type Config4 = {
-  $schema?: string
-  shell?: string
-  logLevel?: LogLevel
-  server?: ServerConfig
-  command?: {
-    [key: string]: {
-      template: string
-      description?: string
-      agent?: string
-      model?: string
-      subtask?: boolean
-    }
-  }
-  skills?: {
-    paths?: Array<string>
-    urls?: Array<string>
-    autoMatch?: boolean
-    /**
-     * Number of top-matching skills to inject (default: 3)
-     */
-    autoMatchCount?: number | "Infinity" | "-Infinity" | "NaN"
-    /**
-     * Minimum cosine similarity threshold (0-1, default: 0.25). Skills below this score are not injected.
-     */
-    autoMatchThreshold?: number | "Infinity" | "-Infinity" | "NaN"
-  }
-  reference?: ReferenceConfig
-  watcher?: {
-    ignore?: Array<string>
-  }
-  snapshot?: boolean
-  plugin?: Array<
-    | string
-    | [
-        string,
-        {
-          [key: string]: unknown
-        },
-      ]
-  >
-  share?: "manual" | "auto" | "disabled"
-  autoshare?: boolean
-  disabled_providers?: Array<string>
-  enabled_providers?: Array<string>
-  model?: string
-  small_model?: string
-  default_agent?: string
-  username?: string
-  mode?: {
-    build?: AgentConfigEncoded
-    plan?: AgentConfigEncoded
-    [key: string]: AgentConfigEncoded | undefined
-  }
-  agent?: {
-    plan?: AgentConfigEncoded
-    build?: AgentConfigEncoded
-    general?: AgentConfigEncoded
-    explore?: AgentConfigEncoded
-    scout?: AgentConfigEncoded
-    title?: AgentConfigEncoded
-    summary?: AgentConfigEncoded
-    compaction?: AgentConfigEncoded
-    [key: string]: AgentConfigEncoded | undefined
-  }
-  provider?: {
-    [key: string]: ProviderConfig
-  }
-  mcp?: {
-    [key: string]:
-      | McpLocalConfig
-      | McpRemoteConfig
-      | {
-          enabled: boolean
-        }
-  }
-  /**
-   * Enable or configure formatters. Omit or set to false to disable, true to enable built-ins, or an object to enable built-ins with overrides.
-   */
-  formatter?:
-    | boolean
-    | {
-        [key: string]: {
-          disabled?: boolean
-          command?: Array<string>
-          environment?: {
-            [key: string]: string
-          }
-          extensions?: Array<string>
-        }
-      }
-  /**
-   * Enable or configure LSP servers. Omit or set to false to disable, true to enable built-ins, or an object to enable built-ins with overrides.
-   */
-  lsp?:
-    | boolean
-    | {
-        [key: string]:
-          | {
-              disabled: true
-            }
-          | {
-              command: Array<string>
-              extensions?: Array<string>
-              disabled?: boolean
-              env?: {
-                [key: string]: string
-              }
-              initialization?: {
-                [key: string]: unknown
-              }
-            }
-      }
-  instructions?: Array<string>
-  layout?: LayoutConfig
-  permission?: PermissionConfigEncoded
-  tools?: {
-    [key: string]: boolean
-  }
-  attachment?: AttachmentConfig
-  enterprise?: {
-    url?: string
-  }
-  tool_output?: {
-    max_lines?: number
-    max_bytes?: number
-  }
-  webfetch?: {
-    max_response_bytes?: number
-    default_timeout?: number
-    max_timeout?: number
-  }
-  compaction?: {
-    auto?: boolean
-    prune?: boolean
-    tail_turns?: number
-    preserve_recent_tokens?: number
-    reserved?: number
-    prune_minimum_tokens?: number
-    prune_protect_tokens?: number
-    tool_output_max_chars?: number
-    min_preserve_recent_tokens?: number
-    max_preserve_recent_tokens?: number
-    prune_protected_tools?: Array<string>
-    summary_max_tokens?: number
-    autocontinue?: boolean
-    context_limit?: number
-  }
-  experimental?: {
-    disable_paste_summary?: boolean
-    batch_tool?: boolean
-    openTelemetry?: boolean
-    primary_tools?: Array<string>
-    continue_loop_on_deny?: boolean
-    mcp_timeout?: number
-    predict_next_prompt?: boolean
-  }
-  search?: {
-    embedding?: {
-      provider?: "local" | "openai"
-      model?: string
-      dimension?: number
-      openaiApiKey?: string
-    }
-  }
-}
-
-export type AttachmentConfig = {
-  image?: ImageAttachmentConfig
-}
-
-export type ImageAttachmentConfig = {
-  auto_resize?: boolean
-  max_width?: number
-  max_height?: number
-  max_base64_bytes?: number
-}
-
-export type PermissionConfigEncoded =
-  | PermissionActionConfig
-  | {
-      [key: string]: PermissionRuleConfig
-    }
-
-export type PermissionRuleConfig = PermissionActionConfig | PermissionObjectConfig
-
-export type PermissionObjectConfig = {
-  [key: string]: PermissionActionConfig
-}
-
-export type PermissionActionConfig = "ask" | "allow" | "deny"
-
-/**
- * @deprecated Always uses stretch layout.
- */
-export type LayoutConfig = "auto" | "stretch"
-
-export type ProviderConfig = {
-  api?: string
-  supportsMaxOutputTokens?: boolean
-  name?: string
-  env?: Array<string>
-  id?: string
-  npm?: string
-  whitelist?: Array<string>
-  blacklist?: Array<string>
-  options?: {
-    apiKey?: string
-    baseURL?: string
-    enterpriseUrl?: string
-    setCacheKey?: boolean
-    timeout?: number | false
-    chunkTimeout?: number | false
-    [key: string]: unknown
-  }
-  models?: {
-    [key: string]: {
-      id?: string
-      name?: string
-      family?: string
-      release_date?: string
-      attachment?: boolean
-      reasoning?: boolean
-      temperature?: boolean
-      tool_call?: boolean
-      interleaved?:
-        | true
-        | {
-            field: "reasoning_content" | "reasoning_details"
-          }
-      cost?: {
-        input: number
-        output: number
-        cache_read?: number
-        cache_write?: number
-        context_over_200k?: {
-          input: number
-          output: number
-          cache_read?: number
-          cache_write?: number
-        }
-      }
-      limit?: {
-        context: number
-        input?: number
-        output: number
-      }
-      modalities?: {
-        input: Array<"text" | "audio" | "image" | "video" | "pdf">
-        output: Array<"text" | "audio" | "image" | "video" | "pdf">
-      }
-      experimental?: boolean
-      status?: "alpha" | "beta" | "deprecated" | "active"
-      provider?: {
-        npm?: string
-        api?: string
-        supportsMaxOutputTokens?: boolean
-      }
-      options?: {
-        [key: string]: unknown
-      }
-      headers?: {
-        [key: string]: string
-      }
-      /**
-       * Variant-specific configuration
-       */
-      variants?: {
-        [key: string]: {
-          disabled?: boolean
-          [key: string]: unknown
-        }
-      }
-    }
-  }
-}
-
-export type AgentConfigEncoded = {
-  model?: string
-  variant?: string
-  temperature?: number
-  top_p?: number
-  prompt?: string
-  /**
-   * @deprecated Use 'permission' field instead
-   */
-  tools?:
-    | {
-        [key: string]: boolean
-      }
-    | Array<string>
-  disable?: boolean
-  description?: string
-  mode?: "subagent" | "primary" | "all"
-  hidden?: boolean
-  options?: {
-    [key: string]: unknown
-  }
-  /**
-   * Hex color code (e.g., #FF5733) or theme color (e.g., primary)
-   */
-  color?: string | "primary" | "secondary" | "accent" | "success" | "warning" | "error" | "info"
-  steps?: number
-  maxSteps?: number
-  permission?: PermissionConfigEncoded
-  [key: string]: unknown
-}
-
-export type ReferenceConfig = {
-  [key: string]: ReferenceConfigEntry
-}
-
-export type ReferenceConfigEntry =
-  | string
-  | {
-      /**
-       * Git repository URL, host/path reference, or GitHub owner/repo shorthand
-       */
-      repository: string
-      branch?: string
-    }
-  | {
-      /**
-       * Absolute path, ~/ path, or workspace-relative path to a local reference directory
-       */
-      path: string
-    }
-
-/**
- * Server configuration for opencode serve and web commands
- */
-export type ServerConfig = {
-  port?: number
-  hostname?: string
-  mdns?: boolean
-  mdnsDomain?: string
-  cors?: Array<string>
-}
-
-/**
- * Log level
- */
-export type LogLevel = "DEBUG" | "INFO" | "WARN" | "ERROR"
-
-export type Config1 = {
-  $schema?: string
-  shell?: string
-  logLevel?: LogLevel
-  server?: ServerConfig
-  command?: {
-    [key: string]: {
-      template: string
-      description?: string
-      agent?: string
-      model?: string
-      subtask?: boolean
-    }
-  }
-  skills?: {
-    paths?: Array<string>
-    urls?: Array<string>
-    autoMatch?: boolean
-    /**
-     * Number of top-matching skills to inject (default: 3)
-     */
-    autoMatchCount?: number | "Infinity" | "-Infinity" | "NaN"
-    /**
-     * Minimum cosine similarity threshold (0-1, default: 0.25). Skills below this score are not injected.
-     */
-    autoMatchThreshold?: number | "Infinity" | "-Infinity" | "NaN"
-  }
-  reference?: ReferenceConfig
-  watcher?: {
-    ignore?: Array<string>
-  }
-  snapshot?: boolean
-  plugin?: Array<
-    | string
-    | [
-        string,
-        {
-          [key: string]: unknown
-        },
-      ]
-  >
-  share?: "manual" | "auto" | "disabled"
-  autoshare?: boolean
-  disabled_providers?: Array<string>
-  enabled_providers?: Array<string>
-  model?: string
-  small_model?: string
-  default_agent?: string
-  username?: string
-  mode?: {
-    build?: AgentConfigEncoded
-    plan?: AgentConfigEncoded
-    [key: string]: AgentConfigEncoded | undefined
-  }
-  agent?: {
-    plan?: AgentConfigEncoded
-    build?: AgentConfigEncoded
-    general?: AgentConfigEncoded
-    explore?: AgentConfigEncoded
-    scout?: AgentConfigEncoded
-    title?: AgentConfigEncoded
-    summary?: AgentConfigEncoded
-    compaction?: AgentConfigEncoded
-    [key: string]: AgentConfigEncoded | undefined
-  }
-  provider?: {
-    [key: string]: ProviderConfig
-  }
-  mcp?: {
-    [key: string]:
-      | McpLocalConfig
-      | McpRemoteConfig
-      | {
-          enabled: boolean
-        }
-  }
-  /**
-   * Enable or configure formatters. Omit or set to false to disable, true to enable built-ins, or an object to enable built-ins with overrides.
-   */
-  formatter?:
-    | boolean
-    | {
-        [key: string]: {
-          disabled?: boolean
-          command?: Array<string>
-          environment?: {
-            [key: string]: string
-          }
-          extensions?: Array<string>
-        }
-      }
-  /**
-   * Enable or configure LSP servers. Omit or set to false to disable, true to enable built-ins, or an object to enable built-ins with overrides.
-   */
-  lsp?:
-    | boolean
-    | {
-        [key: string]:
-          | {
-              disabled: true
-            }
-          | {
-              command: Array<string>
-              extensions?: Array<string>
-              disabled?: boolean
-              env?: {
-                [key: string]: string
-              }
-              initialization?: {
-                [key: string]: unknown
-              }
-            }
-      }
-  instructions?: Array<string>
-  layout?: LayoutConfig
-  permission?: PermissionConfigEncoded
-  tools?: {
-    [key: string]: boolean
-  }
-  attachment?: AttachmentConfig
-  enterprise?: {
-    url?: string
-  }
-  tool_output?: {
-    max_lines?: number
-    max_bytes?: number
-  }
-  webfetch?: {
-    max_response_bytes?: number
-    default_timeout?: number
-    max_timeout?: number
-  }
-  compaction?: {
-    auto?: boolean
-    prune?: boolean
-    tail_turns?: number
-    preserve_recent_tokens?: number
-    reserved?: number
-    prune_minimum_tokens?: number
-    prune_protect_tokens?: number
-    tool_output_max_chars?: number
-    min_preserve_recent_tokens?: number
-    max_preserve_recent_tokens?: number
-    prune_protected_tools?: Array<string>
-    summary_max_tokens?: number
-    autocontinue?: boolean
-    context_limit?: number
-  }
-  experimental?: {
-    disable_paste_summary?: boolean
-    batch_tool?: boolean
-    openTelemetry?: boolean
-    primary_tools?: Array<string>
-    continue_loop_on_deny?: boolean
-    mcp_timeout?: number
-    predict_next_prompt?: boolean
-  }
-  search?: {
-    embedding?: {
-      provider?: "local" | "openai"
-      model?: string
-      dimension?: number
-      openaiApiKey?: string
-    }
-  }
-}
-
-export type Config3 = {
-  $schema?: string
-  shell?: string
-  logLevel?: LogLevel
-  server?: ServerConfig
-  command?: {
-    [key: string]: {
-      template: string
-      description?: string
-      agent?: string
-      model?: string
-      subtask?: boolean
-    }
-  }
-  skills?: {
-    paths?: Array<string>
-    urls?: Array<string>
-    autoMatch?: boolean
-    /**
-     * Number of top-matching skills to inject (default: 3)
-     */
-    autoMatchCount?: number | "Infinity" | "-Infinity" | "NaN"
-    /**
-     * Minimum cosine similarity threshold (0-1, default: 0.25). Skills below this score are not injected.
-     */
-    autoMatchThreshold?: number | "Infinity" | "-Infinity" | "NaN"
-  }
-  reference?: ReferenceConfig
-  watcher?: {
-    ignore?: Array<string>
-  }
-  snapshot?: boolean
-  plugin?: Array<
-    | string
-    | [
-        string,
-        {
-          [key: string]: unknown
-        },
-      ]
-  >
-  share?: "manual" | "auto" | "disabled"
-  autoshare?: boolean
-  disabled_providers?: Array<string>
-  enabled_providers?: Array<string>
-  model?: string
-  small_model?: string
-  default_agent?: string
-  username?: string
-  mode?: {
-    build?: AgentConfigEncoded
-    plan?: AgentConfigEncoded
-    [key: string]: AgentConfigEncoded | undefined
-  }
-  agent?: {
-    plan?: AgentConfigEncoded
-    build?: AgentConfigEncoded
-    general?: AgentConfigEncoded
-    explore?: AgentConfigEncoded
-    scout?: AgentConfigEncoded
-    title?: AgentConfigEncoded
-    summary?: AgentConfigEncoded
-    compaction?: AgentConfigEncoded
-    [key: string]: AgentConfigEncoded | undefined
-  }
-  provider?: {
-    [key: string]: ProviderConfig
-  }
-  mcp?: {
-    [key: string]:
-      | McpLocalConfig
-      | McpRemoteConfig
-      | {
-          enabled: boolean
-        }
-  }
-  /**
-   * Enable or configure formatters. Omit or set to false to disable, true to enable built-ins, or an object to enable built-ins with overrides.
-   */
-  formatter?:
-    | boolean
-    | {
-        [key: string]: {
-          disabled?: boolean
-          command?: Array<string>
-          environment?: {
-            [key: string]: string
-          }
-          extensions?: Array<string>
-        }
-      }
-  /**
-   * Enable or configure LSP servers. Omit or set to false to disable, true to enable built-ins, or an object to enable built-ins with overrides.
-   */
-  lsp?:
-    | boolean
-    | {
-        [key: string]:
-          | {
-              disabled: true
-            }
-          | {
-              command: Array<string>
-              extensions?: Array<string>
-              disabled?: boolean
-              env?: {
-                [key: string]: string
-              }
-              initialization?: {
-                [key: string]: unknown
-              }
-            }
-      }
-  instructions?: Array<string>
-  layout?: LayoutConfig
-  permission?: PermissionConfigEncoded
-  tools?: {
-    [key: string]: boolean
-  }
-  attachment?: AttachmentConfig
-  enterprise?: {
-    url?: string
-  }
-  tool_output?: {
-    max_lines?: number
-    max_bytes?: number
-  }
-  webfetch?: {
-    max_response_bytes?: number
-    default_timeout?: number
-    max_timeout?: number
-  }
-  compaction?: {
-    auto?: boolean
-    prune?: boolean
-    tail_turns?: number
-    preserve_recent_tokens?: number
-    reserved?: number
-    prune_minimum_tokens?: number
-    prune_protect_tokens?: number
-    tool_output_max_chars?: number
-    min_preserve_recent_tokens?: number
-    max_preserve_recent_tokens?: number
-    prune_protected_tools?: Array<string>
-    summary_max_tokens?: number
-    autocontinue?: boolean
-    context_limit?: number
-  }
-  experimental?: {
-    disable_paste_summary?: boolean
-    batch_tool?: boolean
-    openTelemetry?: boolean
-    primary_tools?: Array<string>
-    continue_loop_on_deny?: boolean
-    mcp_timeout?: number
-    predict_next_prompt?: boolean
-  }
-  search?: {
-    embedding?: {
-      provider?: "local" | "openai"
-      model?: string
-      dimension?: number
-      openaiApiKey?: string
-    }
-  }
-}
-
-export type Config2 = {
-  $schema?: string
-  shell?: string
-  logLevel?: LogLevel
-  server?: ServerConfig
-  command?: {
-    [key: string]: {
-      template: string
-      description?: string
-      agent?: string
-      model?: string
-      subtask?: boolean
-    }
-  }
-  skills?: {
-    paths?: Array<string>
-    urls?: Array<string>
-    autoMatch?: boolean
-    /**
-     * Number of top-matching skills to inject (default: 3)
-     */
-    autoMatchCount?: number | "Infinity" | "-Infinity" | "NaN"
-    /**
-     * Minimum cosine similarity threshold (0-1, default: 0.25). Skills below this score are not injected.
-     */
-    autoMatchThreshold?: number | "Infinity" | "-Infinity" | "NaN"
-  }
-  reference?: ReferenceConfig
-  watcher?: {
-    ignore?: Array<string>
-  }
-  snapshot?: boolean
-  plugin?: Array<
-    | string
-    | [
-        string,
-        {
-          [key: string]: unknown
-        },
-      ]
-  >
-  share?: "manual" | "auto" | "disabled"
-  autoshare?: boolean
-  disabled_providers?: Array<string>
-  enabled_providers?: Array<string>
-  model?: string
-  small_model?: string
-  default_agent?: string
-  username?: string
-  mode?: {
-    build?: AgentConfigEncoded
-    plan?: AgentConfigEncoded
-    [key: string]: AgentConfigEncoded | undefined
-  }
-  agent?: {
-    plan?: AgentConfigEncoded
-    build?: AgentConfigEncoded
-    general?: AgentConfigEncoded
-    explore?: AgentConfigEncoded
-    scout?: AgentConfigEncoded
-    title?: AgentConfigEncoded
-    summary?: AgentConfigEncoded
-    compaction?: AgentConfigEncoded
-    [key: string]: AgentConfigEncoded | undefined
-  }
-  provider?: {
-    [key: string]: ProviderConfig
-  }
-  mcp?: {
-    [key: string]:
-      | McpLocalConfig
-      | McpRemoteConfig
-      | {
-          enabled: boolean
-        }
-  }
-  /**
-   * Enable or configure formatters. Omit or set to false to disable, true to enable built-ins, or an object to enable built-ins with overrides.
-   */
-  formatter?:
-    | boolean
-    | {
-        [key: string]: {
-          disabled?: boolean
-          command?: Array<string>
-          environment?: {
-            [key: string]: string
-          }
-          extensions?: Array<string>
-        }
-      }
-  /**
-   * Enable or configure LSP servers. Omit or set to false to disable, true to enable built-ins, or an object to enable built-ins with overrides.
-   */
-  lsp?:
-    | boolean
-    | {
-        [key: string]:
-          | {
-              disabled: true
-            }
-          | {
-              command: Array<string>
-              extensions?: Array<string>
-              disabled?: boolean
-              env?: {
-                [key: string]: string
-              }
-              initialization?: {
-                [key: string]: unknown
-              }
-            }
-      }
-  instructions?: Array<string>
-  layout?: LayoutConfig
-  permission?: PermissionConfigEncoded
-  tools?: {
-    [key: string]: boolean
-  }
-  attachment?: AttachmentConfig
-  enterprise?: {
-    url?: string
-  }
-  tool_output?: {
-    max_lines?: number
-    max_bytes?: number
-  }
-  webfetch?: {
-    max_response_bytes?: number
-    default_timeout?: number
-    max_timeout?: number
-  }
-  compaction?: {
-    auto?: boolean
-    prune?: boolean
-    tail_turns?: number
-    preserve_recent_tokens?: number
-    reserved?: number
-    prune_minimum_tokens?: number
-    prune_protect_tokens?: number
-    tool_output_max_chars?: number
-    min_preserve_recent_tokens?: number
-    max_preserve_recent_tokens?: number
-    prune_protected_tools?: Array<string>
-    summary_max_tokens?: number
-    autocontinue?: boolean
-    context_limit?: number
-  }
-  experimental?: {
-    disable_paste_summary?: boolean
-    batch_tool?: boolean
-    openTelemetry?: boolean
-    primary_tools?: Array<string>
-    continue_loop_on_deny?: boolean
-    mcp_timeout?: number
-    predict_next_prompt?: boolean
-  }
-  search?: {
-    embedding?: {
-      provider?: "local" | "openai"
-      model?: string
-      dimension?: number
-      openaiApiKey?: string
-    }
-  }
-}
-
-export type Config = {
-  $schema?: string
-  shell?: string
-  logLevel?: LogLevel
-  server?: ServerConfig
-  command?: {
-    [key: string]: {
-      template: string
-      description?: string
-      agent?: string
-      model?: string
-      subtask?: boolean
-    }
-  }
-  skills?: {
-    paths?: Array<string>
-    urls?: Array<string>
-    autoMatch?: boolean
-    /**
-     * Number of top-matching skills to inject (default: 3)
-     */
-    autoMatchCount?: number | "Infinity" | "-Infinity" | "NaN"
-    /**
-     * Minimum cosine similarity threshold (0-1, default: 0.25). Skills below this score are not injected.
-     */
-    autoMatchThreshold?: number | "Infinity" | "-Infinity" | "NaN"
-  }
-  reference?: ReferenceConfig
-  watcher?: {
-    ignore?: Array<string>
-  }
-  snapshot?: boolean
-  plugin?: Array<
-    | string
-    | [
-        string,
-        {
-          [key: string]: unknown
-        },
-      ]
-  >
-  share?: "manual" | "auto" | "disabled"
-  autoshare?: boolean
-  disabled_providers?: Array<string>
-  enabled_providers?: Array<string>
-  model?: string
-  small_model?: string
-  default_agent?: string
-  username?: string
-  mode?: {
-    build?: AgentConfigEncoded
-    plan?: AgentConfigEncoded
-    [key: string]: AgentConfigEncoded | undefined
-  }
-  agent?: {
-    plan?: AgentConfigEncoded
-    build?: AgentConfigEncoded
-    general?: AgentConfigEncoded
-    explore?: AgentConfigEncoded
-    scout?: AgentConfigEncoded
-    title?: AgentConfigEncoded
-    summary?: AgentConfigEncoded
-    compaction?: AgentConfigEncoded
-    [key: string]: AgentConfigEncoded | undefined
-  }
-  provider?: {
-    [key: string]: ProviderConfig
-  }
-  mcp?: {
-    [key: string]:
-      | McpLocalConfig
-      | McpRemoteConfig
-      | {
-          enabled: boolean
-        }
-  }
-  /**
-   * Enable or configure formatters. Omit or set to false to disable, true to enable built-ins, or an object to enable built-ins with overrides.
-   */
-  formatter?:
-    | boolean
-    | {
-        [key: string]: {
-          disabled?: boolean
-          command?: Array<string>
-          environment?: {
-            [key: string]: string
-          }
-          extensions?: Array<string>
-        }
-      }
-  /**
-   * Enable or configure LSP servers. Omit or set to false to disable, true to enable built-ins, or an object to enable built-ins with overrides.
-   */
-  lsp?:
-    | boolean
-    | {
-        [key: string]:
-          | {
-              disabled: true
-            }
-          | {
-              command: Array<string>
-              extensions?: Array<string>
-              disabled?: boolean
-              env?: {
-                [key: string]: string
-              }
-              initialization?: {
-                [key: string]: unknown
-              }
-            }
-      }
-  instructions?: Array<string>
-  layout?: LayoutConfig
-  permission?: PermissionConfigEncoded
-  tools?: {
-    [key: string]: boolean
-  }
-  attachment?: AttachmentConfig
-  enterprise?: {
-    url?: string
-  }
-  tool_output?: {
-    max_lines?: number
-    max_bytes?: number
-  }
-  webfetch?: {
-    max_response_bytes?: number
-    default_timeout?: number
-    max_timeout?: number
-  }
-  compaction?: {
-    auto?: boolean
-    prune?: boolean
-    tail_turns?: number
-    preserve_recent_tokens?: number
-    reserved?: number
-    prune_minimum_tokens?: number
-    prune_protect_tokens?: number
-    tool_output_max_chars?: number
-    min_preserve_recent_tokens?: number
-    max_preserve_recent_tokens?: number
-    prune_protected_tools?: Array<string>
-    summary_max_tokens?: number
-    autocontinue?: boolean
-    context_limit?: number
-  }
-  experimental?: {
-    disable_paste_summary?: boolean
-    batch_tool?: boolean
-    openTelemetry?: boolean
-    primary_tools?: Array<string>
-    continue_loop_on_deny?: boolean
-    mcp_timeout?: number
-    predict_next_prompt?: boolean
-  }
-  search?: {
-    embedding?: {
-      provider?: "local" | "openai"
-      model?: string
-      dimension?: number
-      openaiApiKey?: string
-    }
   }
 }
 
@@ -2805,11 +798,11 @@ export type GlobalEvent = {
     | EventCommandExecuted
     | EventProjectUpdated
     | EventVcsBranchUpdated
-    | EventWorktreeReady
-    | EventWorktreeFailed
     | EventWorkspaceReady
     | EventWorkspaceFailed
     | EventWorkspaceStatus
+    | EventWorktreeReady
+    | EventWorktreeFailed
     | EventPtyCreated
     | EventPtyUpdated
     | EventPtyExited
@@ -2900,29 +893,920 @@ export type GlobalEvent = {
     | SyncEventSessionDeleted
 }
 
-export type Auth = OAuthEncoded | ApiAuthEncoded | WellKnownAuthEncoded
+/**
+ * Log level
+ */
+export type LogLevel = "DEBUG" | "INFO" | "WARN" | "ERROR"
 
-export type WellKnownAuthEncoded = {
-  type: "wellknown"
-  key: string
-  token: string
+/**
+ * Server configuration for opencode serve and web commands
+ */
+export type ServerConfig = {
+  port?: number
+  hostname?: string
+  mdns?: boolean
+  mdnsDomain?: string
+  cors?: Array<string>
 }
 
-export type ApiAuthEncoded = {
-  type: "api"
-  key: string
-  metadata?: {
-    [key: string]: string
+export type ReferenceConfigEntry =
+  | string
+  | {
+      /**
+       * Git repository URL, host/path reference, or GitHub owner/repo shorthand
+       */
+      repository: string
+      branch?: string
+    }
+  | {
+      /**
+       * Absolute path, ~/ path, or workspace-relative path to a local reference directory
+       */
+      path: string
+    }
+
+export type ReferenceConfig = {
+  [key: string]: ReferenceConfigEntry
+}
+
+export type PermissionActionConfig = "ask" | "allow" | "deny"
+
+export type PermissionObjectConfig = {
+  [key: string]: PermissionActionConfig
+}
+
+export type PermissionRuleConfig = PermissionActionConfig | PermissionObjectConfig
+
+export type PermissionConfig =
+  | PermissionActionConfig
+  | {
+      read?: PermissionRuleConfig
+      edit?: PermissionRuleConfig
+      glob?: PermissionRuleConfig
+      grep?: PermissionRuleConfig
+      list?: PermissionRuleConfig
+      bash?: PermissionRuleConfig
+      task?: PermissionRuleConfig
+      external_directory?: PermissionRuleConfig
+      todowrite?: PermissionActionConfig
+      question?: PermissionActionConfig
+      webfetch?: PermissionActionConfig
+      websearch?: PermissionActionConfig
+      codesearch?: PermissionActionConfig
+      repo_clone?: PermissionRuleConfig
+      repo_overview?: PermissionRuleConfig
+      lsp?: PermissionRuleConfig
+      doom_loop?: PermissionActionConfig
+      skill?: PermissionRuleConfig
+      [key: string]: PermissionRuleConfig | PermissionActionConfig | undefined
+    }
+
+export type AgentConfig = {
+  model?: string
+  variant?: string
+  temperature?: number
+  top_p?: number
+  prompt?: string
+  /**
+   * @deprecated Use 'permission' field instead
+   */
+  tools?:
+    | {
+        [key: string]: boolean
+      }
+    | Array<string>
+  disable?: boolean
+  description?: string
+  mode?: "subagent" | "primary" | "all"
+  hidden?: boolean
+  options?: {
+    [key: string]: unknown
+  }
+  /**
+   * Hex color code (e.g., #FF5733) or theme color (e.g., primary)
+   */
+  color?: string | "primary" | "secondary" | "accent" | "success" | "warning" | "error" | "info"
+  steps?: number
+  maxSteps?: number
+  permission?: PermissionConfig
+  [key: string]: unknown
+}
+
+export type ProviderConfig = {
+  api?: string
+  supportsMaxOutputTokens?: boolean
+  name?: string
+  env?: Array<string>
+  id?: string
+  npm?: string
+  whitelist?: Array<string>
+  blacklist?: Array<string>
+  options?: {
+    apiKey?: string
+    baseURL?: string
+    enterpriseUrl?: string
+    setCacheKey?: boolean
+    timeout?: number | false
+    chunkTimeout?: number | false
+    [key: string]: unknown
+  }
+  models?: {
+    [key: string]: {
+      id?: string
+      name?: string
+      family?: string
+      release_date?: string
+      attachment?: boolean
+      reasoning?: boolean
+      temperature?: boolean
+      tool_call?: boolean
+      interleaved?:
+        | true
+        | {
+            field: "reasoning_content" | "reasoning_details"
+          }
+      cost?: {
+        input: number
+        output: number
+        cache_read?: number
+        cache_write?: number
+        context_over_200k?: {
+          input: number
+          output: number
+          cache_read?: number
+          cache_write?: number
+        }
+      }
+      limit?: {
+        context: number
+        input?: number
+        output: number
+      }
+      modalities?: {
+        input: Array<"text" | "audio" | "image" | "video" | "pdf">
+        output: Array<"text" | "audio" | "image" | "video" | "pdf">
+      }
+      experimental?: boolean
+      status?: "alpha" | "beta" | "deprecated" | "active"
+      provider?: {
+        npm?: string
+        api?: string
+        supportsMaxOutputTokens?: boolean
+      }
+      options?: {
+        [key: string]: unknown
+      }
+      headers?: {
+        [key: string]: string
+      }
+      /**
+       * Variant-specific configuration
+       */
+      variants?: {
+        [key: string]: {
+          disabled?: boolean
+          [key: string]: unknown
+        }
+      }
+    }
   }
 }
 
-export type OAuthEncoded = {
-  type: "oauth"
-  refresh: string
-  access: string
-  expires: number
-  accountId?: string
-  enterpriseUrl?: string
+export type McpLocalConfig = {
+  /**
+   * Type of MCP server connection
+   */
+  type: "local"
+  /**
+   * Command and arguments to run the MCP server
+   */
+  command: Array<string>
+  environment?: {
+    [key: string]: string
+  }
+  enabled?: boolean
+  timeout?: number
+}
+
+export type McpOAuthConfig = {
+  clientId?: string
+  clientSecret?: string
+  scope?: string
+  redirectUri?: string
+}
+
+export type McpRemoteConfig = {
+  /**
+   * Type of MCP server connection
+   */
+  type: "remote"
+  /**
+   * URL of the remote MCP server
+   */
+  url: string
+  enabled?: boolean
+  headers?: {
+    [key: string]: string
+  }
+  /**
+   * OAuth authentication configuration for the MCP server. Set to false to disable OAuth auto-detection.
+   */
+  oauth?: McpOAuthConfig | false
+  timeout?: number
+}
+
+/**
+ * @deprecated Always uses stretch layout.
+ */
+export type LayoutConfig = "auto" | "stretch"
+
+export type ImageAttachmentConfig = {
+  auto_resize?: boolean
+  max_width?: number
+  max_height?: number
+  max_base64_bytes?: number
+}
+
+export type AttachmentConfig = {
+  image?: ImageAttachmentConfig
+}
+
+export type Config = {
+  $schema?: string
+  shell?: string
+  logLevel?: LogLevel
+  server?: ServerConfig
+  command?: {
+    [key: string]: {
+      template: string
+      description?: string
+      agent?: string
+      model?: string
+      subtask?: boolean
+    }
+  }
+  skills?: {
+    paths?: Array<string>
+    urls?: Array<string>
+    autoMatch?: boolean
+    /**
+     * Number of top-matching skills to inject (default: 3)
+     */
+    autoMatchCount?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+    /**
+     * Minimum cosine similarity threshold (0-1, default: 0.25). Skills below this score are not injected.
+     */
+    autoMatchThreshold?: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+  }
+  reference?: ReferenceConfig
+  watcher?: {
+    ignore?: Array<string>
+  }
+  snapshot?: boolean
+  plugin?: Array<
+    | string
+    | [
+        string,
+        {
+          [key: string]: unknown
+        },
+      ]
+  >
+  share?: "manual" | "auto" | "disabled"
+  autoshare?: boolean
+  disabled_providers?: Array<string>
+  enabled_providers?: Array<string>
+  model?: string
+  small_model?: string
+  default_agent?: string
+  username?: string
+  mode?: {
+    build?: AgentConfig
+    plan?: AgentConfig
+    [key: string]: AgentConfig | undefined
+  }
+  agent?: {
+    plan?: AgentConfig
+    build?: AgentConfig
+    general?: AgentConfig
+    explore?: AgentConfig
+    scout?: AgentConfig
+    title?: AgentConfig
+    summary?: AgentConfig
+    compaction?: AgentConfig
+    [key: string]: AgentConfig | undefined
+  }
+  provider?: {
+    [key: string]: ProviderConfig
+  }
+  mcp?: {
+    [key: string]:
+      | McpLocalConfig
+      | McpRemoteConfig
+      | {
+          enabled: boolean
+        }
+  }
+  /**
+   * Enable or configure formatters. Omit or set to false to disable, true to enable built-ins, or an object to enable built-ins with overrides.
+   */
+  formatter?:
+    | boolean
+    | {
+        [key: string]: {
+          disabled?: boolean
+          command?: Array<string>
+          environment?: {
+            [key: string]: string
+          }
+          extensions?: Array<string>
+        }
+      }
+  /**
+   * Enable or configure LSP servers. Omit or set to false to disable, true to enable built-ins, or an object to enable built-ins with overrides.
+   */
+  lsp?:
+    | boolean
+    | {
+        [key: string]:
+          | {
+              disabled: true
+            }
+          | {
+              command: Array<string>
+              extensions?: Array<string>
+              disabled?: boolean
+              env?: {
+                [key: string]: string
+              }
+              initialization?: {
+                [key: string]: unknown
+              }
+            }
+      }
+  instructions?: Array<string>
+  layout?: LayoutConfig
+  permission?: PermissionConfig
+  tools?: {
+    [key: string]: boolean
+  }
+  attachment?: AttachmentConfig
+  enterprise?: {
+    url?: string
+  }
+  tool_output?: {
+    max_lines?: number
+    max_bytes?: number
+  }
+  webfetch?: {
+    max_response_bytes?: number
+    default_timeout?: number
+    max_timeout?: number
+  }
+  compaction?: {
+    auto?: boolean
+    prune?: boolean
+    tail_turns?: number
+    preserve_recent_tokens?: number
+    reserved?: number
+    prune_minimum_tokens?: number
+    prune_protect_tokens?: number
+    tool_output_max_chars?: number
+    min_preserve_recent_tokens?: number
+    max_preserve_recent_tokens?: number
+    prune_protected_tools?: Array<string>
+    summary_max_tokens?: number
+    autocontinue?: boolean
+    context_limit?: number
+  }
+  experimental?: {
+    disable_paste_summary?: boolean
+    batch_tool?: boolean
+    openTelemetry?: boolean
+    primary_tools?: Array<string>
+    continue_loop_on_deny?: boolean
+    mcp_timeout?: number
+    predict_next_prompt?: boolean
+  }
+  search?: {
+    embedding?: {
+      provider?: "local" | "openai"
+      model?: string
+      dimension?: number
+      openaiApiKey?: string
+    }
+  }
+}
+
+export type Model = {
+  id: string
+  providerID: string
+  api: {
+    id: string
+    url: string
+    npm: string
+    supportsMaxOutputTokens?: boolean
+  }
+  name: string
+  family?: string
+  capabilities: {
+    temperature: boolean
+    reasoning: boolean
+    attachment: boolean
+    toolcall: boolean
+    input: {
+      text: boolean
+      audio: boolean
+      image: boolean
+      video: boolean
+      pdf: boolean
+    }
+    output: {
+      text: boolean
+      audio: boolean
+      image: boolean
+      video: boolean
+      pdf: boolean
+    }
+    interleaved:
+      | boolean
+      | {
+          field: "reasoning_content" | "reasoning_details"
+        }
+  }
+  cost: {
+    input: number
+    output: number
+    cache: {
+      read: number
+      write: number
+    }
+    experimentalOver200K?: {
+      input: number
+      output: number
+      cache: {
+        read: number
+        write: number
+      }
+    }
+  }
+  limit: {
+    context: number
+    input?: number
+    output: number
+  }
+  status: "alpha" | "beta" | "deprecated" | "active"
+  options: {
+    [key: string]: unknown
+  }
+  headers: {
+    [key: string]: string
+  }
+  release_date: string
+  variants?: {
+    [key: string]: {
+      [key: string]: unknown
+    }
+  }
+}
+
+export type Provider = {
+  id: string
+  name: string
+  source: "env" | "config" | "custom" | "api"
+  env: Array<string>
+  key?: string
+  options: {
+    [key: string]: unknown
+  }
+  models: {
+    [key: string]: Model
+  }
+}
+
+export type ConsoleState = {
+  consoleManagedProviders: Array<string>
+  activeOrgName?: string
+  switchableOrgCount: number
+}
+
+export type ToolListItem = {
+  id: string
+  description: string
+  parameters: unknown
+}
+
+export type ToolList = Array<ToolListItem>
+
+export type ToolIds = Array<string>
+
+export type WorktreeCreateInput = {
+  name?: string
+  /**
+   * Additional startup script to run after the project's start command
+   */
+  startCommand?: string
+}
+
+export type Worktree = {
+  name: string
+  branch: string
+  directory: string
+}
+
+export type WorktreeRemoveInput = {
+  directory: string
+}
+
+export type WorktreeResetInput = {
+  directory: string
+}
+
+export type ProjectSummary = {
+  id: string
+  name?: string
+  worktree: string
+}
+
+export type GlobalSession = {
+  id: string
+  slug: string
+  projectID: string
+  workspaceID?: string
+  directory: string
+  path?: string
+  parentID?: string
+  summary?: {
+    additions: number
+    deletions: number
+    files: number
+    diffs?: Array<SnapshotFileDiff>
+  }
+  share?: {
+    url: string
+  }
+  title: string
+  agent?: string
+  model?: {
+    id: string
+    providerID: string
+    variant?: string
+  }
+  version: string
+  time: {
+    created: number
+    updated: number
+    compacting?: number
+    archived?: number
+  }
+  permission?: PermissionRuleset
+  revert?: {
+    messageID: string | string
+    partID?: string
+    snapshot?: string
+    diff?: string
+  }
+  project: ProjectSummary | null
+}
+
+export type McpResource = {
+  name: string
+  uri: string
+  description?: string
+  mimeType?: string
+  client: string
+}
+
+export type Symbol = {
+  name: string
+  kind: number
+  location: {
+    uri: string
+    range: Range
+  }
+}
+
+export type FileNode = {
+  name: string
+  path: string
+  absolute: string
+  type: "file" | "directory"
+  ignored: boolean
+}
+
+export type FileContent = {
+  type: "text" | "binary"
+  content: string
+  diff?: string
+  patch?: {
+    oldFileName?: string
+    newFileName?: string
+    oldHeader?: string
+    newHeader?: string
+    hunks: Array<{
+      oldStart: number
+      oldLines: number
+      newStart: number
+      newLines: number
+      lines: Array<string>
+    }>
+    index?: string
+  }
+  encoding?: "base64"
+  mimeType?: string
+}
+
+export type File = {
+  path: string
+  added: number
+  removed: number
+  status: "added" | "deleted" | "modified"
+}
+
+export type Path = {
+  home: string
+  state: string
+  config: string
+  worktree: string
+  directory: string
+}
+
+export type VcsInfo = {
+  branch?: string
+  default_branch?: string
+}
+
+export type VcsFileStatus = {
+  file: string
+  additions: number
+  deletions: number
+  status: "added" | "deleted" | "modified"
+}
+
+export type VcsFileDiff = {
+  file: string
+  patch?: string
+  additions: number
+  deletions: number
+  status?: "added" | "deleted" | "modified"
+}
+
+export type VcsApplyError = {
+  name: "VcsApplyError"
+  data: {
+    message: string
+    reason: "non-git" | "not-clean"
+  }
+}
+
+export type Command = {
+  name: string
+  description?: string
+  agent?: string
+  model?: string
+  source?: "command" | "mcp" | "skill"
+  template: string
+  subtask?: boolean
+  hints: Array<string>
+}
+
+export type Agent = {
+  name: string
+  description?: string
+  mode: "subagent" | "primary" | "all"
+  native?: boolean
+  hidden?: boolean
+  topP?: number
+  temperature?: number
+  color?: string
+  permission: PermissionRuleset
+  model?: {
+    modelID: string
+    providerID: string
+  }
+  variant?: string
+  prompt?: string
+  options: {
+    [key: string]: unknown
+  }
+  steps?: number
+}
+
+export type LspStatus = {
+  id: string
+  name: string
+  root: string
+  status: "connected" | "error"
+}
+
+export type FormatterStatus = {
+  name: string
+  extensions: Array<string>
+  enabled: boolean
+}
+
+export type McpUnsupportedOAuthError = {
+  error: string
+}
+
+export type NotFoundError = {
+  name: "NotFoundError"
+  data: {
+    message: string
+  }
+}
+
+export type EffectHttpApiErrorForbidden = {
+  _tag: "Forbidden"
+}
+
+export type ProviderAuthMethod = {
+  type: "oauth" | "api"
+  label: string
+  prompts?: Array<
+    | {
+        type: "text"
+        key: string
+        message: string
+        placeholder?: string
+        when?: {
+          key: string
+          op: "eq" | "neq"
+          value: string
+        }
+      }
+    | {
+        type: "select"
+        key: string
+        message: string
+        options: Array<{
+          label: string
+          value: string
+          hint?: string
+        }>
+        when?: {
+          key: string
+          op: "eq" | "neq"
+          value: string
+        }
+      }
+  >
+}
+
+export type ProviderAuthAuthorization = {
+  url: string
+  method: "auto" | "code"
+  instructions: string
+}
+
+export type TextPartInput = {
+  id?: string
+  type: "text"
+  text: string
+  synthetic?: boolean
+  ignored?: boolean
+  time?: {
+    start: number
+    end?: number
+  }
+  metadata?: {
+    [key: string]: unknown
+  }
+}
+
+export type FilePartInput = {
+  id?: string
+  type: "file"
+  mime: string
+  filename?: string
+  url: string
+  source?: FilePartSource
+}
+
+export type AgentPartInput = {
+  id?: string
+  type: "agent"
+  name: string
+  source?: {
+    value: string
+    start: number
+    end: number
+  }
+}
+
+export type SubtaskPartInput = {
+  id?: string
+  type: "subtask"
+  prompt: string
+  description: string
+  agent: string
+  model?: {
+    providerID: string
+    modelID: string
+  }
+  command?: string
+}
+
+export type BadRequest = {
+  name: "BadRequest"
+  data: {
+    message: string
+  }
+}
+
+export type V2SessionsResponse = {
+  items: Array<SessionInfo>
+  cursor: {
+    previous?: string
+    next?: string
+  }
+}
+
+export type V2PromptResponse = {
+  user?: SessionMessageUser
+  assistant?: SessionMessageAssistant
+}
+
+export type V2CommandResponse = {
+  user?: SessionMessageUser
+  assistant?: SessionMessageAssistant
+}
+
+export type V2SessionMessagesResponse = {
+  items: Array<SessionMessage>
+  cursor: {
+    previous?: string
+    next?: string
+  }
+}
+
+export type PromptAppendPayload = {
+  type: "tui.prompt.append"
+  properties: {
+    text: string
+  }
+}
+
+export type CommandExecutePayload = {
+  type: "tui.command.execute"
+  properties: {
+    command:
+      | "session.list"
+      | "session.new"
+      | "session.share"
+      | "session.interrupt"
+      | "session.compact"
+      | "session.page.up"
+      | "session.page.down"
+      | "session.line.up"
+      | "session.line.down"
+      | "session.half.page.up"
+      | "session.half.page.down"
+      | "session.first"
+      | "session.last"
+      | "prompt.clear"
+      | "prompt.submit"
+      | "agent.cycle"
+      | string
+  }
+}
+
+export type ToastShowPayload = {
+  type: "tui.toast.show"
+  properties: {
+    title?: string
+    message: string
+    variant: "info" | "success" | "warning" | "error"
+    duration?: number
+  }
+}
+
+export type SessionSelectPayload = {
+  type: "tui.session.select"
+  properties: {
+    /**
+     * Session ID to navigate to
+     */
+    sessionID: string
+  }
+}
+
+export type Workspace = {
+  id: string
+  type: string
+  name: string
+  branch: string | null
+  directory: string | null
+  extra: unknown | null
+  projectID: string
+  timeUsed: number | "NaN" | "Infinity" | "-Infinity" | "Infinity" | "-Infinity" | "NaN"
+}
+
+export type WorkspaceWarpError = {
+  name: "WorkspaceWarpError"
+  data: {
+    message: string
+  }
 }
 
 export type SyncEventSessionNextAgentSwitched = {
@@ -2969,7 +1853,7 @@ export type SyncEventSessionNextPrompted = {
     data: {
       timestamp: number
       sessionID: string
-      prompt: PromptEncoded
+      prompt: Prompt
       agent: string
       model: {
         id: string
@@ -3269,7 +2153,7 @@ export type SyncEventSessionNextToolProgress = {
       structured: {
         [key: string]: unknown
       }
-      content: Array<ToolTextContentEncoded | ToolFileContentEncoded>
+      content: Array<ToolTextContent | ToolFileContent>
     }
   }
 }
@@ -3288,7 +2172,7 @@ export type SyncEventSessionNextToolSuccess = {
       structured: {
         [key: string]: unknown
       }
-      content: Array<ToolTextContentEncoded | ToolFileContentEncoded>
+      content: Array<ToolTextContent | ToolFileContent>
       provider: {
         executed: boolean
         metadata?: {
@@ -3659,1625 +2543,15 @@ export type SyncEventSessionDeleted = {
   }
 }
 
-export type SyncEventSessionDeleted11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.deleted.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      sessionID: string
-      info: Session
-    }
-  }
-}
-
-export type SyncEventSessionUpdated11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.updated.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      sessionID: string
-      info: {
-        id?: string
-        slug?: string
-        projectID?: string
-        workspaceID?: string
-        directory?: string
-        path?: string
-        parentID?: string
-        summary?: {
-          additions: number
-          deletions: number
-          files: number
-          diffs?: Array<SnapshotFileDiff>
-        }
-        share?: {
-          url?: string
-        }
-        title?: string
-        agent?: string
-        model?: {
-          id: string
-          providerID: string
-          variant?: string
-        }
-        version?: string
-        time?: {
-          created?: number
-          updated?: number
-          compacting?: number
-          archived?: number
-        }
-        permission?: PermissionRuleset
-        revert?: {
-          messageID: string | string
-          partID?: string
-          snapshot?: string
-          diff?: string
-        }
-      }
-    }
-  }
-}
-
-export type SyncEventSessionCreated11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.created.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      sessionID: string
-      info: Session
-    }
-  }
-}
-
-export type SyncEventMessageUpdatedBatch11 = {
-  type: "sync"
-  syncEvent: {
-    type: "message.updated.batch.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      sessionID: string
-      infos: Array<Message>
-      time_created: number
-    }
-  }
-}
-
-export type SyncEventMessagePartRemoved11 = {
-  type: "sync"
-  syncEvent: {
-    type: "message.part.removed.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      sessionID: string
-      messageID: string
-      partID: string
-    }
-  }
-}
-
-export type SyncEventMessagePartUpdatedBatch11 = {
-  type: "sync"
-  syncEvent: {
-    type: "message.part.updated.batch.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      sessionID: string
-      parts: Array<Part>
-      time: number
-    }
-  }
-}
-
-export type SyncEventMessagePartUpdated11 = {
-  type: "sync"
-  syncEvent: {
-    type: "message.part.updated.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      sessionID: string
-      part: Part
-      time: number
-    }
-  }
-}
-
-export type SyncEventMessageRemoved11 = {
-  type: "sync"
-  syncEvent: {
-    type: "message.removed.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      sessionID: string
-      messageID: string
-    }
-  }
-}
-
-export type SyncEventMessageUpdated11 = {
-  type: "sync"
-  syncEvent: {
-    type: "message.updated.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      sessionID: string
-      info: Message
-    }
-  }
-}
-
-export type SyncEventSessionNextPermissionReplied11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.permission.replied.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      requestID: string
-      reply: string
-    }
-  }
-}
-
-export type SyncEventSessionNextPermissionAsked11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.permission.asked.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      request: unknown
-    }
-  }
-}
-
-export type SyncEventSessionNextDiff11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.diff.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      diff: Array<SnapshotFileDiff>
-    }
-  }
-}
-
-export type SyncEventSessionNextTodo11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.todo.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      todos: Array<unknown>
-    }
-  }
-}
-
-export type SyncEventSessionNextStatus11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.status.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      status: unknown
-    }
-  }
-}
-
-export type SyncEventSessionNextDeleted11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.deleted.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      info: unknown
-    }
-  }
-}
-
-export type SyncEventSessionNextUpdated11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.updated.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      info: unknown
-    }
-  }
-}
-
-export type SyncEventSessionNextCompactionEnded11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.compaction.ended.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      text: string
-      include?: string
-      status?: "ok" | "failed"
-      error?: string
-    }
-  }
-}
-
-export type SyncEventSessionNextCompactionDelta11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.compaction.delta.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      text: string
-    }
-  }
-}
-
-export type SyncEventSessionNextCompactionStarted11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.compaction.started.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      reason: "auto" | "manual"
-    }
-  }
-}
-
-export type SyncEventSessionNextRetried11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.retried.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      attempt: number
-      error: SessionNextRetryError
-    }
-  }
-}
-
-export type SessionNextRetryError = {
-  message: string
-  statusCode?: number
-  isRetryable: boolean
-  responseHeaders?: {
-    [key: string]: string
-  }
-  responseBody?: string
-  metadata?: {
-    [key: string]: string
-  }
-}
-
-export type SyncEventSessionNextToolFailed11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.tool.failed.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      callID: string
-      error: SessionErrorUnknown
-      provider: {
-        executed: boolean
-        metadata?: {
-          [key: string]: unknown
-        }
-      }
-    }
-  }
-}
-
-export type SessionErrorUnknown = {
-  type: "unknown"
-  message: string
-}
-
-export type SyncEventSessionNextToolSuccess11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.tool.success.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      callID: string
-      structured: {
-        [key: string]: unknown
-      }
-      content: Array<ToolTextContentEncoded | ToolFileContentEncoded>
-      provider: {
-        executed: boolean
-        metadata?: {
-          [key: string]: unknown
-        }
-      }
-    }
-  }
-}
-
-export type ToolFileContentEncoded = {
-  type: "file"
-  uri: string
-  mime: string
-  name?: string
-}
-
-export type ToolTextContentEncoded = {
-  type: "text"
-  text: string
-}
-
-export type SyncEventSessionNextToolProgress11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.tool.progress.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      callID: string
-      structured: {
-        [key: string]: unknown
-      }
-      content: Array<ToolTextContentEncoded | ToolFileContentEncoded>
-    }
-  }
-}
-
-export type SyncEventSessionNextToolCalled11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.tool.called.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      callID: string
-      tool: string
-      input: {
-        [key: string]: unknown
-      }
-      provider: {
-        executed: boolean
-        metadata?: {
-          [key: string]: unknown
-        }
-      }
-    }
-  }
-}
-
-export type SyncEventSessionNextToolInputEnded11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.tool.input.ended.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      callID: string
-      text: string
-    }
-  }
-}
-
-export type SyncEventSessionNextToolInputDelta11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.tool.input.delta.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      callID: string
-      delta: string
-    }
-  }
-}
-
-export type SyncEventSessionNextToolInputStarted11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.tool.input.started.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      callID: string
-      name: string
-    }
-  }
-}
-
-export type SyncEventSessionNextReasoningEnded11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.reasoning.ended.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      reasoningID: string
-      text: string
-    }
-  }
-}
-
-export type SyncEventSessionNextReasoningDelta11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.reasoning.delta.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      reasoningID: string
-      delta: string
-    }
-  }
-}
-
-export type SyncEventSessionNextReasoningStarted11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.reasoning.started.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      reasoningID: string
-    }
-  }
-}
-
-export type SyncEventSessionNextTextEnded11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.text.ended.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      text: string
-    }
-  }
-}
-
-export type SyncEventSessionNextTextDelta11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.text.delta.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      delta: string
-    }
-  }
-}
-
-export type SyncEventSessionNextTextStarted11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.text.started.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-    }
-  }
-}
-
-export type SyncEventSessionNextStepFailed11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.step.failed.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      error: SessionErrorUnknown | SessionErrorAborted
-    }
-  }
-}
-
-export type SessionErrorAborted = {
-  type: "aborted"
-  message: string
-}
-
-export type SyncEventSessionNextStepEnded11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.step.ended.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      finish: string
-      cost: number
-      tokens: {
-        input: number
-        output: number
-        reasoning: number
-        cache: {
-          read: number
-          write: number
-        }
-      }
-      snapshot?: string
-    }
-  }
-}
-
-export type SyncEventSessionNextStepStarted11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.step.started.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      agent: string
-      model: {
-        id: string
-        providerID: string
-        variant: string
-      }
-      snapshot?: string
-      legacyMessageID?: string
-    }
-  }
-}
-
-export type SyncEventSessionNextShellEnded11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.shell.ended.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      callID: string
-      output: string
-    }
-  }
-}
-
-export type SyncEventSessionNextShellStarted11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.shell.started.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      callID: string
-      command: string
-    }
-  }
-}
-
-export type SyncEventSessionNextSynthetic11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.synthetic.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      text: string
-    }
-  }
-}
-
-export type SyncEventSessionNextPrompted11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.prompted.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      prompt: PromptEncoded
-      agent: string
-      model: {
-        id: string
-        providerID: string
-        variant: string
-      }
-      legacyMessageID?: string
-    }
-  }
-}
-
-export type PromptSubtaskAttachmentEncoded = {
-  agent: string
-  description: string
-  prompt: string
-  model?: {
-    providerID: string
-    modelID: string
-  }
-  command?: string
-}
-
-export type PromptAgentAttachmentEncoded = {
-  name: string
-  source?: PromptSourceEncoded
-}
-
-export type PromptSourceEncoded = {
-  start: number
-  end: number
-  text: string
-}
-
-export type PromptFileAttachmentEncoded = {
-  uri: string
-  mime: string
-  name?: string
-  description?: string
-  source?: PromptSourceEncoded
-}
-
-export type SyncEventSessionNextModelSwitched11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.model.switched.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      model: {
-        id: string
-        providerID: string
-        variant: string
-      }
-    }
-  }
-}
-
-export type SyncEventSessionNextAgentSwitched11 = {
-  type: "sync"
-  syncEvent: {
-    type: "session.next.agent.switched.1"
-    id: string
-    seq: number
-    aggregateID: string
-    data: {
-      timestamp: number
-      sessionID: string
-      agent: string
-    }
-  }
-}
-
-export type EventSessionDeleted1 = {
+export type EventTuiPromptAppend = {
   id: string
-  type: "session.deleted"
+  type: "tui.prompt.append"
   properties: {
-    sessionID: string
-    info: Session
-  }
-}
-
-export type EventSessionUpdated1 = {
-  id: string
-  type: "session.updated"
-  properties: {
-    sessionID: string
-    info: Session
-  }
-}
-
-export type EventSessionCreated1 = {
-  id: string
-  type: "session.created"
-  properties: {
-    sessionID: string
-    info: Session
-  }
-}
-
-export type EventMessageUpdatedBatch1 = {
-  id: string
-  type: "message.updated.batch"
-  properties: {
-    sessionID: string
-    infos: Array<Message>
-    time_created: number
-  }
-}
-
-export type EventMessagePartRemoved1 = {
-  id: string
-  type: "message.part.removed"
-  properties: {
-    sessionID: string
-    messageID: string
-    partID: string
-  }
-}
-
-export type EventMessagePartUpdatedBatch1 = {
-  id: string
-  type: "message.part.updated.batch"
-  properties: {
-    sessionID: string
-    parts: Array<Part>
-    time: number
-  }
-}
-
-export type EventMessagePartUpdated1 = {
-  id: string
-  type: "message.part.updated"
-  properties: {
-    sessionID: string
-    part: Part
-    time: number
-  }
-}
-
-export type EventMessageRemoved1 = {
-  id: string
-  type: "message.removed"
-  properties: {
-    sessionID: string
-    messageID: string
-  }
-}
-
-export type EventMessageUpdated1 = {
-  id: string
-  type: "message.updated"
-  properties: {
-    sessionID: string
-    info: Message
-  }
-}
-
-export type EventSessionNextPermissionReplied1 = {
-  id: string
-  type: "session.next.permission.replied"
-  properties: {
-    timestamp: number
-    sessionID: string
-    requestID: string
-    reply: string
-  }
-}
-
-export type EventSessionNextPermissionAsked1 = {
-  id: string
-  type: "session.next.permission.asked"
-  properties: {
-    timestamp: number
-    sessionID: string
-    request: unknown
-  }
-}
-
-export type EventSessionNextDiff1 = {
-  id: string
-  type: "session.next.diff"
-  properties: {
-    timestamp: number
-    sessionID: string
-    diff: Array<SnapshotFileDiff>
-  }
-}
-
-export type EventSessionNextTodo1 = {
-  id: string
-  type: "session.next.todo"
-  properties: {
-    timestamp: number
-    sessionID: string
-    todos: Array<unknown>
-  }
-}
-
-export type EventSessionNextStatus1 = {
-  id: string
-  type: "session.next.status"
-  properties: {
-    timestamp: number
-    sessionID: string
-    status: unknown
-  }
-}
-
-export type EventSessionNextDeleted1 = {
-  id: string
-  type: "session.next.deleted"
-  properties: {
-    timestamp: number
-    sessionID: string
-    info: unknown
-  }
-}
-
-export type EventSessionNextUpdated1 = {
-  id: string
-  type: "session.next.updated"
-  properties: {
-    timestamp: number
-    sessionID: string
-    info: unknown
-  }
-}
-
-export type EventSessionNextCompactionEnded1 = {
-  id: string
-  type: "session.next.compaction.ended"
-  properties: {
-    timestamp: number
-    sessionID: string
-    text: string
-    include?: string
-    status?: "ok" | "failed"
-    error?: string
-  }
-}
-
-export type EventSessionNextCompactionDelta1 = {
-  id: string
-  type: "session.next.compaction.delta"
-  properties: {
-    timestamp: number
-    sessionID: string
     text: string
   }
 }
 
-export type EventSessionNextCompactionStarted1 = {
-  id: string
-  type: "session.next.compaction.started"
-  properties: {
-    timestamp: number
-    sessionID: string
-    reason: "auto" | "manual"
-  }
-}
-
-export type EventSessionNextRetried1 = {
-  id: string
-  type: "session.next.retried"
-  properties: {
-    timestamp: number
-    sessionID: string
-    attempt: number
-    error: SessionNextRetryError
-  }
-}
-
-export type EventSessionNextToolFailed1 = {
-  id: string
-  type: "session.next.tool.failed"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    error: SessionErrorUnknown
-    provider: {
-      executed: boolean
-      metadata?: {
-        [key: string]: unknown
-      }
-    }
-  }
-}
-
-export type EventSessionNextToolSuccess1 = {
-  id: string
-  type: "session.next.tool.success"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    structured: {
-      [key: string]: unknown
-    }
-    content: Array<ToolTextContentEncoded | ToolFileContentEncoded>
-    provider: {
-      executed: boolean
-      metadata?: {
-        [key: string]: unknown
-      }
-    }
-  }
-}
-
-export type EventSessionNextToolProgress1 = {
-  id: string
-  type: "session.next.tool.progress"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    structured: {
-      [key: string]: unknown
-    }
-    content: Array<ToolTextContentEncoded | ToolFileContentEncoded>
-  }
-}
-
-export type EventSessionNextToolCalled1 = {
-  id: string
-  type: "session.next.tool.called"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    tool: string
-    input: {
-      [key: string]: unknown
-    }
-    provider: {
-      executed: boolean
-      metadata?: {
-        [key: string]: unknown
-      }
-    }
-  }
-}
-
-export type EventSessionNextToolInputEnded1 = {
-  id: string
-  type: "session.next.tool.input.ended"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    text: string
-  }
-}
-
-export type EventSessionNextToolInputDelta1 = {
-  id: string
-  type: "session.next.tool.input.delta"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    delta: string
-  }
-}
-
-export type EventSessionNextToolInputStarted1 = {
-  id: string
-  type: "session.next.tool.input.started"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    name: string
-  }
-}
-
-export type EventSessionNextReasoningEnded1 = {
-  id: string
-  type: "session.next.reasoning.ended"
-  properties: {
-    timestamp: number
-    sessionID: string
-    reasoningID: string
-    text: string
-  }
-}
-
-export type EventSessionNextReasoningDelta1 = {
-  id: string
-  type: "session.next.reasoning.delta"
-  properties: {
-    timestamp: number
-    sessionID: string
-    reasoningID: string
-    delta: string
-  }
-}
-
-export type EventSessionNextReasoningStarted1 = {
-  id: string
-  type: "session.next.reasoning.started"
-  properties: {
-    timestamp: number
-    sessionID: string
-    reasoningID: string
-  }
-}
-
-export type EventSessionNextTextEnded1 = {
-  id: string
-  type: "session.next.text.ended"
-  properties: {
-    timestamp: number
-    sessionID: string
-    text: string
-  }
-}
-
-export type EventSessionNextTextDelta1 = {
-  id: string
-  type: "session.next.text.delta"
-  properties: {
-    timestamp: number
-    sessionID: string
-    delta: string
-  }
-}
-
-export type EventSessionNextTextStarted1 = {
-  id: string
-  type: "session.next.text.started"
-  properties: {
-    timestamp: number
-    sessionID: string
-  }
-}
-
-export type EventSessionNextStepFailed1 = {
-  id: string
-  type: "session.next.step.failed"
-  properties: {
-    timestamp: number
-    sessionID: string
-    error: SessionErrorUnknown | SessionErrorAborted
-  }
-}
-
-export type EventSessionNextStepEnded1 = {
-  id: string
-  type: "session.next.step.ended"
-  properties: {
-    timestamp: number
-    sessionID: string
-    finish: string
-    cost: number
-    tokens: {
-      input: number
-      output: number
-      reasoning: number
-      cache: {
-        read: number
-        write: number
-      }
-    }
-    snapshot?: string
-  }
-}
-
-export type EventSessionNextStepStarted1 = {
-  id: string
-  type: "session.next.step.started"
-  properties: {
-    timestamp: number
-    sessionID: string
-    agent: string
-    model: {
-      id: string
-      providerID: string
-      variant: string
-    }
-    snapshot?: string
-    legacyMessageID?: string
-  }
-}
-
-export type EventSessionNextShellEnded1 = {
-  id: string
-  type: "session.next.shell.ended"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    output: string
-  }
-}
-
-export type EventSessionNextShellStarted1 = {
-  id: string
-  type: "session.next.shell.started"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    command: string
-  }
-}
-
-export type EventSessionNextSynthetic1 = {
-  id: string
-  type: "session.next.synthetic"
-  properties: {
-    timestamp: number
-    sessionID: string
-    text: string
-  }
-}
-
-export type EventSessionNextPrompted1 = {
-  id: string
-  type: "session.next.prompted"
-  properties: {
-    timestamp: number
-    sessionID: string
-    prompt: PromptEncoded
-    agent: string
-    model: {
-      id: string
-      providerID: string
-      variant: string
-    }
-    legacyMessageID?: string
-  }
-}
-
-export type EventSessionNextModelSwitched1 = {
-  id: string
-  type: "session.next.model.switched"
-  properties: {
-    timestamp: number
-    sessionID: string
-    model: {
-      id: string
-      providerID: string
-      variant: string
-    }
-  }
-}
-
-export type EventSessionNextAgentSwitched1 = {
-  id: string
-  type: "session.next.agent.switched"
-  properties: {
-    timestamp: number
-    sessionID: string
-    agent: string
-  }
-}
-
-export type EventPtyDeleted1 = {
-  id: string
-  type: "pty.deleted"
-  properties: {
-    id: string
-  }
-}
-
-export type EventPtyExited1 = {
-  id: string
-  type: "pty.exited"
-  properties: {
-    id: string
-    exitCode: number
-  }
-}
-
-export type EventPtyUpdated1 = {
-  id: string
-  type: "pty.updated"
-  properties: {
-    info: Pty
-  }
-}
-
-export type EventPtyCreated1 = {
-  id: string
-  type: "pty.created"
-  properties: {
-    info: Pty
-  }
-}
-
-export type EventWorkspaceStatus1 = {
-  id: string
-  type: "workspace.status"
-  properties: {
-    workspaceID: string
-    status: "connected" | "connecting" | "disconnected" | "error"
-  }
-}
-
-export type EventWorkspaceFailed1 = {
-  id: string
-  type: "workspace.failed"
-  properties: {
-    message: string
-  }
-}
-
-export type EventWorkspaceReady1 = {
-  id: string
-  type: "workspace.ready"
-  properties: {
-    name: string
-  }
-}
-
-export type EventWorktreeFailed1 = {
-  id: string
-  type: "worktree.failed"
-  properties: {
-    message: string
-  }
-}
-
-export type EventWorktreeReady1 = {
-  id: string
-  type: "worktree.ready"
-  properties: {
-    name: string
-    branch: string
-  }
-}
-
-export type EventVcsBranchUpdated1 = {
-  id: string
-  type: "vcs.branch.updated"
-  properties: {
-    branch?: string
-  }
-}
-
-export type EventProjectUpdated1 = {
-  id: string
-  type: "project.updated"
-  properties: Project
-}
-
-export type EventCommandExecuted1 = {
-  id: string
-  type: "command.executed"
-  properties: {
-    name: string
-    sessionID: string
-    arguments: string
-    messageID: string
-  }
-}
-
-export type EventMcpStatusChanged1 = {
-  id: string
-  type: "mcp.status.changed"
-  properties: {
-    server: string
-    status: McpStatus
-  }
-}
-
-export type EventMcpBrowserOpenFailed1 = {
-  id: string
-  type: "mcp.browser.open.failed"
-  properties: {
-    mcpName: string
-    url: string
-  }
-}
-
-export type EventMcpToolsChanged1 = {
-  id: string
-  type: "mcp.tools.changed"
-  properties: {
-    server: string
-  }
-}
-
-export type EventSessionCompacted1 = {
-  id: string
-  type: "session.compacted"
-  properties: {
-    sessionID: string
-  }
-}
-
-export type EventSessionIdle1 = {
-  id: string
-  type: "session.idle"
-  properties: {
-    sessionID: string
-  }
-}
-
-export type EventSessionStatus1 = {
-  id: string
-  type: "session.status"
-  properties: {
-    sessionID: string
-    status: SessionStatus
-  }
-}
-
-export type EventTodoUpdated1 = {
-  id: string
-  type: "todo.updated"
-  properties: {
-    sessionID: string
-    todos: Array<Todo>
-  }
-}
-
-export type EventQuestionRejected1 = {
-  id: string
-  type: "question.rejected"
-  properties: QuestionRejectedEncoded
-}
-
-export type EventQuestionReplied1 = {
-  id: string
-  type: "question.replied"
-  properties: QuestionRepliedEncoded
-}
-
-export type EventQuestionAsked1 = {
-  id: string
-  type: "question.asked"
-  properties: QuestionRequestEncoded
-}
-
-export type EventSkillWarning1 = {
-  id: string
-  type: "skill.warning"
-  properties: {
-    name: string
-    location: string
-    message: string
-  }
-}
-
-export type EventSkillUnloaded1 = {
-  id: string
-  type: "skill.unloaded"
-  properties: {
-    name: string
-    location: string
-  }
-}
-
-export type EventSkillLoaded1 = {
-  id: string
-  type: "skill.loaded"
-  properties: {
-    name: string
-    location: string
-  }
-}
-
-export type EventSessionError1 = {
-  id: string
-  type: "session.error"
-  properties: {
-    sessionID?: string
-    error?:
-      | ProviderAuthError
-      | UnknownError
-      | MessageOutputLengthError
-      | MessageAbortedError
-      | StructuredOutputError
-      | ContextOverflowError
-      | ApiError
-  }
-}
-
-export type EventSessionDiff1 = {
-  id: string
-  type: "session.diff"
-  properties: {
-    sessionID: string
-    diff: Array<SnapshotFileDiff>
-  }
-}
-
-export type EventPermissionReplied1 = {
-  id: string
-  type: "permission.replied"
-  properties: {
-    sessionID: string
-    requestID: string
-    reply: "once" | "always" | "reject"
-  }
-}
-
-export type EventPermissionAsked1 = {
-  id: string
-  type: "permission.asked"
-  properties: PermissionRequestEncoded
-}
-
-export type EventMessagePartDelta1 = {
-  id: string
-  type: "message.part.delta"
-  properties: {
-    sessionID: string
-    messageID: string
-    partID: string
-    field: string
-    delta: string
-  }
-}
-
-export type EventLspUpdated1 = {
-  id: string
-  type: "lsp.updated"
-  properties: unknown
-}
-
-export type EventLspClientDiagnostics1 = {
-  id: string
-  type: "lsp.client.diagnostics"
-  properties: {
-    serverID: string
-    path: string
-  }
-}
-
-export type EventFileWatcherUpdated1 = {
-  id: string
-  type: "file.watcher.updated"
-  properties: {
-    file: string
-    event: "add" | "change" | "unlink"
-  }
-}
-
-export type EventFileEdited1 = {
-  id: string
-  type: "file.edited"
-  properties: {
-    file: string
-  }
-}
-
-export type EventServerInstanceDisposed1 = {
-  id: string
-  type: "server.instance.disposed"
-  properties: {
-    directory: string
-  }
-}
-
-export type EventGlobalDisposed1 = {
-  id: string
-  type: "global.disposed"
-  properties: unknown
-}
-
-export type EventServerConnected1 = {
-  id: string
-  type: "server.connected"
-  properties: unknown
-}
-
-export type EventTuiSessionSelect1 = {
-  id: string
-  type: "tui.session.select"
-  properties: {
-    /**
-     * Session ID to navigate to
-     */
-    sessionID: string
-  }
-}
-
-export type EventTuiToastShow1 = {
-  id: string
-  type: "tui.toast.show"
-  properties: {
-    title?: string
-    message: string
-    variant: "info" | "success" | "warning" | "error"
-    duration?: number
-  }
-}
-
-export type EventTuiCommandExecute1 = {
+export type EventTuiCommandExecute = {
   id: string
   type: "tui.command.execute"
   properties: {
@@ -5302,228 +2576,897 @@ export type EventTuiCommandExecute1 = {
   }
 }
 
-export type EventTuiPromptAppend1 = {
+export type EventTuiToastShow = {
   id: string
-  type: "tui.prompt.append"
+  type: "tui.toast.show"
   properties: {
+    title?: string
+    message: string
+    variant: "info" | "success" | "warning" | "error"
+    duration?: number
+  }
+}
+
+export type EventTuiSessionSelect = {
+  id: string
+  type: "tui.session.select"
+  properties: {
+    /**
+     * Session ID to navigate to
+     */
+    sessionID: string
+  }
+}
+
+export type EventServerConnected = {
+  id: string
+  type: "server.connected"
+  properties: {
+    [key: string]: unknown
+  }
+}
+
+export type EventGlobalDisposed = {
+  id: string
+  type: "global.disposed"
+  properties: {
+    [key: string]: unknown
+  }
+}
+
+export type EventServerInstanceDisposed = {
+  id: string
+  type: "server.instance.disposed"
+  properties: {
+    directory: string
+  }
+}
+
+export type EventFileEdited = {
+  id: string
+  type: "file.edited"
+  properties: {
+    file: string
+  }
+}
+
+export type EventFileWatcherUpdated = {
+  id: string
+  type: "file.watcher.updated"
+  properties: {
+    file: string
+    event: "add" | "change" | "unlink"
+  }
+}
+
+export type EventLspClientDiagnostics = {
+  id: string
+  type: "lsp.client.diagnostics"
+  properties: {
+    serverID: string
+    path: string
+  }
+}
+
+export type EventLspUpdated = {
+  id: string
+  type: "lsp.updated"
+  properties: {
+    [key: string]: unknown
+  }
+}
+
+export type EventMessagePartDelta = {
+  id: string
+  type: "message.part.delta"
+  properties: {
+    sessionID: string
+    messageID: string
+    partID: string
+    field: string
+    delta: string
+  }
+}
+
+export type EventPermissionAsked = {
+  id: string
+  type: "permission.asked"
+  properties: PermissionRequest
+}
+
+export type EventPermissionReplied = {
+  id: string
+  type: "permission.replied"
+  properties: {
+    sessionID: string
+    requestID: string
+    reply: "once" | "always" | "reject"
+  }
+}
+
+export type EventSessionDiff = {
+  id: string
+  type: "session.diff"
+  properties: {
+    sessionID: string
+    diff: Array<SnapshotFileDiff>
+  }
+}
+
+export type EventSessionError = {
+  id: string
+  type: "session.error"
+  properties: {
+    sessionID?: string
+    error?:
+      | ProviderAuthError
+      | UnknownError
+      | MessageOutputLengthError
+      | MessageAbortedError
+      | StructuredOutputError
+      | ContextOverflowError
+      | ApiError
+  }
+}
+
+export type EventSkillLoaded = {
+  id: string
+  type: "skill.loaded"
+  properties: {
+    name: string
+    location: string
+  }
+}
+
+export type EventSkillUnloaded = {
+  id: string
+  type: "skill.unloaded"
+  properties: {
+    name: string
+    location: string
+  }
+}
+
+export type EventSkillWarning = {
+  id: string
+  type: "skill.warning"
+  properties: {
+    name: string
+    location: string
+    message: string
+  }
+}
+
+export type EventQuestionAsked = {
+  id: string
+  type: "question.asked"
+  properties: QuestionRequest
+}
+
+export type EventQuestionReplied = {
+  id: string
+  type: "question.replied"
+  properties: QuestionReplied
+}
+
+export type EventQuestionRejected = {
+  id: string
+  type: "question.rejected"
+  properties: QuestionRejected
+}
+
+export type EventTodoUpdated = {
+  id: string
+  type: "todo.updated"
+  properties: {
+    sessionID: string
+    todos: Array<Todo>
+  }
+}
+
+export type EventSessionStatus = {
+  id: string
+  type: "session.status"
+  properties: {
+    sessionID: string
+    status: SessionStatus
+  }
+}
+
+export type EventSessionIdle = {
+  id: string
+  type: "session.idle"
+  properties: {
+    sessionID: string
+  }
+}
+
+export type EventSessionCompacted = {
+  id: string
+  type: "session.compacted"
+  properties: {
+    sessionID: string
+  }
+}
+
+export type EventMcpToolsChanged = {
+  id: string
+  type: "mcp.tools.changed"
+  properties: {
+    server: string
+  }
+}
+
+export type EventMcpBrowserOpenFailed = {
+  id: string
+  type: "mcp.browser.open.failed"
+  properties: {
+    mcpName: string
+    url: string
+  }
+}
+
+export type EventMcpStatusChanged = {
+  id: string
+  type: "mcp.status.changed"
+  properties: {
+    server: string
+    status: McpStatus
+  }
+}
+
+export type EventCommandExecuted = {
+  id: string
+  type: "command.executed"
+  properties: {
+    name: string
+    sessionID: string
+    arguments: string
+    messageID: string
+  }
+}
+
+export type EventProjectUpdated = {
+  id: string
+  type: "project.updated"
+  properties: Project
+}
+
+export type EventVcsBranchUpdated = {
+  id: string
+  type: "vcs.branch.updated"
+  properties: {
+    branch?: string
+  }
+}
+
+export type EventWorkspaceReady = {
+  id: string
+  type: "workspace.ready"
+  properties: {
+    name: string
+  }
+}
+
+export type EventWorkspaceFailed = {
+  id: string
+  type: "workspace.failed"
+  properties: {
+    message: string
+  }
+}
+
+export type EventWorkspaceStatus = {
+  id: string
+  type: "workspace.status"
+  properties: {
+    workspaceID: string
+    status: "connected" | "connecting" | "disconnected" | "error"
+  }
+}
+
+export type EventWorktreeReady = {
+  id: string
+  type: "worktree.ready"
+  properties: {
+    name: string
+    branch: string
+  }
+}
+
+export type EventWorktreeFailed = {
+  id: string
+  type: "worktree.failed"
+  properties: {
+    message: string
+  }
+}
+
+export type EventPtyCreated = {
+  id: string
+  type: "pty.created"
+  properties: {
+    info: Pty
+  }
+}
+
+export type EventPtyUpdated = {
+  id: string
+  type: "pty.updated"
+  properties: {
+    info: Pty
+  }
+}
+
+export type EventPtyExited = {
+  id: string
+  type: "pty.exited"
+  properties: {
+    id: string
+    exitCode: number
+  }
+}
+
+export type EventPtyDeleted = {
+  id: string
+  type: "pty.deleted"
+  properties: {
+    id: string
+  }
+}
+
+export type EventSessionNextAgentSwitched = {
+  id: string
+  type: "session.next.agent.switched"
+  properties: {
+    timestamp: number
+    sessionID: string
+    agent: string
+  }
+}
+
+export type EventSessionNextModelSwitched = {
+  id: string
+  type: "session.next.model.switched"
+  properties: {
+    timestamp: number
+    sessionID: string
+    model: {
+      id: string
+      providerID: string
+      variant: string
+    }
+  }
+}
+
+export type PromptSource = {
+  start: number
+  end: number
+  text: string
+}
+
+export type PromptFileAttachment = {
+  uri: string
+  mime: string
+  name?: string
+  description?: string
+  source?: PromptSource
+}
+
+export type PromptAgentAttachment = {
+  name: string
+  source?: PromptSource
+}
+
+export type PromptSubtaskAttachment = {
+  agent: string
+  description: string
+  prompt: string
+  model?: {
+    providerID: string
+    modelID: string
+  }
+  command?: string
+}
+
+export type EventSessionNextPrompted = {
+  id: string
+  type: "session.next.prompted"
+  properties: {
+    timestamp: number
+    sessionID: string
+    prompt: Prompt
+    agent: string
+    model: {
+      id: string
+      providerID: string
+      variant: string
+    }
+    legacyMessageID?: string
+  }
+}
+
+export type EventSessionNextSynthetic = {
+  id: string
+  type: "session.next.synthetic"
+  properties: {
+    timestamp: number
+    sessionID: string
     text: string
   }
 }
 
-export type SessionMessage =
-  | SessionMessageAgentSwitchedEncoded
-  | SessionMessageModelSwitchedEncoded
-  | SessionMessageUserEncoded
-  | SessionMessageSyntheticEncoded
-  | SessionMessageShellEncoded
-  | SessionMessageAssistantEncoded
-  | SessionMessageCompactionEncoded
-
-export type SessionMessageCompactionEncoded = {
-  type: "compaction"
-  reason: "auto" | "manual"
-  summary: string
-  include?: string
-  status?: "ok" | "failed"
-  error?: string
+export type EventSessionNextShellStarted = {
   id: string
-  metadata?: {
-    [key: string]: unknown
-  }
-  time: {
-    created: number
+  type: "session.next.shell.started"
+  properties: {
+    timestamp: number
+    sessionID: string
+    callID: string
+    command: string
   }
 }
 
-export type SessionMessageAssistantEncoded = {
+export type EventSessionNextShellEnded = {
   id: string
-  metadata?: {
-    [key: string]: unknown
+  type: "session.next.shell.ended"
+  properties: {
+    timestamp: number
+    sessionID: string
+    callID: string
+    output: string
   }
-  time: {
-    created: number
-    completed?: number
-  }
-  type: "assistant"
-  agent: string
-  model: {
-    id: string
-    providerID: string
-    variant: string
-  }
-  content: Array<
-    SessionMessageAssistantTextEncoded | SessionMessageAssistantReasoningEncoded | SessionMessageAssistantToolEncoded
-  >
-  snapshot?: {
-    start?: string
-    end?: string
-  }
-  finish?: string
-  cost?: number
-  tokens?: {
-    input: number
-    output: number
-    reasoning: number
-    cache: {
-      read: number
-      write: number
+}
+
+export type EventSessionNextStepStarted = {
+  id: string
+  type: "session.next.step.started"
+  properties: {
+    timestamp: number
+    sessionID: string
+    agent: string
+    model: {
+      id: string
+      providerID: string
+      variant: string
     }
+    snapshot?: string
+    legacyMessageID?: string
   }
-  error?: SessionErrorUnknown | SessionErrorAborted
 }
 
-export type SessionMessageAssistantToolEncoded = {
-  type: "tool"
+export type EventSessionNextStepEnded = {
   id: string
-  name: string
-  provider?: {
-    executed: boolean
-    metadata?: {
+  type: "session.next.step.ended"
+  properties: {
+    timestamp: number
+    sessionID: string
+    finish: string
+    cost: number
+    tokens: {
+      input: number
+      output: number
+      reasoning: number
+      cache: {
+        read: number
+        write: number
+      }
+    }
+    snapshot?: string
+  }
+}
+
+export type SessionErrorUnknown = {
+  type: "unknown"
+  message: string
+}
+
+export type SessionErrorAborted = {
+  type: "aborted"
+  message: string
+}
+
+export type EventSessionNextStepFailed = {
+  id: string
+  type: "session.next.step.failed"
+  properties: {
+    timestamp: number
+    sessionID: string
+    error: SessionErrorUnknown | SessionErrorAborted
+  }
+}
+
+export type EventSessionNextTextStarted = {
+  id: string
+  type: "session.next.text.started"
+  properties: {
+    timestamp: number
+    sessionID: string
+  }
+}
+
+export type EventSessionNextTextDelta = {
+  id: string
+  type: "session.next.text.delta"
+  properties: {
+    timestamp: number
+    sessionID: string
+    delta: string
+  }
+}
+
+export type EventSessionNextTextEnded = {
+  id: string
+  type: "session.next.text.ended"
+  properties: {
+    timestamp: number
+    sessionID: string
+    text: string
+  }
+}
+
+export type EventSessionNextReasoningStarted = {
+  id: string
+  type: "session.next.reasoning.started"
+  properties: {
+    timestamp: number
+    sessionID: string
+    reasoningID: string
+  }
+}
+
+export type EventSessionNextReasoningDelta = {
+  id: string
+  type: "session.next.reasoning.delta"
+  properties: {
+    timestamp: number
+    sessionID: string
+    reasoningID: string
+    delta: string
+  }
+}
+
+export type EventSessionNextReasoningEnded = {
+  id: string
+  type: "session.next.reasoning.ended"
+  properties: {
+    timestamp: number
+    sessionID: string
+    reasoningID: string
+    text: string
+  }
+}
+
+export type EventSessionNextToolInputStarted = {
+  id: string
+  type: "session.next.tool.input.started"
+  properties: {
+    timestamp: number
+    sessionID: string
+    callID: string
+    name: string
+  }
+}
+
+export type EventSessionNextToolInputDelta = {
+  id: string
+  type: "session.next.tool.input.delta"
+  properties: {
+    timestamp: number
+    sessionID: string
+    callID: string
+    delta: string
+  }
+}
+
+export type EventSessionNextToolInputEnded = {
+  id: string
+  type: "session.next.tool.input.ended"
+  properties: {
+    timestamp: number
+    sessionID: string
+    callID: string
+    text: string
+  }
+}
+
+export type EventSessionNextToolCalled = {
+  id: string
+  type: "session.next.tool.called"
+  properties: {
+    timestamp: number
+    sessionID: string
+    callID: string
+    tool: string
+    input: {
       [key: string]: unknown
     }
-  }
-  state:
-    | SessionMessageToolStatePendingEncoded
-    | SessionMessageToolStateRunningEncoded
-    | SessionMessageToolStateCompletedEncoded
-    | SessionMessageToolStateErrorEncoded
-  time: {
-    created: number
-    ran?: number
-    completed?: number
-    pruned?: number
+    provider: {
+      executed: boolean
+      metadata?: {
+        [key: string]: unknown
+      }
+    }
   }
 }
 
-export type SessionMessageToolStateErrorEncoded = {
-  status: "error"
-  input: {
-    [key: string]: unknown
-  }
-  content: Array<ToolTextContentEncoded | ToolFileContentEncoded>
-  structured: {
-    [key: string]: unknown
-  }
-  error: SessionErrorUnknown
-}
-
-export type SessionMessageToolStateCompletedEncoded = {
-  status: "completed"
-  input: {
-    [key: string]: unknown
-  }
-  attachments?: Array<PromptFileAttachmentEncoded>
-  content: Array<ToolTextContentEncoded | ToolFileContentEncoded>
-  structured: {
-    [key: string]: unknown
-  }
-}
-
-export type SessionMessageToolStateRunningEncoded = {
-  status: "running"
-  input: {
-    [key: string]: unknown
-  }
-  structured: {
-    [key: string]: unknown
-  }
-  content: Array<ToolTextContentEncoded | ToolFileContentEncoded>
-}
-
-export type SessionMessageToolStatePendingEncoded = {
-  status: "pending"
-  input: string
-}
-
-export type SessionMessageAssistantReasoningEncoded = {
-  type: "reasoning"
-  id: string
-  text: string
-}
-
-export type SessionMessageAssistantTextEncoded = {
+export type ToolTextContent = {
   type: "text"
   text: string
 }
 
-export type SessionMessageShellEncoded = {
-  id: string
-  metadata?: {
-    [key: string]: unknown
-  }
-  time: {
-    created: number
-    completed?: number
-  }
-  type: "shell"
-  callID: string
-  command: string
-  output: string
+export type ToolFileContent = {
+  type: "file"
+  uri: string
+  mime: string
+  name?: string
 }
 
-export type SessionMessageSyntheticEncoded = {
+export type EventSessionNextToolProgress = {
   id: string
-  metadata?: {
-    [key: string]: unknown
-  }
-  time: {
-    created: number
-  }
-  sessionID: string
-  text: string
-  type: "synthetic"
-}
-
-export type SessionMessageUserEncoded = {
-  id: string
-  metadata?: {
-    [key: string]: unknown
-  }
-  time: {
-    created: number
-  }
-  text: string
-  files?: Array<PromptFileAttachmentEncoded>
-  agents?: Array<PromptAgentAttachmentEncoded>
-  subtask?: PromptSubtaskAttachmentEncoded
-  type: "user"
-  agent: string
-  model: {
-    id: string
-    providerID: string
-    variant: string
+  type: "session.next.tool.progress"
+  properties: {
+    timestamp: number
+    sessionID: string
+    callID: string
+    structured: {
+      [key: string]: unknown
+    }
+    content: Array<ToolTextContent | ToolFileContent>
   }
 }
 
-export type SessionMessageModelSwitchedEncoded = {
+export type EventSessionNextToolSuccess = {
   id: string
-  metadata?: {
-    [key: string]: unknown
-  }
-  time: {
-    created: number
-  }
-  type: "model-switched"
-  model: {
-    id: string
-    providerID: string
-    variant: string
+  type: "session.next.tool.success"
+  properties: {
+    timestamp: number
+    sessionID: string
+    callID: string
+    structured: {
+      [key: string]: unknown
+    }
+    content: Array<ToolTextContent | ToolFileContent>
+    provider: {
+      executed: boolean
+      metadata?: {
+        [key: string]: unknown
+      }
+    }
   }
 }
 
-export type SessionMessageAgentSwitchedEncoded = {
+export type EventSessionNextToolFailed = {
   id: string
-  metadata?: {
-    [key: string]: unknown
+  type: "session.next.tool.failed"
+  properties: {
+    timestamp: number
+    sessionID: string
+    callID: string
+    error: SessionErrorUnknown
+    provider: {
+      executed: boolean
+      metadata?: {
+        [key: string]: unknown
+      }
+    }
   }
-  time: {
-    created: number
-  }
-  type: "agent-switched"
-  agent: string
 }
 
-export type SessionInfoEncoded = {
+export type SessionNextRetryError = {
+  message: string
+  statusCode?: number
+  isRetryable: boolean
+  responseHeaders?: {
+    [key: string]: string
+  }
+  responseBody?: string
+  metadata?: {
+    [key: string]: string
+  }
+}
+
+export type EventSessionNextRetried = {
+  id: string
+  type: "session.next.retried"
+  properties: {
+    timestamp: number
+    sessionID: string
+    attempt: number
+    error: SessionNextRetryError
+  }
+}
+
+export type EventSessionNextCompactionStarted = {
+  id: string
+  type: "session.next.compaction.started"
+  properties: {
+    timestamp: number
+    sessionID: string
+    reason: "auto" | "manual"
+  }
+}
+
+export type EventSessionNextCompactionDelta = {
+  id: string
+  type: "session.next.compaction.delta"
+  properties: {
+    timestamp: number
+    sessionID: string
+    text: string
+  }
+}
+
+export type EventSessionNextCompactionEnded = {
+  id: string
+  type: "session.next.compaction.ended"
+  properties: {
+    timestamp: number
+    sessionID: string
+    text: string
+    include?: string
+    status?: "ok" | "failed"
+    error?: string
+  }
+}
+
+export type EventSessionNextUpdated = {
+  id: string
+  type: "session.next.updated"
+  properties: {
+    timestamp: number
+    sessionID: string
+    info: unknown
+  }
+}
+
+export type EventSessionNextDeleted = {
+  id: string
+  type: "session.next.deleted"
+  properties: {
+    timestamp: number
+    sessionID: string
+    info: unknown
+  }
+}
+
+export type EventSessionNextStatus = {
+  id: string
+  type: "session.next.status"
+  properties: {
+    timestamp: number
+    sessionID: string
+    status: unknown
+  }
+}
+
+export type EventSessionNextTodo = {
+  id: string
+  type: "session.next.todo"
+  properties: {
+    timestamp: number
+    sessionID: string
+    todos: Array<unknown>
+  }
+}
+
+export type EventSessionNextDiff = {
+  id: string
+  type: "session.next.diff"
+  properties: {
+    timestamp: number
+    sessionID: string
+    diff: Array<SnapshotFileDiff>
+  }
+}
+
+export type EventSessionNextPermissionAsked = {
+  id: string
+  type: "session.next.permission.asked"
+  properties: {
+    timestamp: number
+    sessionID: string
+    request: unknown
+  }
+}
+
+export type EventSessionNextPermissionReplied = {
+  id: string
+  type: "session.next.permission.replied"
+  properties: {
+    timestamp: number
+    sessionID: string
+    requestID: string
+    reply: string
+  }
+}
+
+export type EventMessageUpdated = {
+  id: string
+  type: "message.updated"
+  properties: {
+    sessionID: string
+    info: Message
+  }
+}
+
+export type EventMessageRemoved = {
+  id: string
+  type: "message.removed"
+  properties: {
+    sessionID: string
+    messageID: string
+  }
+}
+
+export type EventMessagePartUpdated = {
+  id: string
+  type: "message.part.updated"
+  properties: {
+    sessionID: string
+    part: Part
+    time: number
+  }
+}
+
+export type EventMessagePartUpdatedBatch = {
+  id: string
+  type: "message.part.updated.batch"
+  properties: {
+    sessionID: string
+    parts: Array<Part>
+    time: number
+  }
+}
+
+export type EventMessagePartRemoved = {
+  id: string
+  type: "message.part.removed"
+  properties: {
+    sessionID: string
+    messageID: string
+    partID: string
+  }
+}
+
+export type EventMessageUpdatedBatch = {
+  id: string
+  type: "message.updated.batch"
+  properties: {
+    sessionID: string
+    infos: Array<Message>
+    time_created: number
+  }
+}
+
+export type EventSessionCreated = {
+  id: string
+  type: "session.created"
+  properties: {
+    sessionID: string
+    info: Session
+  }
+}
+
+export type EventSessionUpdated = {
+  id: string
+  type: "session.updated"
+  properties: {
+    sessionID: string
+    info: Session
+  }
+}
+
+export type EventSessionDeleted = {
+  id: string
+  type: "session.deleted"
+  properties: {
+    sessionID: string
+    info: Session
+  }
+}
+
+export type SessionInfo = {
   id: string
   parentID?: string
   projectID: string
@@ -5563,870 +3506,222 @@ export type SessionInfoEncoded = {
 
 export type SessionDelivery = "immediate" | "deferred"
 
-export type EventSessionDeleted = {
+export type SessionMessageUser = {
   id: string
-  type: "session.deleted"
-  properties: {
-    sessionID: string
-    info: Session
+  metadata?: {
+    [key: string]: unknown
   }
-}
-
-export type EventSessionUpdated = {
-  id: string
-  type: "session.updated"
-  properties: {
-    sessionID: string
-    info: Session
+  time: {
+    created: number
   }
-}
-
-export type EventSessionCreated = {
-  id: string
-  type: "session.created"
-  properties: {
-    sessionID: string
-    info: Session
-  }
-}
-
-export type EventMessageUpdatedBatch = {
-  id: string
-  type: "message.updated.batch"
-  properties: {
-    sessionID: string
-    infos: Array<Message>
-    time_created: number
-  }
-}
-
-export type EventMessagePartRemoved = {
-  id: string
-  type: "message.part.removed"
-  properties: {
-    sessionID: string
-    messageID: string
-    partID: string
-  }
-}
-
-export type EventMessagePartUpdatedBatch = {
-  id: string
-  type: "message.part.updated.batch"
-  properties: {
-    sessionID: string
-    parts: Array<Part>
-    time: number
-  }
-}
-
-export type EventMessagePartUpdated = {
-  id: string
-  type: "message.part.updated"
-  properties: {
-    sessionID: string
-    part: Part
-    time: number
-  }
-}
-
-export type EventMessageRemoved = {
-  id: string
-  type: "message.removed"
-  properties: {
-    sessionID: string
-    messageID: string
-  }
-}
-
-export type EventMessageUpdated = {
-  id: string
-  type: "message.updated"
-  properties: {
-    sessionID: string
-    info: Message
-  }
-}
-
-export type EventSessionNextPermissionReplied = {
-  id: string
-  type: "session.next.permission.replied"
-  properties: {
-    timestamp: number
-    sessionID: string
-    requestID: string
-    reply: string
-  }
-}
-
-export type EventSessionNextPermissionAsked = {
-  id: string
-  type: "session.next.permission.asked"
-  properties: {
-    timestamp: number
-    sessionID: string
-    request: unknown
-  }
-}
-
-export type EventSessionNextDiff = {
-  id: string
-  type: "session.next.diff"
-  properties: {
-    timestamp: number
-    sessionID: string
-    diff: Array<SnapshotFileDiff>
-  }
-}
-
-export type EventSessionNextTodo = {
-  id: string
-  type: "session.next.todo"
-  properties: {
-    timestamp: number
-    sessionID: string
-    todos: Array<unknown>
-  }
-}
-
-export type EventSessionNextStatus = {
-  id: string
-  type: "session.next.status"
-  properties: {
-    timestamp: number
-    sessionID: string
-    status: unknown
-  }
-}
-
-export type EventSessionNextDeleted = {
-  id: string
-  type: "session.next.deleted"
-  properties: {
-    timestamp: number
-    sessionID: string
-    info: unknown
-  }
-}
-
-export type EventSessionNextUpdated = {
-  id: string
-  type: "session.next.updated"
-  properties: {
-    timestamp: number
-    sessionID: string
-    info: unknown
-  }
-}
-
-export type EventSessionNextCompactionEnded = {
-  id: string
-  type: "session.next.compaction.ended"
-  properties: {
-    timestamp: number
-    sessionID: string
-    text: string
-    include?: string
-    status?: "ok" | "failed"
-    error?: string
-  }
-}
-
-export type EventSessionNextCompactionDelta = {
-  id: string
-  type: "session.next.compaction.delta"
-  properties: {
-    timestamp: number
-    sessionID: string
-    text: string
-  }
-}
-
-export type EventSessionNextCompactionStarted = {
-  id: string
-  type: "session.next.compaction.started"
-  properties: {
-    timestamp: number
-    sessionID: string
-    reason: "auto" | "manual"
-  }
-}
-
-export type EventSessionNextRetried = {
-  id: string
-  type: "session.next.retried"
-  properties: {
-    timestamp: number
-    sessionID: string
-    attempt: number
-    error: SessionNextRetryError
-  }
-}
-
-export type EventSessionNextToolFailed = {
-  id: string
-  type: "session.next.tool.failed"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    error: SessionErrorUnknown
-    provider: {
-      executed: boolean
-      metadata?: {
-        [key: string]: unknown
-      }
-    }
-  }
-}
-
-export type EventSessionNextToolSuccess = {
-  id: string
-  type: "session.next.tool.success"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    structured: {
-      [key: string]: unknown
-    }
-    content: Array<ToolTextContentEncoded | ToolFileContentEncoded>
-    provider: {
-      executed: boolean
-      metadata?: {
-        [key: string]: unknown
-      }
-    }
-  }
-}
-
-export type EventSessionNextToolProgress = {
-  id: string
-  type: "session.next.tool.progress"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    structured: {
-      [key: string]: unknown
-    }
-    content: Array<ToolTextContentEncoded | ToolFileContentEncoded>
-  }
-}
-
-export type EventSessionNextToolCalled = {
-  id: string
-  type: "session.next.tool.called"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    tool: string
-    input: {
-      [key: string]: unknown
-    }
-    provider: {
-      executed: boolean
-      metadata?: {
-        [key: string]: unknown
-      }
-    }
-  }
-}
-
-export type EventSessionNextToolInputEnded = {
-  id: string
-  type: "session.next.tool.input.ended"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    text: string
-  }
-}
-
-export type EventSessionNextToolInputDelta = {
-  id: string
-  type: "session.next.tool.input.delta"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    delta: string
-  }
-}
-
-export type EventSessionNextToolInputStarted = {
-  id: string
-  type: "session.next.tool.input.started"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    name: string
-  }
-}
-
-export type EventSessionNextReasoningEnded = {
-  id: string
-  type: "session.next.reasoning.ended"
-  properties: {
-    timestamp: number
-    sessionID: string
-    reasoningID: string
-    text: string
-  }
-}
-
-export type EventSessionNextReasoningDelta = {
-  id: string
-  type: "session.next.reasoning.delta"
-  properties: {
-    timestamp: number
-    sessionID: string
-    reasoningID: string
-    delta: string
-  }
-}
-
-export type EventSessionNextReasoningStarted = {
-  id: string
-  type: "session.next.reasoning.started"
-  properties: {
-    timestamp: number
-    sessionID: string
-    reasoningID: string
-  }
-}
-
-export type EventSessionNextTextEnded = {
-  id: string
-  type: "session.next.text.ended"
-  properties: {
-    timestamp: number
-    sessionID: string
-    text: string
-  }
-}
-
-export type EventSessionNextTextDelta = {
-  id: string
-  type: "session.next.text.delta"
-  properties: {
-    timestamp: number
-    sessionID: string
-    delta: string
-  }
-}
-
-export type EventSessionNextTextStarted = {
-  id: string
-  type: "session.next.text.started"
-  properties: {
-    timestamp: number
-    sessionID: string
-  }
-}
-
-export type EventSessionNextStepFailed = {
-  id: string
-  type: "session.next.step.failed"
-  properties: {
-    timestamp: number
-    sessionID: string
-    error: SessionErrorUnknown | SessionErrorAborted
-  }
-}
-
-export type EventSessionNextStepEnded = {
-  id: string
-  type: "session.next.step.ended"
-  properties: {
-    timestamp: number
-    sessionID: string
-    finish: string
-    cost: number
-    tokens: {
-      input: number
-      output: number
-      reasoning: number
-      cache: {
-        read: number
-        write: number
-      }
-    }
-    snapshot?: string
-  }
-}
-
-export type EventSessionNextStepStarted = {
-  id: string
-  type: "session.next.step.started"
-  properties: {
-    timestamp: number
-    sessionID: string
-    agent: string
-    model: {
-      id: string
-      providerID: string
-      variant: string
-    }
-    snapshot?: string
-    legacyMessageID?: string
-  }
-}
-
-export type EventSessionNextShellEnded = {
-  id: string
-  type: "session.next.shell.ended"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    output: string
-  }
-}
-
-export type EventSessionNextShellStarted = {
-  id: string
-  type: "session.next.shell.started"
-  properties: {
-    timestamp: number
-    sessionID: string
-    callID: string
-    command: string
-  }
-}
-
-export type EventSessionNextSynthetic = {
-  id: string
-  type: "session.next.synthetic"
-  properties: {
-    timestamp: number
-    sessionID: string
-    text: string
-  }
-}
-
-export type EventSessionNextPrompted = {
-  id: string
-  type: "session.next.prompted"
-  properties: {
-    timestamp: number
-    sessionID: string
-    prompt: PromptEncoded
-    agent: string
-    model: {
-      id: string
-      providerID: string
-      variant: string
-    }
-    legacyMessageID?: string
-  }
-}
-
-export type EventSessionNextModelSwitched = {
-  id: string
-  type: "session.next.model.switched"
-  properties: {
-    timestamp: number
-    sessionID: string
-    model: {
-      id: string
-      providerID: string
-      variant: string
-    }
-  }
-}
-
-export type EventSessionNextAgentSwitched = {
-  id: string
-  type: "session.next.agent.switched"
-  properties: {
-    timestamp: number
-    sessionID: string
-    agent: string
-  }
-}
-
-export type EventPtyDeleted = {
-  id: string
-  type: "pty.deleted"
-  properties: {
+  text: string
+  files?: Array<PromptFileAttachment>
+  agents?: Array<PromptAgentAttachment>
+  subtask?: PromptSubtaskAttachment
+  type: "user"
+  agent: string
+  model: {
     id: string
+    providerID: string
+    variant: string
   }
 }
 
-export type EventPtyExited = {
+export type SessionMessageAssistantText = {
+  type: "text"
+  text: string
+}
+
+export type SessionMessageAssistantReasoning = {
+  type: "reasoning"
   id: string
-  type: "pty.exited"
-  properties: {
+  text: string
+}
+
+export type SessionMessageToolStatePending = {
+  status: "pending"
+  input: string
+}
+
+export type SessionMessageToolStateRunning = {
+  status: "running"
+  input: {
+    [key: string]: unknown
+  }
+  structured: {
+    [key: string]: unknown
+  }
+  content: Array<ToolTextContent | ToolFileContent>
+}
+
+export type SessionMessageToolStateCompleted = {
+  status: "completed"
+  input: {
+    [key: string]: unknown
+  }
+  attachments?: Array<PromptFileAttachment>
+  content: Array<ToolTextContent | ToolFileContent>
+  structured: {
+    [key: string]: unknown
+  }
+}
+
+export type SessionMessageToolStateError = {
+  status: "error"
+  input: {
+    [key: string]: unknown
+  }
+  content: Array<ToolTextContent | ToolFileContent>
+  structured: {
+    [key: string]: unknown
+  }
+  error: SessionErrorUnknown
+}
+
+export type SessionMessageAssistantTool = {
+  type: "tool"
+  id: string
+  name: string
+  provider?: {
+    executed: boolean
+    metadata?: {
+      [key: string]: unknown
+    }
+  }
+  state:
+    | SessionMessageToolStatePending
+    | SessionMessageToolStateRunning
+    | SessionMessageToolStateCompleted
+    | SessionMessageToolStateError
+  time: {
+    created: number
+    ran?: number
+    completed?: number
+    pruned?: number
+  }
+}
+
+export type SessionMessageAssistant = {
+  id: string
+  metadata?: {
+    [key: string]: unknown
+  }
+  time: {
+    created: number
+    completed?: number
+  }
+  type: "assistant"
+  agent: string
+  model: {
     id: string
-    exitCode: number
+    providerID: string
+    variant: string
+  }
+  content: Array<SessionMessageAssistantText | SessionMessageAssistantReasoning | SessionMessageAssistantTool>
+  snapshot?: {
+    start?: string
+    end?: string
+  }
+  finish?: string
+  cost?: number
+  tokens?: {
+    input: number
+    output: number
+    reasoning: number
+    cache: {
+      read: number
+      write: number
+    }
+  }
+  error?: SessionErrorUnknown | SessionErrorAborted
+}
+
+export type SessionMessageAgentSwitched = {
+  id: string
+  metadata?: {
+    [key: string]: unknown
+  }
+  time: {
+    created: number
+  }
+  type: "agent-switched"
+  agent: string
+}
+
+export type SessionMessageModelSwitched = {
+  id: string
+  metadata?: {
+    [key: string]: unknown
+  }
+  time: {
+    created: number
+  }
+  type: "model-switched"
+  model: {
+    id: string
+    providerID: string
+    variant: string
   }
 }
 
-export type EventPtyUpdated = {
+export type SessionMessageSynthetic = {
   id: string
-  type: "pty.updated"
-  properties: {
-    info: Pty
+  metadata?: {
+    [key: string]: unknown
+  }
+  time: {
+    created: number
+  }
+  sessionID: string
+  text: string
+  type: "synthetic"
+}
+
+export type SessionMessageShell = {
+  id: string
+  metadata?: {
+    [key: string]: unknown
+  }
+  time: {
+    created: number
+    completed?: number
+  }
+  type: "shell"
+  callID: string
+  command: string
+  output: string
+}
+
+export type SessionMessageCompaction = {
+  type: "compaction"
+  reason: "auto" | "manual"
+  summary: string
+  include?: string
+  status?: "ok" | "failed"
+  error?: string
+  id: string
+  metadata?: {
+    [key: string]: unknown
+  }
+  time: {
+    created: number
   }
 }
 
-export type EventPtyCreated = {
-  id: string
-  type: "pty.created"
-  properties: {
-    info: Pty
-  }
-}
-
-export type EventWorkspaceStatus = {
-  id: string
-  type: "workspace.status"
-  properties: {
-    workspaceID: string
-    status: "connected" | "connecting" | "disconnected" | "error"
-  }
-}
-
-export type EventWorkspaceFailed = {
-  id: string
-  type: "workspace.failed"
-  properties: {
-    message: string
-  }
-}
-
-export type EventWorkspaceReady = {
-  id: string
-  type: "workspace.ready"
-  properties: {
-    name: string
-  }
-}
-
-export type EventWorktreeFailed = {
-  id: string
-  type: "worktree.failed"
-  properties: {
-    message: string
-  }
-}
-
-export type EventWorktreeReady = {
-  id: string
-  type: "worktree.ready"
-  properties: {
-    name: string
-    branch: string
-  }
-}
-
-export type EventVcsBranchUpdated = {
-  id: string
-  type: "vcs.branch.updated"
-  properties: {
-    branch?: string
-  }
-}
-
-export type EventProjectUpdated = {
-  id: string
-  type: "project.updated"
-  properties: Project
-}
-
-export type EventCommandExecuted = {
-  id: string
-  type: "command.executed"
-  properties: {
-    name: string
-    sessionID: string
-    arguments: string
-    messageID: string
-  }
-}
-
-export type EventMcpStatusChanged = {
-  id: string
-  type: "mcp.status.changed"
-  properties: {
-    server: string
-    status: McpStatus
-  }
-}
-
-export type EventMcpBrowserOpenFailed = {
-  id: string
-  type: "mcp.browser.open.failed"
-  properties: {
-    mcpName: string
-    url: string
-  }
-}
-
-export type EventMcpToolsChanged = {
-  id: string
-  type: "mcp.tools.changed"
-  properties: {
-    server: string
-  }
-}
-
-export type EventSessionCompacted = {
-  id: string
-  type: "session.compacted"
-  properties: {
-    sessionID: string
-  }
-}
-
-export type EventSessionIdle = {
-  id: string
-  type: "session.idle"
-  properties: {
-    sessionID: string
-  }
-}
-
-export type EventSessionStatus = {
-  id: string
-  type: "session.status"
-  properties: {
-    sessionID: string
-    status: SessionStatus
-  }
-}
-
-export type EventTodoUpdated = {
-  id: string
-  type: "todo.updated"
-  properties: {
-    sessionID: string
-    todos: Array<Todo>
-  }
-}
-
-export type EventQuestionRejected = {
-  id: string
-  type: "question.rejected"
-  properties: QuestionRejectedEncoded
-}
-
-export type EventQuestionReplied = {
-  id: string
-  type: "question.replied"
-  properties: QuestionRepliedEncoded
-}
-
-export type EventQuestionAsked = {
-  id: string
-  type: "question.asked"
-  properties: QuestionRequestEncoded
-}
-
-export type EventSkillWarning = {
-  id: string
-  type: "skill.warning"
-  properties: {
-    name: string
-    location: string
-    message: string
-  }
-}
-
-export type EventSkillUnloaded = {
-  id: string
-  type: "skill.unloaded"
-  properties: {
-    name: string
-    location: string
-  }
-}
-
-export type EventSkillLoaded = {
-  id: string
-  type: "skill.loaded"
-  properties: {
-    name: string
-    location: string
-  }
-}
-
-export type EventSessionError = {
-  id: string
-  type: "session.error"
-  properties: {
-    sessionID?: string
-    error?:
-      | ProviderAuthError
-      | UnknownError
-      | MessageOutputLengthError
-      | MessageAbortedError
-      | StructuredOutputError
-      | ContextOverflowError
-      | ApiError
-  }
-}
-
-export type EventSessionDiff = {
-  id: string
-  type: "session.diff"
-  properties: {
-    sessionID: string
-    diff: Array<SnapshotFileDiff>
-  }
-}
-
-export type EventPermissionReplied = {
-  id: string
-  type: "permission.replied"
-  properties: {
-    sessionID: string
-    requestID: string
-    reply: "once" | "always" | "reject"
-  }
-}
-
-export type EventPermissionAsked = {
-  id: string
-  type: "permission.asked"
-  properties: PermissionRequestEncoded
-}
-
-export type EventMessagePartDelta = {
-  id: string
-  type: "message.part.delta"
-  properties: {
-    sessionID: string
-    messageID: string
-    partID: string
-    field: string
-    delta: string
-  }
-}
-
-export type EventLspUpdated = {
-  id: string
-  type: "lsp.updated"
-  properties: unknown
-}
-
-export type EventLspClientDiagnostics = {
-  id: string
-  type: "lsp.client.diagnostics"
-  properties: {
-    serverID: string
-    path: string
-  }
-}
-
-export type EventFileWatcherUpdated = {
-  id: string
-  type: "file.watcher.updated"
-  properties: {
-    file: string
-    event: "add" | "change" | "unlink"
-  }
-}
-
-export type EventFileEdited = {
-  id: string
-  type: "file.edited"
-  properties: {
-    file: string
-  }
-}
-
-export type EventServerInstanceDisposed = {
-  id: string
-  type: "server.instance.disposed"
-  properties: {
-    directory: string
-  }
-}
-
-export type EventGlobalDisposed = {
-  id: string
-  type: "global.disposed"
-  properties: unknown
-}
-
-export type EventServerConnected = {
-  id: string
-  type: "server.connected"
-  properties: unknown
-}
-
-export type EventTuiSessionSelect = {
-  id: string
-  type: "tui.session.select"
-  properties: {
-    /**
-     * Session ID to navigate to
-     */
-    sessionID: string
-  }
-}
-
-export type EventTuiToastShow = {
-  id: string
-  type: "tui.toast.show"
-  properties: {
-    title?: string
-    message: string
-    variant: "info" | "success" | "warning" | "error"
-    duration?: number
-  }
-}
-
-export type EventTuiCommandExecute = {
-  id: string
-  type: "tui.command.execute"
-  properties: {
-    command:
-      | "session.list"
-      | "session.new"
-      | "session.share"
-      | "session.interrupt"
-      | "session.compact"
-      | "session.page.up"
-      | "session.page.down"
-      | "session.line.up"
-      | "session.line.down"
-      | "session.half.page.up"
-      | "session.half.page.down"
-      | "session.first"
-      | "session.last"
-      | "prompt.clear"
-      | "prompt.submit"
-      | "agent.cycle"
-      | string
-  }
-}
-
-export type EventTuiPromptAppend = {
-  id: string
-  type: "tui.prompt.append"
-  properties: {
-    text: string
-  }
-}
+export type SessionMessage =
+  | SessionMessageAgentSwitched
+  | SessionMessageModelSwitched
+  | SessionMessageUser
+  | SessionMessageSynthetic
+  | SessionMessageShell
+  | SessionMessageAssistant
+  | SessionMessageCompaction
 
 export type BadRequestError = {
   name: "BadRequest"
   data: {
     message: string
     kind?: "Params" | "Headers" | "Query" | "Body" | "Payload"
-  }
-}
-
-export type NotFoundError = {
-  name: "NotFoundError"
-  data: {
-    message: string
   }
 }
 
@@ -6447,7 +3742,7 @@ export type AuthRemoveErrors = {
   /**
    * InternalServerError
    */
-  500: EffectHttpApiErrorInternalServerErrorEncoded
+  500: EffectHttpApiErrorInternalServerError
 }
 
 export type AuthRemoveError = AuthRemoveErrors[keyof AuthRemoveErrors]
@@ -6478,7 +3773,7 @@ export type AuthSetErrors = {
   /**
    * InternalServerError
    */
-  500: EffectHttpApiErrorInternalServerErrorEncoded
+  500: EffectHttpApiErrorInternalServerError
 }
 
 export type AuthSetError = AuthSetErrors[keyof AuthSetErrors]
@@ -6588,7 +3883,7 @@ export type GlobalConfigGetResponses = {
 export type GlobalConfigGetResponse = GlobalConfigGetResponses[keyof GlobalConfigGetResponses]
 
 export type GlobalConfigUpdateData = {
-  body?: Config1
+  body?: Config
   path?: never
   query?: never
   url: "/global/config"
@@ -6607,7 +3902,7 @@ export type GlobalConfigUpdateResponses = {
   /**
    * Successfully updated global config
    */
-  200: Config2
+  200: Config
 }
 
 export type GlobalConfigUpdateResponse = GlobalConfigUpdateResponses[keyof GlobalConfigUpdateResponses]
@@ -6661,13 +3956,13 @@ export type ConfigGetResponses = {
   /**
    * Get config info
    */
-  200: Config3
+  200: Config
 }
 
 export type ConfigGetResponse = ConfigGetResponses[keyof ConfigGetResponses]
 
 export type ConfigUpdateData = {
-  body?: Config1
+  body?: Config
   path?: never
   query?: {
     directory?: string
@@ -6689,7 +3984,7 @@ export type ConfigUpdateResponses = {
   /**
    * Successfully updated config
    */
-  200: Config4
+  200: Config
 }
 
 export type ConfigUpdateResponse = ConfigUpdateResponses[keyof ConfigUpdateResponses]
@@ -6732,7 +4027,7 @@ export type ExperimentalConsoleGetErrors = {
   /**
    * InternalServerError
    */
-  500: EffectHttpApiErrorInternalServerErrorEncoded
+  500: EffectHttpApiErrorInternalServerError
 }
 
 export type ExperimentalConsoleGetError = ExperimentalConsoleGetErrors[keyof ExperimentalConsoleGetErrors]
@@ -6760,7 +4055,7 @@ export type ExperimentalConsoleListOrgsErrors = {
   /**
    * InternalServerError
    */
-  500: EffectHttpApiErrorInternalServerErrorEncoded
+  500: EffectHttpApiErrorInternalServerError
 }
 
 export type ExperimentalConsoleListOrgsError =
@@ -7285,10 +4580,10 @@ export type VcsApplyErrors = {
   /**
    * VcsApplyError
    */
-  400: VcsApplyErrorEncoded
+  400: VcsApplyError
 }
 
-export type VcsApplyError = VcsApplyErrors[keyof VcsApplyErrors]
+export type VcsApplyError2 = VcsApplyErrors[keyof VcsApplyErrors]
 
 export type VcsApplyResponses = {
   /**
@@ -7510,7 +4805,7 @@ export type McpAuthStartErrors = {
   /**
    * McpUnsupportedOAuthError
    */
-  400: McpUnsupportedOAuthErrorEncoded
+  400: McpUnsupportedOAuthError
   /**
    * Not found
    */
@@ -7562,7 +4857,7 @@ export type McpAuthCallbackResponses = {
   /**
    * OAuth authentication completed
    */
-  200: McpStatus1
+  200: McpStatus
 }
 
 export type McpAuthCallbackResponse = McpAuthCallbackResponses[keyof McpAuthCallbackResponses]
@@ -7583,7 +4878,7 @@ export type McpAuthAuthenticateErrors = {
   /**
    * McpUnsupportedOAuthError
    */
-  400: McpUnsupportedOAuthErrorEncoded
+  400: McpUnsupportedOAuthError
   /**
    * Not found
    */
@@ -7596,7 +4891,7 @@ export type McpAuthAuthenticateResponses = {
   /**
    * OAuth authentication completed
    */
-  200: McpStatus2
+  200: McpStatus
 }
 
 export type McpAuthAuthenticateResponse = McpAuthAuthenticateResponses[keyof McpAuthAuthenticateResponses]
@@ -7676,7 +4971,7 @@ export type ProjectCurrentResponses = {
   /**
    * Current project information
    */
-  200: Project1
+  200: Project
 }
 
 export type ProjectCurrentResponse = ProjectCurrentResponses[keyof ProjectCurrentResponses]
@@ -7695,7 +4990,7 @@ export type ProjectInitGitResponses = {
   /**
    * Project information after git initialization
    */
-  200: Project2
+  200: Project
 }
 
 export type ProjectInitGitResponse = ProjectInitGitResponses[keyof ProjectInitGitResponses]
@@ -7742,7 +5037,7 @@ export type ProjectUpdateResponses = {
   /**
    * Updated project information
    */
-  200: Project3
+  200: Project
 }
 
 export type ProjectUpdateResponse = ProjectUpdateResponses[keyof ProjectUpdateResponses]
@@ -7820,7 +5115,7 @@ export type PtyCreateResponses = {
   /**
    * Created session
    */
-  200: Pty1
+  200: Pty
 }
 
 export type PtyCreateResponse = PtyCreateResponses[keyof PtyCreateResponses]
@@ -7841,7 +5136,7 @@ export type PtyRemoveErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type PtyRemoveError = PtyRemoveErrors[keyof PtyRemoveErrors]
@@ -7871,7 +5166,7 @@ export type PtyGetErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type PtyGetError = PtyGetErrors[keyof PtyGetErrors]
@@ -7880,7 +5175,7 @@ export type PtyGetResponses = {
   /**
    * Session info
    */
-  200: Pty2
+  200: Pty
 }
 
 export type PtyGetResponse = PtyGetResponses[keyof PtyGetResponses]
@@ -7916,7 +5211,7 @@ export type PtyUpdateResponses = {
   /**
    * Updated session
    */
-  200: Pty3
+  200: Pty
 }
 
 export type PtyUpdateResponse = PtyUpdateResponses[keyof PtyUpdateResponses]
@@ -7937,11 +5232,11 @@ export type PtyConnectTokenErrors = {
   /**
    * Forbidden
    */
-  403: EffectHttpApiErrorForbiddenEncoded
+  403: EffectHttpApiErrorForbidden
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type PtyConnectTokenError = PtyConnectTokenErrors[keyof PtyConnectTokenErrors]
@@ -7972,7 +5267,7 @@ export type QuestionListResponses = {
   /**
    * List of pending questions
    */
-  200: Array<QuestionRequestEncoded>
+  200: Array<QuestionRequest>
 }
 
 export type QuestionListResponse = QuestionListResponses[keyof QuestionListResponses]
@@ -8064,7 +5359,7 @@ export type PermissionListResponses = {
   /**
    * List of pending permissions
    */
-  200: Array<PermissionRequestEncoded>
+  200: Array<PermissionRequest>
 }
 
 export type PermissionListResponse = PermissionListResponses[keyof PermissionListResponses]
@@ -8216,7 +5511,7 @@ export type ProviderAuthResponses = {
    * Provider auth methods
    */
   200: {
-    [key: string]: Array<ProviderAuthMethodEncoded>
+    [key: string]: Array<ProviderAuthMethod>
   }
 }
 
@@ -8255,7 +5550,7 @@ export type ProviderOauthAuthorizeResponses = {
   /**
    * Authorization URL and method
    */
-  200: ProviderAuthAuthorizationEncoded
+  200: ProviderAuthAuthorization
 }
 
 export type ProviderOauthAuthorizeResponse = ProviderOauthAuthorizeResponses[keyof ProviderOauthAuthorizeResponses]
@@ -8355,7 +5650,7 @@ export type SessionCreateResponses = {
   /**
    * Successfully created session
    */
-  200: Session2
+  200: Session
 }
 
 export type SessionCreateResponse = SessionCreateResponses[keyof SessionCreateResponses]
@@ -8410,7 +5705,7 @@ export type SessionDeleteErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type SessionDeleteError = SessionDeleteErrors[keyof SessionDeleteErrors]
@@ -8444,7 +5739,7 @@ export type SessionGetErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type SessionGetError = SessionGetErrors[keyof SessionGetErrors]
@@ -8453,7 +5748,7 @@ export type SessionGetResponses = {
   /**
    * Get session
    */
-  200: Session1
+  200: Session
 }
 
 export type SessionGetResponse = SessionGetResponses[keyof SessionGetResponses]
@@ -8484,7 +5779,7 @@ export type SessionUpdateErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type SessionUpdateError = SessionUpdateErrors[keyof SessionUpdateErrors]
@@ -8493,7 +5788,7 @@ export type SessionUpdateResponses = {
   /**
    * Successfully updated session
    */
-  200: Session3
+  200: Session
 }
 
 export type SessionUpdateResponse = SessionUpdateResponses[keyof SessionUpdateResponses]
@@ -8610,7 +5905,7 @@ export type SessionMessagesErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type SessionMessagesError = SessionMessagesErrors[keyof SessionMessagesErrors]
@@ -8735,7 +6030,7 @@ export type SessionMessageErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type SessionMessageError = SessionMessageErrors[keyof SessionMessageErrors]
@@ -8770,7 +6065,7 @@ export type SessionForkErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type SessionForkError = SessionForkErrors[keyof SessionForkErrors]
@@ -8779,7 +6074,7 @@ export type SessionForkResponses = {
   /**
    * 200
    */
-  200: Session4
+  200: Session
 }
 
 export type SessionForkResponse = SessionForkResponses[keyof SessionForkResponses]
@@ -8872,11 +6167,11 @@ export type SessionUnshareErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
   /**
    * InternalServerError
    */
-  500: EffectHttpApiErrorInternalServerErrorEncoded
+  500: EffectHttpApiErrorInternalServerError
 }
 
 export type SessionUnshareError = SessionUnshareErrors[keyof SessionUnshareErrors]
@@ -8885,7 +6180,7 @@ export type SessionUnshareResponses = {
   /**
    * Successfully unshared session
    */
-  200: Session6
+  200: Session
 }
 
 export type SessionUnshareResponse = SessionUnshareResponses[keyof SessionUnshareResponses]
@@ -8906,11 +6201,11 @@ export type SessionShareErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
   /**
    * InternalServerError
    */
-  500: EffectHttpApiErrorInternalServerErrorEncoded
+  500: EffectHttpApiErrorInternalServerError
 }
 
 export type SessionShareError = SessionShareErrors[keyof SessionShareErrors]
@@ -8919,7 +6214,7 @@ export type SessionShareResponses = {
   /**
    * Successfully shared session
    */
-  200: Session5
+  200: Session
 }
 
 export type SessionShareResponse = SessionShareResponses[keyof SessionShareResponses]
@@ -8948,7 +6243,7 @@ export type SessionSummarizeErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type SessionSummarizeError = SessionSummarizeErrors[keyof SessionSummarizeErrors]
@@ -8982,7 +6277,7 @@ export type SessionPredictErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type SessionPredictError = SessionPredictErrors[keyof SessionPredictErrors]
@@ -9176,7 +6471,7 @@ export type SessionRevertResponses = {
   /**
    * Updated session
    */
-  200: Session7
+  200: Session
 }
 
 export type SessionRevertResponse = SessionRevertResponses[keyof SessionRevertResponses]
@@ -9210,7 +6505,7 @@ export type SessionUnrevertResponses = {
   /**
    * Updated session
    */
-  200: Session8
+  200: Session
 }
 
 export type SessionUnrevertResponse = SessionUnrevertResponses[keyof SessionUnrevertResponses]
@@ -9319,7 +6614,7 @@ export type PartUpdateResponses = {
   /**
    * Successfully updated part
    */
-  200: Part1
+  200: Part
 }
 
 export type PartUpdateResponse = PartUpdateResponses[keyof PartUpdateResponses]
@@ -9404,7 +6699,7 @@ export type SyncStealErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type SyncStealError = SyncStealErrors[keyof SyncStealErrors]
@@ -9526,7 +6821,7 @@ export type V2SessionCreateErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type V2SessionCreateError = V2SessionCreateErrors[keyof V2SessionCreateErrors]
@@ -9535,14 +6830,14 @@ export type V2SessionCreateResponses = {
   /**
    * Session.Info
    */
-  200: SessionInfoEncoded
+  200: SessionInfo
 }
 
 export type V2SessionCreateResponse = V2SessionCreateResponses[keyof V2SessionCreateResponses]
 
 export type V2SessionPromptData = {
   body?: {
-    prompt: PromptEncoded
+    prompt: Prompt
     delivery?: SessionDelivery
     agent?: string
     model?: {
@@ -9650,7 +6945,7 @@ export type V2SessionRemoveErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type V2SessionRemoveError = V2SessionRemoveErrors[keyof V2SessionRemoveErrors]
@@ -9680,7 +6975,7 @@ export type V2SessionGetErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type V2SessionGetError = V2SessionGetErrors[keyof V2SessionGetErrors]
@@ -9689,7 +6984,7 @@ export type V2SessionGetResponses = {
   /**
    * Session.Info
    */
-  200: SessionInfoEncoded
+  200: SessionInfo
 }
 
 export type V2SessionGetResponse = V2SessionGetResponses[keyof V2SessionGetResponses]
@@ -9716,7 +7011,7 @@ export type V2SessionUpdateErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type V2SessionUpdateError = V2SessionUpdateErrors[keyof V2SessionUpdateErrors]
@@ -9725,7 +7020,7 @@ export type V2SessionUpdateResponses = {
   /**
    * Session.Info
    */
-  200: SessionInfoEncoded
+  200: SessionInfo
 }
 
 export type V2SessionUpdateResponse = V2SessionUpdateResponses[keyof V2SessionUpdateResponses]
@@ -9746,7 +7041,7 @@ export type V2SessionChildrenErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type V2SessionChildrenError = V2SessionChildrenErrors[keyof V2SessionChildrenErrors]
@@ -9755,7 +7050,7 @@ export type V2SessionChildrenResponses = {
   /**
    * Success
    */
-  200: Array<SessionInfoEncoded>
+  200: Array<SessionInfo>
 }
 
 export type V2SessionChildrenResponse = V2SessionChildrenResponses[keyof V2SessionChildrenResponses]
@@ -9820,7 +7115,7 @@ export type V2SessionForkErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type V2SessionForkError = V2SessionForkErrors[keyof V2SessionForkErrors]
@@ -9829,7 +7124,7 @@ export type V2SessionForkResponses = {
   /**
    * Session.Info
    */
-  200: SessionInfoEncoded
+  200: SessionInfo
 }
 
 export type V2SessionForkResponse = V2SessionForkResponses[keyof V2SessionForkResponses]
@@ -9850,11 +7145,11 @@ export type V2SessionUnshareErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
   /**
    * InternalServerError
    */
-  500: EffectHttpApiErrorInternalServerErrorEncoded
+  500: EffectHttpApiErrorInternalServerError
 }
 
 export type V2SessionUnshareError = V2SessionUnshareErrors[keyof V2SessionUnshareErrors]
@@ -9863,7 +7158,7 @@ export type V2SessionUnshareResponses = {
   /**
    * Session.Info
    */
-  200: SessionInfoEncoded
+  200: SessionInfo
 }
 
 export type V2SessionUnshareResponse = V2SessionUnshareResponses[keyof V2SessionUnshareResponses]
@@ -9884,11 +7179,11 @@ export type V2SessionShareErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
   /**
    * InternalServerError
    */
-  500: EffectHttpApiErrorInternalServerErrorEncoded
+  500: EffectHttpApiErrorInternalServerError
 }
 
 export type V2SessionShareError = V2SessionShareErrors[keyof V2SessionShareErrors]
@@ -9897,7 +7192,7 @@ export type V2SessionShareResponses = {
   /**
    * Session.Info
    */
-  200: SessionInfoEncoded
+  200: SessionInfo
 }
 
 export type V2SessionShareResponse = V2SessionShareResponses[keyof V2SessionShareResponses]
@@ -9922,7 +7217,7 @@ export type V2SessionSummarizeErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type V2SessionSummarizeError = V2SessionSummarizeErrors[keyof V2SessionSummarizeErrors]
@@ -10088,7 +7383,7 @@ export type V2SessionRevertErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type V2SessionRevertError = V2SessionRevertErrors[keyof V2SessionRevertErrors]
@@ -10097,7 +7392,7 @@ export type V2SessionRevertResponses = {
   /**
    * Session.Info
    */
-  200: SessionInfoEncoded
+  200: SessionInfo
 }
 
 export type V2SessionRevertResponse = V2SessionRevertResponses[keyof V2SessionRevertResponses]
@@ -10118,7 +7413,7 @@ export type V2SessionUnrevertErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type V2SessionUnrevertError = V2SessionUnrevertErrors[keyof V2SessionUnrevertErrors]
@@ -10127,7 +7422,7 @@ export type V2SessionUnrevertResponses = {
   /**
    * Session.Info
    */
-  200: SessionInfoEncoded
+  200: SessionInfo
 }
 
 export type V2SessionUnrevertResponse = V2SessionUnrevertResponses[keyof V2SessionUnrevertResponses]
@@ -10194,7 +7489,7 @@ export type V2SessionMessageErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type V2SessionMessageError = V2SessionMessageErrors[keyof V2SessionMessageErrors]
@@ -10611,7 +7906,7 @@ export type TuiSelectSessionErrors = {
   /**
    * NotFoundError
    */
-  404: NotFoundErrorEncoded
+  404: NotFoundError
 }
 
 export type TuiSelectSessionError = TuiSelectSessionErrors[keyof TuiSelectSessionErrors]
@@ -10739,7 +8034,7 @@ export type ExperimentalWorkspaceCreateResponses = {
   /**
    * Workspace created
    */
-  200: Workspace1
+  200: Workspace
 }
 
 export type ExperimentalWorkspaceCreateResponse =
@@ -10842,7 +8137,7 @@ export type ExperimentalWorkspaceWarpErrors = {
   /**
    * WorkspaceWarpError | VcsApplyError
    */
-  400: WorkspaceWarpErrorEncoded | VcsApplyErrorEncoded
+  400: WorkspaceWarpError | VcsApplyError
   /**
    * Not found
    */
@@ -10877,7 +8172,7 @@ export type PtyConnectErrors = {
   /**
    * Forbidden
    */
-  403: EffectHttpApiErrorForbiddenEncoded
+  403: EffectHttpApiErrorForbidden
   /**
    * Not found
    */
