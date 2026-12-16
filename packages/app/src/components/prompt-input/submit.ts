@@ -145,18 +145,23 @@ export function createPromptSubmit(input: PromptSubmitInput) {
     })
   }
 
+  let submitting = false
+
   const handleSubmit = async (event: Event) => {
     event.preventDefault()
 
     const currentPrompt = prompt.current()
     const text = currentPrompt.map((part) => ("content" in part ? part.content : "")).join("")
     const images = input.imageAttachments().slice()
+    const context = prompt.context.items().slice()
     const mode = input.mode()
 
     if (text.trim().length === 0 && images.length === 0 && input.commentCount() === 0) {
       if (input.working()) void abort()
       return
     }
+
+    if (submitting) return
 
     const currentModel = local.model.current()
     const currentAgent = local.agent.current()
@@ -169,271 +174,275 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       return
     }
 
-    input.addToHistory(currentPrompt, mode)
-    input.resetHistoryNavigation()
+    submitting = true
+    try {
+      input.addToHistory(currentPrompt, mode)
+      input.resetHistoryNavigation()
 
-    const projectDirectory = sdk.directory
-    const isNewSession = !params.id
-    const shouldAutoAccept = isNewSession && input.autoAccept()
-    const worktreeSelection = input.newSessionWorktree?.() || "main"
+      const projectDirectory = sdk.directory
+      const isNewSession = !params.id
+      const shouldAutoAccept = isNewSession && input.autoAccept()
+      const worktreeSelection = input.newSessionWorktree?.() || "main"
 
-    let sessionDirectory = projectDirectory
-    let client = sdk.client
+      let sessionDirectory = projectDirectory
+      let client = sdk.client
 
-    if (isNewSession) {
-      if (worktreeSelection === "create") {
-        const createdWorktree = await client.worktree
-          .create({ directory: projectDirectory, worktreeCreateInput: {} })
-          .then((x) => x.data)
-          .catch((err) => {
+      if (isNewSession) {
+        if (worktreeSelection === "create") {
+          const createdWorktree = await client.worktree
+            .create({ directory: projectDirectory, worktreeCreateInput: {} })
+            .then((x) => x.data)
+            .catch((err) => {
+              showToast({
+                title: language.t("prompt.toast.worktreeCreateFailed.title"),
+                description: errorMessage(err),
+              })
+              return undefined
+            })
+
+          if (!createdWorktree?.directory) {
             showToast({
               title: language.t("prompt.toast.worktreeCreateFailed.title"),
+              description: language.t("common.requestFailed"),
+            })
+            return
+          }
+          WorktreeState.pending(createdWorktree.directory)
+          sessionDirectory = createdWorktree.directory
+        }
+
+        if (worktreeSelection !== "main" && worktreeSelection !== "create") {
+          sessionDirectory = worktreeSelection
+        }
+
+        if (sessionDirectory !== projectDirectory) {
+          client = sdk.createClient({
+            directory: sessionDirectory,
+            throwOnError: true,
+          })
+          globalSync.child(sessionDirectory)
+        }
+
+        input.onNewSessionWorktreeReset?.()
+      }
+
+      let session = input.info()
+      if (!session && isNewSession) {
+        const created = await client.session
+          .create()
+          .then((x) => x.data ?? undefined)
+          .catch((err) => {
+            showToast({
+              title: language.t("prompt.toast.sessionCreateFailed.title"),
               description: errorMessage(err),
             })
             return undefined
           })
-
-        if (!createdWorktree?.directory) {
-          showToast({
-            title: language.t("prompt.toast.worktreeCreateFailed.title"),
-            description: language.t("common.requestFailed"),
-          })
-          return
+        if (created) {
+          seed(sessionDirectory, created)
+          session = created
+          if (shouldAutoAccept) permission.enableAutoAccept(session.id, sessionDirectory)
+          local.session.promote(sessionDirectory, session.id)
+          layout.handoff.setTabs(base64Encode(sessionDirectory), session.id)
+          navigate(`/${base64Encode(sessionDirectory)}/session/${session.id}`)
         }
-        WorktreeState.pending(createdWorktree.directory)
-        sessionDirectory = createdWorktree.directory
+      }
+      if (!session) {
+        showToast({
+          title: language.t("prompt.toast.promptSendFailed.title"),
+          description: language.t("prompt.toast.promptSendFailed.description"),
+        })
+        return
       }
 
-      if (worktreeSelection !== "main" && worktreeSelection !== "create") {
-        sessionDirectory = worktreeSelection
+      const model = {
+        modelID: currentModel.id,
+        providerID: currentModel.provider.id,
+      }
+      const agent = currentAgent.name
+      const draft: FollowupDraft = {
+        sessionID: session.id,
+        sessionDirectory,
+        prompt: currentPrompt,
+        context,
+        agent,
+        model,
+        variant,
       }
 
-      if (sessionDirectory !== projectDirectory) {
-        client = sdk.createClient({
-          directory: sessionDirectory,
-          throwOnError: true,
-        })
-        globalSync.child(sessionDirectory)
-      }
-
-      input.onNewSessionWorktreeReset?.()
-    }
-
-    let session = input.info()
-    if (!session && isNewSession) {
-      const created = await client.session
-        .create()
-        .then((x) => x.data ?? undefined)
-        .catch((err) => {
-          showToast({
-            title: language.t("prompt.toast.sessionCreateFailed.title"),
-            description: errorMessage(err),
-          })
-          return undefined
-        })
-      if (created) {
-        seed(sessionDirectory, created)
-        session = created
-        if (shouldAutoAccept) permission.enableAutoAccept(session.id, sessionDirectory)
-        local.session.promote(sessionDirectory, session.id)
-        layout.handoff.setTabs(base64Encode(sessionDirectory), session.id)
-        navigate(`/${base64Encode(sessionDirectory)}/session/${session.id}`)
-      }
-    }
-    if (!session) {
-      showToast({
-        title: language.t("prompt.toast.promptSendFailed.title"),
-        description: language.t("prompt.toast.promptSendFailed.description"),
-      })
-      return
-    }
-
-    const model = {
-      modelID: currentModel.id,
-      providerID: currentModel.provider.id,
-    }
-    const agent = currentAgent.name
-    const context = prompt.context.items().slice()
-    const draft: FollowupDraft = {
-      sessionID: session.id,
-      sessionDirectory,
-      prompt: currentPrompt,
-      context,
-      agent,
-      model,
-      variant,
-    }
-
-    const optimisticBusy = sessionDirectory === projectDirectory
-    const setOptimisticBusy = () => {
-      if (!optimisticBusy) return
-      sync.set("session_status", session.id, { type: "busy" })
-    }
-    const setOptimisticIdle = () => {
-      if (!optimisticBusy) return
-      sync.set("session_status", session.id, { type: "idle" })
-    }
-
-    const clearInput = () => {
-      prompt.reset()
-      input.setMode("normal")
-      input.setPopover(null)
-    }
-
-    const restoreInput = () => {
-      prompt.set(currentPrompt, input.promptLength(currentPrompt))
-      input.setMode(mode)
-      input.setPopover(null)
-      requestAnimationFrame(() => {
-        const editor = input.editor()
-        if (!editor) return
-        editor.focus()
-        setCursorPosition(editor, input.promptLength(currentPrompt))
-        input.queueScroll()
-      })
-    }
-
-    if (!isNewSession && mode === "normal" && input.shouldQueue?.()) {
-      input.onQueue?.(draft)
-      clearContext()
-      clearInput()
-      return
-    }
-
-    input.onSubmit?.()
-
-    if (mode === "shell") {
-      clearInput()
-      setOptimisticBusy()
-      client.session
-        .shell({
-          sessionID: session.id,
-          agent,
-          model,
-          command: text,
-        })
-        .catch((err) => {
-          setOptimisticIdle()
-          showToast({
-            title: language.t("prompt.toast.shellSendFailed.title"),
-            description: errorMessage(err),
-          })
-          restoreInput()
-        })
-      return
-    }
-
-    const customCommand = detectCommand(text, sync.data.command)
-    if (customCommand) {
-      clearInput()
-      setOptimisticBusy()
-      client.v2.session
-        .command({
-          sessionID: session.id,
-          command: customCommand.name,
-          arguments: customCommand.arguments,
-          agent,
-          model: `${model.providerID}/${model.modelID}`,
-          variant,
-          parts: images.map((attachment) => ({
-            id: Identifier.ascending("part"),
-            type: "file" as const,
-            mime: attachment.mime,
-            url: attachment.dataUrl,
-            filename: attachment.filename,
-          })),
-        })
-        .catch((err) => {
-          setOptimisticIdle()
-          showToast({
-            title: language.t("prompt.toast.commandSendFailed.title"),
-            description: formatServerError(err, language.t, language.t("common.requestFailed")),
-          })
-          restoreInput()
-        })
-      return
-    }
-
-    const commentItems = context.filter((item) => item.type === "file" && !!item.comment?.trim())
-    const messageID = Identifier.ascending("message")
-
-    removeCommentItems(commentItems)
-    clearInput()
-
-    const waitForWorktree = async () => {
-      const worktree = WorktreeState.get(sessionDirectory)
-      if (!worktree || worktree.status !== "pending") return true
-
-      if (sessionDirectory === projectDirectory) {
+      const optimisticBusy = sessionDirectory === projectDirectory
+      const setOptimisticBusy = () => {
+        if (!optimisticBusy) return
         sync.set("session_status", session.id, { type: "busy" })
       }
+      const setOptimisticIdle = () => {
+        if (!optimisticBusy) return
+        sync.set("session_status", session.id, { type: "idle" })
+      }
 
-      const controller = new AbortController()
-      const cleanup = () => {
+      const clearInput = () => {
+        prompt.reset()
+        input.setMode("normal")
+        input.setPopover(null)
+      }
+
+      const restoreInput = () => {
+        prompt.set(currentPrompt, input.promptLength(currentPrompt))
+        input.setMode(mode)
+        input.setPopover(null)
+        requestAnimationFrame(() => {
+          const editor = input.editor()
+          if (!editor) return
+          editor.focus()
+          setCursorPosition(editor, input.promptLength(currentPrompt))
+          input.queueScroll()
+        })
+      }
+
+      if (!isNewSession && mode === "normal" && input.shouldQueue?.()) {
+        input.onQueue?.(draft)
+        clearContext()
+        clearInput()
+        return
+      }
+
+      input.onSubmit?.()
+
+      if (mode === "shell") {
+        clearInput()
+        setOptimisticBusy()
+        client.session
+          .shell({
+            sessionID: session.id,
+            agent,
+            model,
+            command: text,
+          })
+          .catch((err) => {
+            setOptimisticIdle()
+            showToast({
+              title: language.t("prompt.toast.shellSendFailed.title"),
+              description: errorMessage(err),
+            })
+            restoreInput()
+          })
+        return
+      }
+
+      const customCommand = detectCommand(text, sync.data.command)
+      if (customCommand) {
+        clearInput()
+        setOptimisticBusy()
+        client.v2.session
+          .command({
+            sessionID: session.id,
+            command: customCommand.name,
+            arguments: customCommand.arguments,
+            agent,
+            model: `${model.providerID}/${model.modelID}`,
+            variant,
+            parts: images.map((attachment) => ({
+              id: Identifier.ascending("part"),
+              type: "file" as const,
+              mime: attachment.mime,
+              url: attachment.dataUrl,
+              filename: attachment.filename,
+            })),
+          })
+          .catch((err) => {
+            setOptimisticIdle()
+            showToast({
+              title: language.t("prompt.toast.commandSendFailed.title"),
+              description: formatServerError(err, language.t, language.t("common.requestFailed")),
+            })
+            restoreInput()
+          })
+        return
+      }
+
+      const commentItems = context.filter((item) => item.type === "file" && !!item.comment?.trim())
+      const messageID = Identifier.ascending("message")
+
+      removeCommentItems(commentItems)
+      clearInput()
+
+      const waitForWorktree = async () => {
+        const worktree = WorktreeState.get(sessionDirectory)
+        if (!worktree || worktree.status !== "pending") return true
+
         if (sessionDirectory === projectDirectory) {
-          sync.set("session_status", session.id, { type: "idle" })
+          sync.set("session_status", session.id, { type: "busy" })
         }
+
+        const controller = new AbortController()
+        const cleanup = () => {
+          if (sessionDirectory === projectDirectory) {
+            sync.set("session_status", session.id, { type: "idle" })
+          }
+          optimisticRemove(sync, sessionDirectory, session.id, messageID)
+          restoreCommentItems(commentItems)
+          restoreInput()
+        }
+
+        pending.set(session.id, { abort: controller, cleanup })
+
+        const abortWait = new Promise<Awaited<ReturnType<typeof WorktreeState.wait>>>((resolve) => {
+          if (controller.signal.aborted) {
+            resolve({ status: "failed", message: "aborted" })
+            return
+          }
+          controller.signal.addEventListener(
+            "abort",
+            () => {
+              resolve({ status: "failed", message: "aborted" })
+            },
+            { once: true },
+          )
+        })
+
+        const timeoutMs = 5 * 60 * 1000
+        const timer = { id: undefined as number | undefined }
+        const timeout = new Promise<Awaited<ReturnType<typeof WorktreeState.wait>>>((resolve) => {
+          timer.id = window.setTimeout(() => {
+            resolve({
+              status: "failed",
+              message: language.t("workspace.error.stillPreparing"),
+            })
+          }, timeoutMs)
+        })
+
+        const result = await Promise.race([WorktreeState.wait(sessionDirectory), abortWait, timeout]).finally(() => {
+          if (timer.id === undefined) return
+          clearTimeout(timer.id)
+        })
+        pending.delete(session.id)
+        if (controller.signal.aborted) return false
+        if (result.status === "failed") throw new Error(result.message)
+        return true
+      }
+
+      void sendFollowupDraft({
+        client,
+        sync,
+        globalSync,
+        draft,
+        messageID,
+        optimisticBusy,
+        before: waitForWorktree,
+      }).catch((err) => {
+        pending.delete(session.id)
+        setOptimisticIdle()
+        showToast({
+          title: language.t("prompt.toast.promptSendFailed.title"),
+          description: errorMessage(err),
+        })
         optimisticRemove(sync, sessionDirectory, session.id, messageID)
         restoreCommentItems(commentItems)
         restoreInput()
-      }
-
-      pending.set(session.id, { abort: controller, cleanup })
-
-      const abortWait = new Promise<Awaited<ReturnType<typeof WorktreeState.wait>>>((resolve) => {
-        if (controller.signal.aborted) {
-          resolve({ status: "failed", message: "aborted" })
-          return
-        }
-        controller.signal.addEventListener(
-          "abort",
-          () => {
-            resolve({ status: "failed", message: "aborted" })
-          },
-          { once: true },
-        )
       })
-
-      const timeoutMs = 5 * 60 * 1000
-      const timer = { id: undefined as number | undefined }
-      const timeout = new Promise<Awaited<ReturnType<typeof WorktreeState.wait>>>((resolve) => {
-        timer.id = window.setTimeout(() => {
-          resolve({
-            status: "failed",
-            message: language.t("workspace.error.stillPreparing"),
-          })
-        }, timeoutMs)
-      })
-
-      const result = await Promise.race([WorktreeState.wait(sessionDirectory), abortWait, timeout]).finally(() => {
-        if (timer.id === undefined) return
-        clearTimeout(timer.id)
-      })
-      pending.delete(session.id)
-      if (controller.signal.aborted) return false
-      if (result.status === "failed") throw new Error(result.message)
-      return true
+    } finally {
+      submitting = false
     }
-
-    void sendFollowupDraft({
-      client,
-      sync,
-      globalSync,
-      draft,
-      messageID,
-      optimisticBusy,
-      before: waitForWorktree,
-    }).catch((err) => {
-      pending.delete(session.id)
-      setOptimisticIdle()
-      showToast({
-        title: language.t("prompt.toast.promptSendFailed.title"),
-        description: errorMessage(err),
-      })
-      optimisticRemove(sync, sessionDirectory, session.id, messageID)
-      restoreCommentItems(commentItems)
-      restoreInput()
-    })
   }
 
   return {

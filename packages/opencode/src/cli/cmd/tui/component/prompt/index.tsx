@@ -61,12 +61,11 @@ import { formatEditorContext, formatEditorFileLabel } from "./editor-context"
 import {
   canMoveHistoryNext,
   canMoveHistoryPrevious,
+  captureSubmitSnapshot,
   editorSelectionLabel,
-  expandPastedText,
   isDraftWorthRetaining,
   isPasteUrl,
   normalizePastedText,
-  parseSlashCommand,
   promptPlaceholder,
   randomIndex,
   resolvePasteFilepath,
@@ -164,6 +163,8 @@ export function Prompt(props: PromptProps) {
   const [workspaceCreatingDots, setWorkspaceCreatingDots] = createSignal(3)
   const [warpNotice, setWarpNotice] = createSignal<string>()
   const [cursorVersion, setCursorVersion] = createSignal(0)
+  const [pendingSubmit, setPendingSubmit] = createSignal(false)
+  let submitting = false
   const currentProviderLabel = createMemo(() => local.model.parsed().provider)
   const hasRightContent = createMemo(() => Boolean(props.right))
   const defaultWorkspaceID = createMemo(() => props.workspaceID ?? project.workspace.current())
@@ -740,6 +741,7 @@ export function Prompt(props: PromptProps) {
       renderer.requestRender()
     },
     reset() {
+      setPendingSubmit(false)
       input.clear()
       input.extmarks.clear()
       setStore("prompt", {
@@ -766,6 +768,7 @@ export function Prompt(props: PromptProps) {
   })
 
   onCleanup(() => {
+    setPendingSubmit(false)
     if (store.prompt.input) {
       stashed = { prompt: unwrap(store.prompt), cursor: input.cursorOffset }
     }
@@ -883,6 +886,7 @@ export function Prompt(props: PromptProps) {
         enabled: !!store.prompt.input,
         run: () => {
           if (!store.prompt.input) return
+          setPendingSubmit(false)
           stash.push({
             input: store.prompt.input,
             parts: store.prompt.parts,
@@ -1076,7 +1080,16 @@ export function Prompt(props: PromptProps) {
     }
   })
 
+  createEffect(() => {
+    if (!pendingSubmit()) return
+    if (!sync.ready || !local.model.ready) return
+    setPendingSubmit(false)
+    if (!store.prompt.input) return
+    void submit()
+  })
+
   async function submit() {
+    if (submitting) return false
     setWarpNotice(undefined)
     dismissGhost()
     // IME: double-defer may fire before onContentChange flushes the last
@@ -1090,13 +1103,26 @@ export function Prompt(props: PromptProps) {
     if (workspaceCreating()) return false
     if (auto()?.visible) return false
     if (!store.prompt.input) return false
-    const agent = local.agent.current()
-    if (!agent) return false
     const trimmed = store.prompt.input.trim()
     if (trimmed === "exit" || trimmed === "quit" || trimmed === ":q") {
+      setPendingSubmit(false)
       void exit()
       return true
     }
+    if (!sync.ready || !local.model.ready) {
+      if (!pendingSubmit()) {
+        setPendingSubmit(true)
+        toast.show({
+          variant: "info",
+          message: "Starting up — will send once ready",
+          duration: 2000,
+        })
+      }
+      return false
+    }
+    setPendingSubmit(false)
+    const agent = local.agent.current()
+    if (!agent) return false
     const selectedModel = local.model.current()
     if (!selectedModel) {
       void promptModelWarning()
@@ -1127,56 +1153,17 @@ export function Prompt(props: PromptProps) {
       return false
     }
 
-    const variant = local.model.variant.current()
-    let sessionID = props.sessionID
-    if (sessionID == null) {
-      const workspace = workspaceSelection()
-      const workspaceID = iife(() => {
-        if (!workspace) return defaultWorkspaceID()
-        if (workspace.type === "none") return undefined
-        if (workspace.type === "existing") return workspace.workspaceID
-        return undefined
-      })
-
-      const res = await sdk.client.v2.session.create({
-        workspace: workspaceID,
-        agent: agent.name,
-        model: {
-          providerID: selectedModel.providerID,
-          id: selectedModel.modelID,
-          variant,
-        },
-      })
-
-      if (res.error) {
-        Log.Default.error("Creating a session failed:", { error: res.error })
-
-        toast.show({
-          message: "Creating a session failed. Open console for more details.",
-          variant: "error",
-        })
-
-        return true
-      }
-
-      sessionID = res.data.id
-    }
-
-    const messageID = MessageID.ascending()
-    // Expand pasted text inline before submitting
-    const inputText = expandPastedText({
-      text: store.prompt.input,
-      parts: store.prompt.parts,
-      extmarks: input.extmarks.getAllForTypeId(promptPartTypeId),
-      extmarkToPartIndex: store.extmarkToPartIndex,
+    const snapshot = captureSubmitSnapshot({
+      prompt: {
+        input: store.prompt.input,
+        parts: unwrap(store.prompt.parts).slice(),
+      },
+      extmarks: input && !input.isDestroyed ? input.extmarks.getAllForTypeId(promptPartTypeId) : [],
+      extmarkToPartIndex: new Map(store.extmarkToPartIndex),
+      mode: store.mode,
     })
-    const slash = parseSlashCommand(inputText)
+    if (!snapshot) return false
 
-    // Filter out text parts (pasted content) since they're now expanded inline
-    const nonTextParts = store.prompt.parts.filter((part) => part.type !== "text")
-
-    // Capture mode before it gets reset
-    const currentMode = store.mode
     const editorSelection = editorContext()
     const editorParts =
       editorSelection && editor.labelState() === "pending"
@@ -1196,101 +1183,144 @@ export function Prompt(props: PromptProps) {
           ]
         : []
 
-    if (store.mode === "shell") {
-      void sdk.client.v2.session
-        .shell({
-          sessionID,
+    const variant = local.model.variant.current()
+    submitting = true
+    try {
+      let sessionID = props.sessionID
+      if (sessionID == null) {
+        const workspace = workspaceSelection()
+        const workspaceID = iife(() => {
+          if (!workspace) return defaultWorkspaceID()
+          if (workspace.type === "none") return undefined
+          if (workspace.type === "existing") return workspace.workspaceID
+          return undefined
+        })
+
+        const res = await sdk.client.v2.session.create({
+          workspace: workspaceID,
           agent: agent.name,
           model: {
             providerID: selectedModel.providerID,
-            modelID: selectedModel.modelID,
+            id: selectedModel.modelID,
+            variant,
           },
-          command: inputText,
         })
-        .then((res) => {
-          if (!res.error) return
-          Log.Default.error("Shell command failed:", { error: res.error })
-          toast.show({
-            title: "Shell command failed",
-            message: errorMessage(res.error),
-            variant: "error",
-          })
-        })
-      setStore("mode", "normal")
-    } else if (slash && sync.data.command.some((x) => x.name === slash.name)) {
-      void sdk.client.v2.session
-        .command({
-          sessionID,
-          command: slash.name,
-          arguments: slash.args,
-          agent: agent.name,
-          model: `${selectedModel.providerID}/${selectedModel.modelID}`,
-          messageID,
-          variant,
-          parts: nonTextParts
-            .filter((x) => x.type === "file")
-            .map((x) => ({
-              id: PartID.ascending(),
-              ...x,
-            })),
-        })
-        .then((res) => {
-          if (!res.error) return
-          Log.Default.error("Command failed:", { error: res.error })
-          toast.show({
-            title: "Command failed",
-            message: errorMessage(res.error),
-            variant: "error",
-          })
-        })
-    } else {
-      // promptAsync forks the loop server-side: a TUI disconnect no longer
-      // aborts the run, and failures surface as SessionEvent.Error instead of
-      // being swallowed here. Payload shape is the V1 PromptInput (parts).
-      sdk.client.v2.session
-        .promptAsync({
-          sessionID,
-          messageID,
-          agent: agent.name,
-          model: selectedModel,
-          variant,
-          parts: [
-            ...editorParts,
-            {
-              id: PartID.ascending(),
-              type: "text",
-              text: inputText,
-            },
-            ...nonTextParts.map(assign),
-          ],
-        })
-        .catch(() => {})
-      if (editorParts.length > 0) editor.markSelectionSent()
-    }
-    history.append({
-      ...store.prompt,
-      mode: currentMode,
-    })
-    input.extmarks.clear()
-    setStore("prompt", {
-      input: "",
-      parts: [],
-    })
-    setStore("extmarkToPartIndex", new Map())
-    props.onSubmit?.()
 
-    // temporary hack to make sure the message is sent
-    if (!props.sessionID) {
-      if (editorParts.length > 0) editor.preserveSelectionFromNewSession()
-      setTimeout(() => {
-        route.navigate({
-          type: "session",
-          sessionID,
-        })
-      }, 50)
+        if (res.error) {
+          Log.Default.error("Creating a session failed:", { error: res.error })
+
+          toast.show({
+            message: "Creating a session failed. Open console for more details.",
+            variant: "error",
+          })
+
+          return true
+        }
+
+        sessionID = res.data.id
+      }
+
+      const messageID = MessageID.ascending()
+      const slash = snapshot.slash
+
+      if (snapshot.mode === "shell") {
+        void sdk.client.v2.session
+          .shell({
+            sessionID,
+            agent: agent.name,
+            model: {
+              providerID: selectedModel.providerID,
+              modelID: selectedModel.modelID,
+            },
+            command: snapshot.inputText,
+          })
+          .then((res) => {
+            if (!res.error) return
+            Log.Default.error("Shell command failed:", { error: res.error })
+            toast.show({
+              title: "Shell command failed",
+              message: errorMessage(res.error),
+              variant: "error",
+            })
+          })
+        setStore("mode", "normal")
+      } else if (slash && sync.data.command.some((x) => x.name === slash.name)) {
+        void sdk.client.v2.session
+          .command({
+            sessionID,
+            command: slash.name,
+            arguments: slash.args,
+            agent: agent.name,
+            model: `${selectedModel.providerID}/${selectedModel.modelID}`,
+            messageID,
+            variant,
+            parts: snapshot.nonTextParts
+              .filter((x) => x.type === "file")
+              .map((x) => ({
+                id: PartID.ascending(),
+                ...x,
+              })),
+          })
+          .then((res) => {
+            if (!res.error) return
+            Log.Default.error("Command failed:", { error: res.error })
+            toast.show({
+              title: "Command failed",
+              message: errorMessage(res.error),
+              variant: "error",
+            })
+          })
+      } else {
+        // promptAsync forks the loop server-side: a TUI disconnect no longer
+        // aborts the run, and failures surface as SessionEvent.Error instead of
+        // being swallowed here. Payload shape is the V1 PromptInput (parts).
+        sdk.client.v2.session
+          .promptAsync({
+            sessionID,
+            messageID,
+            agent: agent.name,
+            model: selectedModel,
+            variant,
+            parts: [
+              ...editorParts,
+              {
+                id: PartID.ascending(),
+                type: "text",
+                text: snapshot.inputText,
+              },
+              ...snapshot.nonTextParts.map(assign),
+            ],
+          })
+          .catch(() => {})
+        if (editorParts.length > 0) editor.markSelectionSent()
+      }
+      history.append({
+        ...snapshot.prompt,
+        mode: snapshot.mode,
+      })
+      if (input && !input.isDestroyed) input.extmarks.clear()
+      setStore("prompt", {
+        input: "",
+        parts: [],
+      })
+      setStore("extmarkToPartIndex", new Map())
+      props.onSubmit?.()
+
+      // temporary hack to make sure the message is sent
+      if (!props.sessionID) {
+        if (editorParts.length > 0) editor.preserveSelectionFromNewSession()
+        setTimeout(() => {
+          route.navigate({
+            type: "session",
+            sessionID,
+          })
+        }, 50)
+      }
+      if (input && !input.isDestroyed) input.clear()
+      return true
+    } finally {
+      submitting = false
     }
-    input.clear()
-    return true
   }
   const exit = useExit()
 
@@ -1428,6 +1458,7 @@ export function Prompt(props: PromptProps) {
   }
 
   function clearPrompt() {
+    setPendingSubmit(false)
     if (isDraftWorthRetaining(store.prompt.input, store.prompt.parts.length, DRAFT_RETENTION_MIN_CHARS)) {
       history.append({
         ...store.prompt,
@@ -1533,6 +1564,7 @@ export function Prompt(props: PromptProps) {
               minHeight={1}
               maxHeight={6}
               onContentChange={() => {
+                if (pendingSubmit()) setPendingSubmit(false)
                 const value = input.plainText
                 setStore("prompt", "input", value)
                 auto()?.onInput(value)

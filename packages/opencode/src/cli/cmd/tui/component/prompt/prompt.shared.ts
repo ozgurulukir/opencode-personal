@@ -15,6 +15,14 @@ export type PromptMode = "normal" | "shell"
 
 export type PromptExtmark = { id: number; start: number; end: number }
 
+export type SubmitSnapshot = {
+  prompt: PromptInfo
+  inputText: string
+  slash: { name: string; args: string } | undefined
+  nonTextParts: PromptInfo["parts"]
+  mode: PromptMode
+}
+
 export function randomIndex(count: number) {
   if (count <= 0) return 0
   return Math.floor(Math.random() * count)
@@ -130,4 +138,37 @@ export function canMoveHistoryPrevious(cursorOffset: number, visualRow: number) 
 /** History "next" only fires when the cursor is on the last visual row. */
 export function canMoveHistoryNext(cursorOffset: number, textLength: number, visualRow: number, height: number) {
   return cursorOffset === textLength || visualRow === height - 1
+}
+
+/**
+ * Snapshot all mutable prompt state before crossing an async boundary (e.g.
+ * `session.create()`). Prevents TOCTOU races where clearing or mutating the
+ * prompt during an in-flight submit causes a second submit to send empty text.
+ */
+export function captureSubmitSnapshot(input: {
+  prompt: PromptInfo
+  extmarks: PromptExtmark[]
+  extmarkToPartIndex: Map<number, number>
+  mode: PromptMode
+}): SubmitSnapshot | undefined {
+  if (!input.prompt.input) return undefined
+  const parts = input.prompt.parts.slice()
+  const inputText = expandPastedText({
+    text: input.prompt.input,
+    parts,
+    extmarks: input.extmarks,
+    extmarkToPartIndex: input.extmarkToPartIndex,
+  })
+  const nonTextParts = parts.filter((part) => part.type !== "text")
+  if (!inputText && nonTextParts.length === 0) return undefined
+  return {
+    prompt: {
+      input: input.prompt.input,
+      parts,
+    },
+    inputText,
+    slash: parseSlashCommand(inputText),
+    nonTextParts,
+    mode: input.mode,
+  }
 }

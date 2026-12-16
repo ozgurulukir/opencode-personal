@@ -37,6 +37,7 @@ const todoSetCalls: Array<{ sessionID: string; value: unknown }> = []
 let params: { id?: string } = {}
 let selected = "/repo/worktree-a"
 let variant: string | undefined
+let sessionCreateGate: Promise<void> | undefined
 
 const promptValue: Prompt = [{ type: "text", content: "ls", start: 0, end: 2 }]
 
@@ -45,6 +46,7 @@ const clientFor = (directory: string) => {
   return {
     session: {
       create: async () => {
+        if (sessionCreateGate) await sessionCreateGate
         createdSessions.push(directory)
         return {
           data: {
@@ -249,6 +251,7 @@ beforeEach(() => {
   todoSetCalls.length = 0
   selected = "/repo/worktree-a"
   variant = undefined
+  sessionCreateGate = undefined
   for (const key of Object.keys(storedSessions)) delete storedSessions[key]
 })
 
@@ -377,6 +380,46 @@ describe("prompt submit worktree selection", () => {
 
     expect(storedSessions["/repo/worktree-a"]).toEqual([{ id: "session-1", title: "New session 1" }])
     expect(optimisticSeeded).toEqual([true])
+  })
+
+  test("ignores concurrent submits while session creation is in flight", async () => {
+    let release!: () => void
+    sessionCreateGate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+
+    const submit = createPromptSubmit({
+      info: () => undefined,
+      imageAttachments: () => [],
+      commentCount: () => 0,
+      autoAccept: () => false,
+      mode: () => "normal",
+      working: () => false,
+      editor: () => undefined,
+      queueScroll: () => undefined,
+      promptLength: (value) => value.reduce((sum, part) => sum + ("content" in part ? part.content.length : 0), 0),
+      addToHistory: () => undefined,
+      resetHistoryNavigation: () => undefined,
+      setMode: () => undefined,
+      setPopover: () => undefined,
+      newSessionWorktree: () => "main",
+      onNewSessionWorktreeReset: () => undefined,
+      onSubmit: () => undefined,
+    })
+
+    const event = { preventDefault: () => undefined } as unknown as Event
+    const first = submit.handleSubmit(event)
+    const second = submit.handleSubmit(event)
+
+    release()
+    sessionCreateGate = undefined
+    await Promise.all([first, second])
+
+    expect(createdSessions).toEqual(["/repo/main"])
+
+    // Lock is released once the in-flight submit settles
+    await submit.handleSubmit(event)
+    expect(createdSessions).toEqual(["/repo/main", "/repo/main"])
   })
 })
 

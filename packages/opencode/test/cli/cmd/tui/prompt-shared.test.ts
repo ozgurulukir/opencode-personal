@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import {
   canMoveHistoryNext,
   canMoveHistoryPrevious,
+  captureSubmitSnapshot,
   editorSelectionLabel,
   expandPastedText,
   isDraftWorthRetaining,
@@ -223,5 +224,56 @@ describe("history boundaries", () => {
     expect(canMoveHistoryNext(10, 10, 2, 4)).toBe(true)
     expect(canMoveHistoryNext(3, 10, 3, 4)).toBe(true)
     expect(canMoveHistoryNext(3, 10, 1, 4)).toBe(false)
+  })
+})
+
+describe("captureSubmitSnapshot", () => {
+  test("returns undefined when prompt input is empty", () => {
+    const snapshot = captureSubmitSnapshot({
+      prompt: { input: "", parts: [] },
+      extmarks: [],
+      extmarkToPartIndex: new Map(),
+      mode: "normal",
+    })
+    expect(snapshot).toBeUndefined()
+  })
+
+  test("snapshots prompt text, expanded pastes, slash commands, and non-text parts before async boundaries", () => {
+    const parts: PromptInfo["parts"] = [
+      {
+        type: "text",
+        text: "expanded paste",
+        source: { text: { start: 5, end: 13, value: "[Paste1]" } },
+      },
+      {
+        type: "file",
+        mime: "image/png",
+        url: "data:image/png;base64,abc",
+        filename: "shot.png",
+      },
+    ]
+    const prompt: PromptInfo = { input: "/run [Paste1]", parts }
+    const extmarkMap = new Map([[1, 0]])
+
+    const snapshot = captureSubmitSnapshot({
+      prompt,
+      extmarks: [{ id: 1, start: 5, end: 13 }],
+      extmarkToPartIndex: extmarkMap,
+      mode: "normal",
+    })
+
+    // Simulate clearing the live store while session.create() is awaiting
+    prompt.input = ""
+    prompt.parts.length = 0
+    extmarkMap.clear()
+
+    expect(snapshot).toBeDefined()
+    expect(snapshot!.inputText).toBe("/run expanded paste")
+    expect(snapshot!.slash).toEqual({ name: "run", args: "expanded paste" })
+    expect(snapshot!.nonTextParts).toHaveLength(1)
+    expect(snapshot!.nonTextParts[0]?.type).toBe("file")
+    expect(snapshot!.prompt.input).toBe("/run [Paste1]")
+    expect(snapshot!.prompt.parts).toHaveLength(2)
+    expect(snapshot!.mode).toBe("normal")
   })
 })
