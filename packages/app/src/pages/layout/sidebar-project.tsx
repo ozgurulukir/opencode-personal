@@ -75,15 +75,24 @@ const ProjectTile = (props: {
 }): JSX.Element => {
   const notification = useNotification()
   const layout = useLayout()
-  const unseenCount = createMemo(() =>
-    props.dirs().reduce((total, directory) => total + notification.project.unseenCount(directory), 0),
-  )
+  const unseenCount = createMemo(() => {
+    const list = props.dirs()
+    let total = 0
+    for (let i = 0; i < list.length; i++) {
+      total += notification.project.unseenCount(list[i])
+    }
+    return total
+  })
 
-  const clear = () =>
-    props
-      .dirs()
-      .filter((directory) => notification.project.unseenCount(directory) > 0)
-      .forEach((directory) => notification.project.markViewed(directory))
+  const clear = () => {
+    const list = props.dirs()
+    for (let i = 0; i < list.length; i++) {
+      const directory = list[i]
+      if (notification.project.unseenCount(directory) > 0) {
+        notification.project.markViewed(directory)
+      }
+    }
+  }
 
   return (
     <ContextMenu

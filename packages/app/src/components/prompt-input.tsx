@@ -532,11 +532,18 @@ export const PromptInput: Component<PromptInputProps> = (props) => {
     })
   }
 
-  const agentList = createMemo(() =>
-    sync.data.agent
-      .filter((agent) => !agent.hidden && agent.mode !== "primary")
-      .map((agent): AtOption => ({ type: "agent", name: agent.name, display: agent.name })),
-  )
+  // ⚡ Bolt Optimization: Single-pass loop avoids intermediate .filter() array allocation.
+  const agentList = createMemo(() => {
+    const agents = sync.data.agent
+    const out: AtOption[] = []
+    for (let i = 0; i < agents.length; i++) {
+      const agent = agents[i]
+      if (!agent.hidden && agent.mode !== "primary") {
+        out.push({ type: "agent", name: agent.name, display: agent.name })
+      }
+    }
+    return out
+  })
   const handleAtSelect = (option: AtOption | undefined) => {
     if (!option) return
     addPart(atSelectPart(option))

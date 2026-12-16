@@ -35,30 +35,53 @@ export const { use: useModels, provider: ModelsProvider } = createSimpleContext(
       }),
     )
 
-    const available = createMemo(() =>
-      providers.connected().flatMap((p) =>
-        Object.values(p.models).map((m) => ({
-          ...m,
-          provider: p,
-        })),
-      ),
-    )
+    // ⚡ Bolt Optimization: Fuse connected-provider flattening, name normalization,
+    // and O(1) lookup index into a single pass without intermediate arrays or double object spreads.
+    const catalog = createMemo(() => {
+      const connected = providers.connected()
+      const items = [] as Array<
+        (typeof connected)[number]["models"][string] & {
+          provider: (typeof connected)[number]
+          latest: boolean
+        }
+      >
+      const byKey = new Map<string, (typeof items)[number]>()
+
+      for (let i = 0; i < connected.length; i++) {
+        const provider = connected[i]
+        const models = provider.models
+        for (const id in models) {
+          if (!Object.prototype.hasOwnProperty.call(models, id)) continue
+          const model = models[id]
+          const latest = model.name.includes("(latest)")
+          const entry = {
+            ...model,
+            provider,
+            name: latest ? model.name.replace("(latest)", "").trim() : model.name.trim(),
+            latest,
+          }
+          items.push(entry)
+          byKey.set(`${provider.id}:${model.id}`, entry)
+        }
+      }
+
+      return { items, byKey }
+    })
 
     const visibility = createMemo(() => {
+      // ⚡ Bolt Optimization: Index-based loop avoids iterator allocation in reactive memo.
       const map = new Map<string, Visibility>()
-      for (const item of store.user) map.set(`${item.providerID}:${item.modelID}`, item.visibility)
+      const users = store.user
+      for (let i = 0; i < users.length; i++) {
+        const item = users[i]
+        map.set(`${item.providerID}:${item.modelID}`, item.visibility)
+      }
       return map
     })
 
-    const list = createMemo(() =>
-      available().map((m) => ({
-        ...m,
-        name: m.name.replace("(latest)", "").trim(),
-        latest: m.name.includes("(latest)"),
-      })),
-    )
+    const list = () => catalog().items
 
-    const find = (key: ModelKey) => list().find((m) => m.id === key.modelID && m.provider.id === key.providerID)
+    const find = (key: ModelKey) => catalog().byKey.get(`${key.providerID}:${key.modelID}`)
 
     function update(model: ModelKey, state: Visibility) {
       const index = store.user.findIndex((x) => x.modelID === model.modelID && x.providerID === model.providerID)

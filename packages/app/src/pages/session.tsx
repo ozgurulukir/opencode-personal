@@ -244,15 +244,30 @@ export default function Page() {
     return sync.session.history.loading(id)
   })
   const userMessages = createMemo(
-    () => messages().filter((m) => m.role === "user") as UserMessage[],
+    () => {
+      // ⚡ Bolt Optimization: Index-based loop avoids filter closure overhead on hot streaming message updates.
+      const list = messages()
+      const out = [] as UserMessage[]
+      for (let i = 0; i < list.length; i++) {
+        const m = list[i]
+        if (m.role === "user") out.push(m as UserMessage)
+      }
+      return out
+    },
     emptyUserMessages,
     { equals: same },
   )
   const visibleUserMessages = createMemo(
     () => {
       const revert = revertMessageID()
-      if (!revert) return userMessages()
-      return userMessages().filter((m) => m.id < revert)
+      const list = userMessages()
+      if (!revert) return list
+      const out = [] as UserMessage[]
+      for (let i = 0; i < list.length; i++) {
+        const m = list[i]
+        if (m.id < revert) out.push(m)
+      }
+      return out
     },
     emptyUserMessages,
     {
@@ -397,38 +412,44 @@ export default function Page() {
     const root = scroller
     if (!root) return store.messageId
 
+    // ⚡ Bolt Optimization: Single-pass O(N) DOM scan with early return on visible hit.
+    // Eliminates 4 intermediate arrays, per-message rect objects, O(N log N) sort,
+    // and avoids getBoundingClientRect() calls for messages past the first hit.
     const box = root.getBoundingClientRect()
     const line = box.top + 100
-    const list = [...root.querySelectorAll<HTMLElement>("[data-message-id]")]
-      .map((el) => {
-        const id = el.dataset.messageId
-        if (!id) return
+    const nodes = root.querySelectorAll<HTMLElement>("[data-message-id]")
 
-        const rect = el.getBoundingClientRect()
-        return { id, top: rect.top, bottom: rect.bottom }
-      })
-      .filter((item): item is { id: string; top: number; bottom: number } => !!item)
+    let firstId: string | undefined
+    let nearId: string | undefined
+    let nearDist = Infinity
+    let nearTop = Infinity
+    let lastAboveId: string | undefined
 
-    const shown = list.filter((item) => item.bottom > box.top && item.top < box.bottom)
-    const hit = shown.find((item) => item.top <= line && item.bottom >= line)
-    if (hit) return hit.id
+    for (let i = 0; i < nodes.length; i++) {
+      const el = nodes[i]
+      const id = el.dataset.messageId
+      if (!id) continue
 
-    const near = [...shown].sort((a, b) => {
-      const da = Math.abs(a.top - line)
-      const db = Math.abs(b.top - line)
-      if (da !== db) return da - db
-      return a.top - b.top
-    })[0]
-    if (near) return near.id
+      const rect = el.getBoundingClientRect()
+      const top = rect.top
+      const bottom = rect.bottom
+      if (firstId === undefined) firstId = id
+      if (top <= line) lastAboveId = id
 
-    // Bolt: Using backward loop instead of .filter().at(-1) to avoid intermediate array allocation
-    for (let i = list.length - 1; i >= 0; i--) {
-      if (list[i].top <= line) {
-        return list[i].id
+      if (bottom > box.top && top < box.bottom) {
+        if (top <= line && bottom >= line) return id
+        const dist = Math.abs(top - line)
+        if (dist < nearDist || (dist === nearDist && top < nearTop)) {
+          nearId = id
+          nearDist = dist
+          nearTop = top
+        }
       }
     }
 
-    return list[0]?.id ?? store.messageId
+    if (nearId !== undefined) return nearId
+    if (lastAboveId !== undefined) return lastAboveId
+    return firstId ?? store.messageId
   }
 
   function navigateMessageByOffset(offset: number) {
@@ -846,7 +867,7 @@ export default function Page() {
   }
 
   const reviewContent = (input: {
-    diffStyle: DiffStyle
+    diffStyle: () => DiffStyle
     onDiffStyleChange?: (style: DiffStyle) => void
     classes?: SessionReviewTabProps["classes"]
     loadingClass: string
@@ -858,7 +879,7 @@ export default function Page() {
         empty={reviewEmpty(input)}
         diffs={reviewDiffs}
         view={view}
-        diffStyle={input.diffStyle}
+        diffStyle={input.diffStyle()}
         onDiffStyleChange={input.onDiffStyleChange}
         onScrollRef={(el) => setTree("reviewScroll", el)}
         focusedFile={tree.activeDiff}
@@ -882,7 +903,7 @@ export default function Page() {
     <div class="flex flex-col h-full overflow-hidden bg-background-stronger contain-strict">
       <div class="relative pt-2 flex-1 min-h-0 overflow-hidden">
         {reviewContent({
-          diffStyle: layout.review.diffStyle(),
+          diffStyle: layout.review.diffStyle,
           onDiffStyleChange: layout.review.setDiffStyle,
           loadingClass: "px-6 py-4 text-text-weak",
           emptyClass: "h-full pb-64 -mt-4 flex flex-col items-center justify-center text-center gap-6",
@@ -1428,9 +1449,14 @@ export default function Page() {
   const rolled = createMemo(() => {
     const id = revertMessageID()
     if (!id) return []
-    return userMessages()
-      .filter((item) => item.id >= id)
-      .map((item) => ({ id: item.id, text: line(item.id) }))
+    // ⚡ Bolt Optimization: Single-pass filter + map avoids intermediate array allocation.
+    const list = userMessages()
+    const out = [] as Array<{ id: string; text: string }>
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i]
+      if (item.id >= id) out.push({ id: item.id, text: line(item.id) })
+    }
+    return out
   })
 
   const actions = { revert }
@@ -1567,7 +1593,7 @@ export default function Page() {
                   <MessageTimeline
                     mobileChanges={mobileChanges()}
                     mobileFallback={reviewContent({
-                      diffStyle: "unified",
+                      diffStyle: () => "unified",
                       classes: {
                         root: "pb-8",
                         header: "px-4",

@@ -70,6 +70,10 @@
   }
 
   [data-slot="accordion-item"] {
+    &:not([data-expanded]) {
+      content-visibility: auto;
+      contain-intrinsic-size: auto 40px;
+    }
     [data-slot="accordion-content"] {
       display: none;
     }

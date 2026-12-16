@@ -35,18 +35,38 @@ export const ProjectIcon = (props: {
   const globalSync = useGlobalSync()
   const notification = useNotification()
   const permission = usePermission()
-  const dirs = createMemo(() => [props.project.worktree, ...(props.project.sandboxes ?? [])])
-  const unseenCount = createMemo(() =>
-    dirs().reduce((total, directory) => total + notification.project.unseenCount(directory), 0),
-  )
-  const hasError = createMemo(() => dirs().some((directory) => notification.project.unseenHasError(directory)))
-  const hasPermissions = createMemo(() =>
-    dirs().some((directory) => {
-      const [store] = globalSync.child(directory, { bootstrap: false })
-      return hasProjectPermissions(store.permission, (item) => !permission.autoResponds(item, directory))
-    }),
-  )
-  const notify = createMemo(() => props.notify && (hasPermissions() || unseenCount() > 0))
+  // ⚡ Bolt Optimization: Short-circuit when notify is disabled and fuse unseen/error/permission checks into one pass.
+  const badge = createMemo(() => {
+    if (!props.notify) return
+
+    let hasPermissions = false
+    let hasError = false
+    let hasUnseen = false
+
+    const checkDir = (directory: string) => {
+      if (!hasPermissions) {
+        const [store] = globalSync.child(directory, { bootstrap: false })
+        if (hasProjectPermissions(store.permission, (item) => !permission.autoResponds(item, directory))) {
+          hasPermissions = true
+        }
+      }
+      if (!hasError && notification.project.unseenHasError(directory)) hasError = true
+      if (!hasUnseen && notification.project.unseenCount(directory) > 0) hasUnseen = true
+    }
+
+    checkDir(props.project.worktree)
+    const sandboxes = props.project.sandboxes
+    if (sandboxes) {
+      for (let i = 0; i < sandboxes.length; i++) {
+        if (hasPermissions && hasError && hasUnseen) break
+        checkDir(sandboxes[i])
+      }
+    }
+
+    if (!hasPermissions && !hasUnseen) return
+    return { hasPermissions, hasError }
+  })
+  const notify = () => badge() !== undefined
   const name = createMemo(() => props.project.name || getFilename(props.project.worktree))
 
   return (
@@ -60,15 +80,17 @@ export const ProjectIcon = (props: {
           classList={{ "badge-mask": notify() }}
         />
       </div>
-      <Show when={notify()}>
-        <div
-          classList={{
-            "absolute top-px right-px size-1.5 rounded-full z-10": true,
-            "bg-surface-warning-strong": hasPermissions(),
-            "bg-icon-critical-base": !hasPermissions() && hasError(),
-            "bg-text-interactive-base": !hasPermissions() && !hasError(),
-          }}
-        />
+      <Show when={badge()}>
+        {(state) => (
+          <div
+            classList={{
+              "absolute top-px right-px size-1.5 rounded-full z-10": true,
+              "bg-surface-warning-strong": state().hasPermissions,
+              "bg-icon-critical-base": !state().hasPermissions && state().hasError,
+              "bg-text-interactive-base": !state().hasPermissions && !state().hasError,
+            }}
+          />
+        )}
       </Show>
       <Show when={props.working}>
         <div class="absolute bottom-px right-px size-3 rounded-full bg-background-base z-10 flex items-center justify-center">
@@ -218,7 +240,7 @@ export const SessionItem = (props: SessionItemProps): JSX.Element => {
     <>
       <div
         data-session-id={props.session.id}
-        class="group/session relative w-full min-w-0 rounded-md cursor-default pr-3 transition-colors hover:bg-surface-raised-base-hover [&:has(:focus-visible)]:bg-surface-raised-base-hover has-[[data-expanded]]:bg-surface-raised-base-hover has-[.active]:bg-surface-base-active"
+        class="group/session relative w-full min-w-0 rounded-md cursor-default pr-3 transition-colors hover:bg-surface-raised-base-hover [&:has(:focus-visible)]:bg-surface-raised-base-hover [&:has(:focus-visible)]:shadow-xs-border-focus has-[[data-expanded]]:bg-surface-raised-base-hover has-[.active]:bg-surface-base-active"
         style={{ "padding-left": `${8 + (props.level ?? 0) * 16}px` }}
       >
         <div class="flex min-w-0 items-center gap-1">
@@ -242,7 +264,7 @@ export const SessionItem = (props: SessionItemProps): JSX.Element => {
 
           <Show when={!props.level}>
             <div
-              class="shrink-0 overflow-hidden transition-[width,opacity]"
+              class="shrink-0 overflow-hidden transition-[width,opacity] motion-reduce:transition-none"
               classList={{
                 "w-6 opacity-100 pointer-events-auto": !!props.mobile,
                 "w-0 opacity-0 pointer-events-none": !props.mobile,
@@ -307,7 +329,7 @@ export const NewSessionItem = (props: {
   )
 
   return (
-    <div class="group/session relative w-full min-w-0 rounded-md cursor-default transition-colors pl-2 pr-3 hover:bg-surface-raised-base-hover [&:has(:focus-visible)]:bg-surface-raised-base-hover has-[.active]:bg-surface-base-active">
+    <div class="group/session relative w-full min-w-0 rounded-md cursor-default transition-colors pl-2 pr-3 hover:bg-surface-raised-base-hover [&:has(:focus-visible)]:bg-surface-raised-base-hover [&:has(:focus-visible)]:shadow-xs-border-focus has-[.active]:bg-surface-base-active">
       <Show
         when={!tooltip()}
         fallback={

@@ -127,12 +127,25 @@ function uniqueRows(rows: Row[]) {
   })
 }
 
+const DIRECTORY_CACHE_TTL_MS = 30_000
+const DIRECTORY_CACHE_MAX = 200
+type DirEntry = { name: string; absolute: string }
+const dirListCache = new Map<string, { expires: number; promise: Promise<DirEntry[]> }>()
+const dirFindCache = new Map<string, { expires: number; promise: Promise<string[]> }>()
+
+function setBoundedCache<T>(map: Map<string, { expires: number; promise: Promise<T> }>, key: string, expires: number, promise: Promise<T>) {
+  if (map.size >= DIRECTORY_CACHE_MAX) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+  map.set(key, { expires, promise })
+}
+
 function useDirectorySearch(args: {
   sdk: ReturnType<typeof useGlobalSDK>
   start: () => string | undefined
   home: () => string
 }) {
-  const cache = new Map<string, Promise<Array<{ name: string; absolute: string }>>>()
   let current = 0
 
   const scoped = (value: string) => {
@@ -153,24 +166,33 @@ function useDirectorySearch(args: {
 
   const dirs = async (dir: string) => {
     const key = trimTrailing(dir)
-    const existing = cache.get(key)
-    if (existing) return existing
+    const cacheKey = `${args.sdk.url}\0${key}`
+    const now = Date.now()
+    const existing = dirListCache.get(cacheKey)
+    if (existing && existing.expires > now) return existing.promise
 
-    const request = args.sdk.client.file
+    const promise = args.sdk.client.file
       .list({ directory: key, path: "" })
       .then((x) => x.data ?? [])
-      .catch(() => [])
-      .then((nodes) =>
-        nodes
-          .filter((n) => n.type === "directory")
-          .map((n) => ({
+      .catch(() => {
+        dirListCache.delete(cacheKey)
+        return []
+      })
+      .then((nodes) => {
+        const out: DirEntry[] = []
+        for (let i = 0; i < nodes.length; i++) {
+          const n = nodes[i]
+          if (n.type !== "directory") continue
+          out.push({
             name: n.name,
             absolute: trimTrailing(normalizeDriveRoot(n.absolute)),
-          })),
-      )
+          })
+        }
+        return out
+      })
 
-    cache.set(key, request)
-    return request
+    setBoundedCache(dirListCache, cacheKey, now + DIRECTORY_CACHE_TTL_MS, promise)
+    return promise
   }
 
   const match = async (dir: string, query: string, limit: number) => {
@@ -191,16 +213,39 @@ function useDirectorySearch(args: {
     const isPath = raw.startsWith("~") || !!rootOf(raw) || raw.includes("/")
     const query = normalizeDriveRoot(scopedInput.path)
 
-    const find = () =>
-      args.sdk.client.find
+    // ⚡ Bolt Optimization: On initial empty query, use cached single-level directory listing
+    // instead of a slow recursive find.files walk across the entire home directory.
+    if (!isPath && !query) {
+      const results = await match(scopedInput.directory, "", 50)
+      if (!active()) return []
+      return results
+    }
+
+    const find = () => {
+      const cacheKey = `${args.sdk.url}\0${scopedInput.directory}\0${query}`
+      const now = Date.now()
+      const existing = dirFindCache.get(cacheKey)
+      if (existing && existing.expires > now) return existing.promise
+
+      const promise = args.sdk.client.find
         .files({ directory: scopedInput.directory, query, type: "directory", limit: 50 })
         .then((x) => x.data ?? [])
-        .catch(() => [])
+        .catch(() => {
+          dirFindCache.delete(cacheKey)
+          return []
+        })
+
+      setBoundedCache(dirFindCache, cacheKey, now + DIRECTORY_CACHE_TTL_MS, promise)
+      return promise
+    }
 
     if (!isPath) {
       const results = await find()
       if (!active()) return []
-      return results.map((rel) => joinPath(scopedInput.directory, rel)).slice(0, 50)
+      const limit = Math.min(results.length, 50)
+      const out = Array<string>(limit)
+      for (let i = 0; i < limit; i++) out[i] = joinPath(scopedInput.directory, results[i])
+      return out
     }
 
     const segments = query.replace(/^\/+/, "").split("/")
@@ -279,35 +324,48 @@ export function DialogSelectDirectory(props: DialogSelectDirectoryProps) {
   })
 
   const recentProjects = createMemo(() => {
+    // ⚡ Bolt Optimization: Avoid per-project spread arrays and intermediate .map() allocations.
     const projects = layout.projects.list()
-    const byProject = new Map<string, number>()
+    const scored = Array<{ project: (typeof projects)[number]; at: number; index: number }>(projects.length)
 
-    for (const project of projects) {
-      let at = 0
-      const dirs = [project.worktree, ...(project.sandboxes ?? [])]
-      for (const directory of dirs) {
-        const sessions = sync.child(directory, { bootstrap: false })[0].session
-        for (const session of sessions) {
-          if (session.time.archived) continue
-          const updated = session.time.updated ?? session.time.created
-          if (updated > at) at = updated
-        }
+    const maxUpdated = (directory: string, currentMax: number) => {
+      const sessions = sync.child(directory, { bootstrap: false })[0].session
+      let at = currentMax
+      for (let i = 0; i < sessions.length; i++) {
+        const session = sessions[i]
+        if (session.time.archived) continue
+        const updated = session.time.updated ?? session.time.created
+        if (updated > at) at = updated
       }
-      byProject.set(project.worktree, at)
+      return at
     }
 
-    return projects
-      .map((project, index) => ({ project, at: byProject.get(project.worktree) ?? 0, index }))
-      .sort((a, b) => b.at - a.at || a.index - b.index)
-      .slice(0, 5)
-      .map(({ project }) => {
-        const row = toRow(project.worktree, home(), "recent")
-        const name = project.name || getFilename(project.worktree)
-        return {
-          ...row,
-          search: `${row.search}\n${name}`,
+    for (let i = 0; i < projects.length; i++) {
+      const project = projects[i]
+      let at = maxUpdated(project.worktree, 0)
+      const sandboxes = project.sandboxes
+      if (sandboxes) {
+        for (let j = 0; j < sandboxes.length; j++) {
+          at = maxUpdated(sandboxes[j], at)
         }
-      })
+      }
+      scored[i] = { project, at, index: i }
+    }
+
+    scored.sort((a, b) => b.at - a.at || a.index - b.index)
+    const limit = Math.min(scored.length, 5)
+    const currentHome = home()
+    const out = Array<Row>(limit)
+    for (let i = 0; i < limit; i++) {
+      const project = scored[i].project
+      const row = toRow(project.worktree, currentHome, "recent")
+      const name = project.name || getFilename(project.worktree)
+      out[i] = {
+        ...row,
+        search: `${row.search}\n${name}`,
+      }
+    }
+    return out
   })
 
   const items = async (value: string) => {

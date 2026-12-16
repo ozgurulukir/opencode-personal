@@ -40,13 +40,23 @@ export const PromptContextItems: Component<ContextItemsProps> = (props) => {
                 openDelay={2000}
               >
                 <div
+                  role={item.commentID ? "button" : undefined}
+                  tabIndex={item.commentID ? 0 : undefined}
                   classList={{
-                    "group shrink-0 flex flex-col rounded-[6px] pl-2 pr-1 py-1 max-w-[200px] h-12 cursor-default transition-all transition-transform shadow-xs-border hover:shadow-xs-border-hover": true,
+                    "group shrink-0 flex flex-col rounded-[6px] pl-2 pr-1 py-1 max-w-[200px] h-12 transition-[background-color,box-shadow,transform] motion-reduce:transition-none shadow-xs-border hover:shadow-xs-border-hover focus-visible:outline-none focus-visible:shadow-xs-border-focus": true,
+                    "cursor-pointer": !!item.commentID,
+                    "cursor-default": !item.commentID,
                     "hover:bg-surface-interactive-weak": !!item.commentID && !selected,
                     "bg-surface-interactive-hover hover:bg-surface-interactive-hover shadow-xs-border-hover": selected,
                     "bg-background-stronger": !selected,
                   }}
                   onClick={() => props.openComment(item)}
+                  onKeyDown={(e) => {
+                    if (!item.commentID) return
+                    if (e.key !== "Enter" && e.key !== " ") return
+                    e.preventDefault()
+                    props.openComment(item)
+                  }}
                 >
                   <div class="flex items-center gap-1.5">
                     <FileIcon node={{ path: item.path, type: "file" }} class="shrink-0 size-3.5" />
@@ -66,7 +76,7 @@ export const PromptContextItems: Component<ContextItemsProps> = (props) => {
                       type="button"
                       icon="close-small"
                       variant="ghost"
-                      class="ml-auto size-3.5 text-text-weak hover:text-text-strong transition-all"
+                      class="ml-auto size-3.5 text-text-weak hover:text-text-strong transition-colors"
                       onClick={(e) => {
                         e.stopPropagation()
                         props.remove(item)

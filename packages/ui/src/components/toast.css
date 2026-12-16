@@ -38,7 +38,9 @@
   max-height: min(420px, calc(100dvh - 96px));
   overflow: hidden;
   pointer-events: auto;
-  transition: all 150ms ease-out;
+  transition:
+    transform 150ms ease-out,
+    opacity 150ms ease-out;
 
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-weak-base);
@@ -232,5 +234,21 @@
   }
   to {
     transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-component="toast"] {
+    transition: opacity 100ms ease-out;
+
+    &[data-opened],
+    &[data-closed],
+    &[data-swipe="end"] {
+      animation: none;
+    }
+
+    &[data-swipe="cancel"] {
+      transition: none;
+    }
   }
 }

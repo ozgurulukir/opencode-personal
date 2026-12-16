@@ -97,7 +97,7 @@ export function DialogReleaseNotes(props: { highlights: Highlight[] }) {
                 {props.highlights.map((_, i) => (
                   <button
                     type="button"
-                    class="h-6 flex items-center cursor-pointer bg-transparent border-none p-0 transition-all duration-200"
+                    class="h-6 flex items-center cursor-pointer bg-transparent border-none p-0 rounded-xs transition-[width] duration-200 motion-reduce:transition-none focus-visible:outline-none focus-visible:shadow-xs-border-focus"
                     classList={{
                       "w-8": i === index(),
                       "w-3": i !== index(),

@@ -16,7 +16,7 @@ import { checksum } from "@opencode-ai/core/util/encode"
 import {
   createEffect,
   createMemo,
-  createSignal,
+  createResource,
   For,
   Match,
   onCleanup,
@@ -79,7 +79,6 @@ type RawReviewDiff = (SnapshotFileDiff | VcsFileDiff) & {
 type ReviewDiff = ((SnapshotFileDiff & { file: string }) | VcsFileDiff) & {
   preloaded?: PreloadMultiFileDiffResult<any, any>
 }
-type Item = ViewDiff & { preloaded?: PreloadMultiFileDiffResult<any, any> }
 
 function diff(value: unknown): value is ReviewDiff {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false
@@ -193,12 +192,11 @@ export const SessionReview = (props: SessionReviewProps) => {
   const opened = () => store.opened
 
   const open = () => props.open ?? store.open
-  // ⚡ Bolt Optimization: Use pre-allocated arrays and for-loops to avoid chained .map() GC pressure
-  const [items, setItems] = createSignal<Item[]>([])
-  createEffect(() => {
-    const diffs = list(props.diffs)
-    Promise.all(diffs.map(async (d, i) => ({ ...(await normalize(d)), preloaded: diffs[i].preloaded }))).then(setItems)
-  })
+  // ⚡ Bolt Optimization: O(1) membership lookup prevents O(N^2) scans across diff items on open/close.
+  const openSet = createMemo(() => new Set(open()))
+  // ⚡ Bolt Optimization: Keep raw diffs synchronous so headers render immediately;
+  // normalize() (WASM patch + parseDiffFromFile) runs lazily per-item only when expanded and visible.
+  const items = createMemo(() => list(props.diffs))
   // ⚡ Bolt Optimization: Avoid .map() array allocations
   const files = createMemo(() => {
     const diffs = items()
@@ -227,20 +225,27 @@ export const SessionReview = (props: SessionReviewProps) => {
     frame = undefined
     if (!scroll) return
 
+    const currentOpen = untrack(openSet)
+    const prev = untrack(() => store.visible)
+    if (currentOpen.size === 0) {
+      if (Object.keys(prev).length > 0) setStore("visible", {})
+      return
+    }
+
     const root = scroll.getBoundingClientRect()
     const top = root.top - REVIEW_MOUNT_MARGIN
     const bottom = root.bottom + REVIEW_MOUNT_MARGIN
-    const openSet = new Set(open())
     const next: Record<string, boolean> = {}
 
-    for (const [file, el] of nodes) {
-      if (!openSet.has(file)) continue
+    // ⚡ Bolt Optimization: Iterate only expanded files (typically 1-3) instead of all diff nodes.
+    for (const file of currentOpen) {
+      const el = nodes.get(file)
+      if (!el) continue
       const rect = el.getBoundingClientRect()
       if (rect.bottom < top || rect.top > bottom) continue
       next[file] = true
     }
 
-    const prev = untrack(() => store.visible)
     const prevKeys = Object.keys(prev)
     const nextKeys = Object.keys(next)
     if (prevKeys.length === nextKeys.length && nextKeys.every((file) => prev[file])) return
@@ -417,7 +422,7 @@ export const SessionReview = (props: SessionReviewProps) => {
                     // binary files have empty diffs that we can't render
                     const diffCanRender = () => diff.additions !== 0 || diff.deletions !== 0
 
-                    const expanded = createMemo(() => open().includes(file))
+                    const expanded = createMemo(() => openSet().has(file))
                     const mounted = createMemo(() => expanded() && (!!store.visible[file] || pinned(file)))
                     const force = () => !!store.force[file]
 
@@ -432,8 +437,6 @@ export const SessionReview = (props: SessionReviewProps) => {
                       return result
                     })
 
-                    const beforeText = () => text(diff, "deletions")
-                    const afterText = () => text(diff, "additions")
                     const changedLines = () => diff.additions + diff.deletions
                     const mediaKind = createMemo(() => mediaKindFromPath(file))
 
@@ -444,10 +447,28 @@ export const SessionReview = (props: SessionReviewProps) => {
                       return changedLines() > MAX_DIFF_CHANGED_LINES
                     })
 
-                    const isAdded = () =>
-                      diff.status === "added" || (beforeText().length === 0 && afterText().length > 0)
-                    const isDeleted = () =>
-                      diff.status === "deleted" || (afterText().length === 0 && beforeText().length > 0)
+                    // ⚡ Bolt Optimization: Lazily normalize diff metadata only when expanded and visible.
+                    const [normalized] = createResource(
+                      () => (mounted() && !tooLarge() ? diff : undefined),
+                      (source) => normalize(source),
+                    )
+
+                    const isAdded = () => {
+                      if (diff.status === "added") return true
+                      if (diff.status !== undefined) return false
+                      if ("before" in diff && "after" in diff && typeof diff.before === "string" && typeof diff.after === "string") {
+                        return diff.before.length === 0 && diff.after.length > 0
+                      }
+                      return false
+                    }
+                    const isDeleted = () => {
+                      if (diff.status === "deleted") return true
+                      if (diff.status !== undefined) return false
+                      if ("before" in diff && "after" in diff && typeof diff.before === "string" && typeof diff.after === "string") {
+                        return diff.after.length === 0 && diff.before.length > 0
+                      }
+                      return false
+                    }
 
                     const selectedLines = createMemo(() => {
                       const current = selection()
@@ -481,20 +502,22 @@ export const SessionReview = (props: SessionReviewProps) => {
                       getSide: selectionSide,
                       clearSelectionOnSelectionEndNull: false,
                       onSubmit: ({ comment, selection }) => {
+                        const resolved = normalized()
                         props.onLineComment?.({
                           file,
                           selection,
                           comment,
-                          preview: selectionPreview(diff, selection),
+                          preview: resolved ? selectionPreview(resolved, selection) : undefined,
                         })
                       },
                       onUpdate: ({ id, comment, selection }) => {
+                        const resolved = normalized()
                         props.onLineCommentUpdate?.({
                           id,
                           file,
                           selection,
                           comment,
-                          preview: selectionPreview(diff, selection),
+                          preview: resolved ? selectionPreview(resolved, selection) : undefined,
                         })
                       },
                       onDelete: (comment) => {
@@ -610,7 +633,7 @@ export const SessionReview = (props: SessionReviewProps) => {
                           >
                             <Show when={expanded()}>
                               <Switch>
-                                <Match when={!mounted() && !tooLarge()}>
+                                <Match when={(!mounted() || !normalized()) && !tooLarge()}>
                                   <div
                                     data-slot="session-review-diff-placeholder"
                                     class="rounded-lg border border-border-weak-base bg-background-stronger/40"
@@ -643,7 +666,7 @@ export const SessionReview = (props: SessionReviewProps) => {
                                   <Dynamic
                                     component={fileComponent}
                                     mode="diff"
-                                    fileDiff={diff.fileDiff}
+                                    fileDiff={normalized()!.fileDiff}
                                     preloadedDiff={diff.preloaded}
                                     diffStyle={diffStyle()}
                                     onRendered={() => {

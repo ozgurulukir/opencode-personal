@@ -48,6 +48,9 @@ const COMMON_COMMAND_IDS = [
   "review.toggle",
 ] as const
 
+// ⚡ Bolt Optimization: Hoist constant command order map out of createMemo.
+const COMMON_COMMAND_ORDER = new Map<string, number>(COMMON_COMMAND_IDS.map((id, index) => [id, index]))
+
 const uniqueEntries = (items: Entry[]) => {
   const seen = new Set<string>()
   const out: Entry[] = []
@@ -118,12 +121,22 @@ function createCommandEntries(props: {
 
   const picks = createMemo(() => {
     const all = allowed()
-    const order = new Map<string, number>(COMMON_COMMAND_IDS.map((id, index) => [id, index]))
-    const picked = all.filter((option) => order.has(option.id))
-    const base = picked.length ? picked : all.slice(0, ENTRY_LIMIT)
-    const sorted = picked.length ? [...base].sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0)) : base
+    const picked: CommandOption[] = []
+    for (let i = 0; i < all.length; i++) {
+      const option = all[i]
+      if (COMMON_COMMAND_ORDER.has(option.id)) picked.push(option)
+    }
     const category = props.language.t("palette.group.commands")
-    return sorted.map((option) => createCommandEntry(option, category))
+    if (picked.length > 0) {
+      picked.sort((a, b) => (COMMON_COMMAND_ORDER.get(a.id) ?? 0) - (COMMON_COMMAND_ORDER.get(b.id) ?? 0))
+      const out = Array<Entry>(picked.length)
+      for (let i = 0; i < picked.length; i++) out[i] = createCommandEntry(picked[i], category)
+      return out
+    }
+    const limit = Math.min(all.length, ENTRY_LIMIT)
+    const out = Array<Entry>(limit)
+    for (let i = 0; i < limit; i++) out[i] = createCommandEntry(all[i], category)
+    return out
   })
 
   return { allowed, list, picks }
@@ -161,11 +174,16 @@ function createFileEntries(props: {
   const root = createMemo(() => {
     const category = props.language.t("palette.group.files")
     const nodes = props.file.tree.children("")
-    const paths = nodes
-      .filter((node) => node.type === "file")
-      .map((node) => node.path)
-      .sort((a, b) => a.localeCompare(b))
-    return paths.slice(0, ENTRY_LIMIT).map((path) => createFileEntry(path, category))
+    const paths: string[] = []
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i]
+      if (node.type === "file") paths.push(node.path)
+    }
+    paths.sort((a, b) => a.localeCompare(b))
+    const limit = Math.min(paths.length, ENTRY_LIMIT)
+    const out = Array<Entry>(limit)
+    for (let i = 0; i < limit; i++) out[i] = createFileEntry(paths[i], category)
+    return out
   })
 
   return { recent, root }

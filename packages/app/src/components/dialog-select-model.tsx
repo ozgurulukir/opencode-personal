@@ -16,6 +16,9 @@ import { useLanguage } from "@/context/language"
 const isFree = (provider: string, cost: { input: number } | undefined) =>
   provider === "opencode" && (!cost || cost.input === 0)
 
+// ⚡ Bolt Optimization: Precomputed O(1) lookup for provider group sorting.
+const POPULAR_PROVIDER_RANK = new Map<string, number>(popularProviders.map((id, index) => [id, index]))
+
 type ModelState = ReturnType<typeof useLocal>["model"]
 
 const ModelList: Component<{
@@ -28,12 +31,19 @@ const ModelList: Component<{
   const model = props.model ?? useLocal().model
   const language = useLanguage()
 
-  const models = createMemo(() =>
-    model
-      .list()
-      .filter((m) => model.visible({ modelID: m.id, providerID: m.provider.id }))
-      .filter((m) => (props.provider ? m.provider.id === props.provider : true)),
-  )
+  // ⚡ Bolt Optimization: Single-pass visibility + provider filter avoids chained intermediate arrays.
+  const models = createMemo(() => {
+    const all = model.list()
+    const provider = props.provider
+    const out = [] as typeof all
+    for (let i = 0; i < all.length; i++) {
+      const m = all[i]
+      if (provider && m.provider.id !== provider) continue
+      if (!model.visible({ modelID: m.id, providerID: m.provider.id })) continue
+      out.push(m)
+    }
+    return out
+  })
 
   return (
     <List
@@ -47,11 +57,12 @@ const ModelList: Component<{
       sortBy={(a, b) => a.name.localeCompare(b.name)}
       groupBy={(x) => x.provider.name}
       sortGroupsBy={(a, b) => {
-        const aProvider = a.items[0].provider.id
-        const bProvider = b.items[0].provider.id
-        if (popularProviders.includes(aProvider) && !popularProviders.includes(bProvider)) return -1
-        if (!popularProviders.includes(aProvider) && popularProviders.includes(bProvider)) return 1
-        return popularProviders.indexOf(aProvider) - popularProviders.indexOf(bProvider)
+        const aRank = POPULAR_PROVIDER_RANK.get(a.items[0].provider.id)
+        const bRank = POPULAR_PROVIDER_RANK.get(b.items[0].provider.id)
+        if (aRank !== undefined && bRank === undefined) return -1
+        if (aRank === undefined && bRank !== undefined) return 1
+        if (aRank !== undefined && bRank !== undefined) return aRank - bRank
+        return 0
       }}
       itemWrapper={(item, node) => (
         <Tooltip

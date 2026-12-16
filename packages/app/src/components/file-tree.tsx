@@ -65,6 +65,33 @@ type Kind = "add" | "del" | "mix"
 type Filter = {
   files: Set<string>
   dirs: Set<string>
+  dirsByParent: Map<string, string[]>
+  filesByParent: Map<string, string[]>
+}
+
+function parentPath(path: string): string {
+  const idx = path.lastIndexOf("/")
+  return idx === -1 ? "" : path.slice(0, idx)
+}
+
+function indexFilterByParent(base: { files: Set<string>; dirs: Set<string> }): Filter {
+  const dirsByParent = new Map<string, string[]>()
+  for (const dir of base.dirs) {
+    const p = parentPath(dir)
+    const bucket = dirsByParent.get(p)
+    if (bucket) bucket.push(dir)
+    else dirsByParent.set(p, [dir])
+  }
+
+  const filesByParent = new Map<string, string[]>()
+  for (const item of base.files) {
+    const p = parentPath(item)
+    const bucket = filesByParent.get(p)
+    if (bucket) bucket.push(item)
+    else filesByParent.set(p, [item])
+  }
+
+  return { files: base.files, dirs: base.dirs, dirsByParent, filesByParent }
 }
 
 export function shouldListRoot(input: { level: number; dir?: { loaded?: boolean; loading?: boolean } }) {
@@ -255,14 +282,16 @@ export default function FileTree(props: {
       .replaceAll("\\", "/")
   const chain = props.chainContext ? [...props.chainContext, key(props.path)] : [key(props.path)]
 
-  // ⚡ Bolt Optimization: Use manual string parsing instead of expensive split()/slice()/join() to reduce GC pressure and O(D^2) complexity
+  // ⚡ Bolt Optimization: Build filter once at root and pre-index children by parent for O(1) lookup per directory node.
   const filter = createMemo(() => {
     if (props.filterContext) return props.filterContext
 
     const allowed = props.allowed
     if (!allowed) return
 
-    return buildFilter(key, allowed)
+    const base = buildFilter(key, allowed)
+    if (!base) return
+    return indexFilterByParent(base)
   })
 
   const marks = createMemo(() => {
@@ -296,10 +325,14 @@ export default function FileTree(props: {
       if (seen.has(id)) return
       seen.add(id)
 
-      const kids = file.tree
-        .children(dir)
-        .filter((node) => node.type === "directory" && (file.tree.state(node.path)?.expanded ?? false))
-        .map((node) => node.path)
+      const children = file.tree.children(dir)
+      const kids: string[] = []
+      for (let j = 0; j < children.length; j++) {
+        const node = children[j]
+        if (node.type === "directory" && (file.tree.state(node.path)?.expanded ?? false)) {
+          kids.push(node.path)
+        }
+      }
 
       stack.push({ dir, lvl, i: 0, kids, max: lvl })
     }
@@ -354,18 +387,12 @@ export default function FileTree(props: {
     const current = filter()
     if (!current) return nodes
 
-    const parent = (path: string) => {
-      const idx = path.lastIndexOf("/")
-      if (idx === -1) return ""
-      return path.slice(0, idx)
-    }
-
     const leaf = (path: string) => {
       const idx = path.lastIndexOf("/")
       return idx === -1 ? path : path.slice(idx + 1)
     }
 
-    // ⚡ Bolt Optimization: Replace nodes.filter(...) and out.map(...) with a single loop to reduce GC pressure
+    // ⚡ Bolt Optimization: Single-pass filter + O(1) parent-bucket lookup avoids scanning all changed files per directory.
     const out: typeof nodes = []
     const seen = new Set<string>()
     for (let i = 0; i < nodes.length; i++) {
@@ -376,30 +403,36 @@ export default function FileTree(props: {
       }
     }
 
-    for (const dir of current.dirs) {
-      if (parent(dir) !== props.path) continue
-      if (seen.has(dir)) continue
-      out.push({
-        name: leaf(dir),
-        path: dir,
-        absolute: dir,
-        type: "directory",
-        ignored: false,
-      })
-      seen.add(dir)
+    const extraDirs = current.dirsByParent.get(props.path)
+    if (extraDirs) {
+      for (let i = 0; i < extraDirs.length; i++) {
+        const dir = extraDirs[i]
+        if (seen.has(dir)) continue
+        out.push({
+          name: leaf(dir),
+          path: dir,
+          absolute: dir,
+          type: "directory",
+          ignored: false,
+        })
+        seen.add(dir)
+      }
     }
 
-    for (const item of current.files) {
-      if (parent(item) !== props.path) continue
-      if (seen.has(item)) continue
-      out.push({
-        name: leaf(item),
-        path: item,
-        absolute: item,
-        type: "file",
-        ignored: false,
-      })
-      seen.add(item)
+    const extraFiles = current.filesByParent.get(props.path)
+    if (extraFiles) {
+      for (let i = 0; i < extraFiles.length; i++) {
+        const item = extraFiles[i]
+        if (seen.has(item)) continue
+        out.push({
+          name: leaf(item),
+          path: item,
+          absolute: item,
+          type: "file",
+          ignored: false,
+        })
+        seen.add(item)
+      }
     }
 
     out.sort((a, b) => {

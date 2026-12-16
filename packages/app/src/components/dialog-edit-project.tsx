@@ -127,17 +127,31 @@ export function DialogEditProject(props: { project: LocalProject }) {
                 onMouseLeave={() => setStore("iconHover", false)}
               >
                 <div
-                  class="relative size-16 rounded-md transition-colors cursor-pointer"
+                  role="button"
+                  tabIndex={0}
+                  aria-label={language.t("dialog.project.edit.icon")}
+                  class="relative size-16 rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:shadow-xs-border-focus"
                   classList={{
                     "border-text-interactive-base bg-surface-info-base/20": store.dragOver,
                     "border-border-base hover:border-border-strong": !store.dragOver,
                     "overflow-hidden": !!store.iconOverride,
                   }}
+                  onFocus={() => setStore("iconHover", true)}
+                  onBlur={() => setStore("iconHover", false)}
                   onDrop={handleDrop}
                   onDragOver={handleDragOver}
                   onDragLeave={handleDragLeave}
                   onClick={() => {
                     if (store.iconOverride && store.iconHover) {
+                      clearIcon()
+                    } else {
+                      iconInput?.click()
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" && e.key !== " ") return
+                    e.preventDefault()
+                    if (store.iconOverride) {
                       clearIcon()
                     } else {
                       iconInput?.click()
