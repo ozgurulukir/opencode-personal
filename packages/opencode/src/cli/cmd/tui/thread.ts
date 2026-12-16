@@ -13,7 +13,6 @@ import type { GlobalEvent } from "@opencode-ai/sdk/v2"
 import type { EventSource } from "./context/sdk"
 import { win32DisableProcessedInput, win32InstallCtrlCGuard } from "./win32"
 import { writeHeapSnapshot } from "v8"
-import { Heap } from "@/cli/heap"
 import { TuiConfig } from "./config/tui"
 import {
   OPENCODE_PROCESS_ROLE,
@@ -176,18 +175,9 @@ export const TuiThreadCommand = cmd({
           })
         })
       }
-      const dumpHeap = () => {
-        Heap.report("sigusr1")
-        client.call("heapReport", "sigusr1").catch((err) => {
-          Log.Default.warn("worker heapReport failed", {
-            error: errorMessage(err),
-          })
-        })
-      }
       process.on("uncaughtException", error)
       process.on("unhandledRejection", error)
       process.on("SIGUSR2", reload)
-      if (process.platform !== "win32") process.on("SIGUSR1", dumpHeap)
 
       let stopped = false
       const stop = async () => {
@@ -196,7 +186,6 @@ export const TuiThreadCommand = cmd({
         process.off("uncaughtException", error)
         process.off("unhandledRejection", error)
         process.off("SIGUSR2", reload)
-        if (process.platform !== "win32") process.off("SIGUSR1", dumpHeap)
         await withTimeout(client.call("shutdown", undefined), 5000).catch((error) => {
           Log.Default.warn("worker shutdown failed", {
             error: errorMessage(error),
