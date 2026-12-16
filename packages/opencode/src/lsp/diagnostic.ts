@@ -26,4 +26,25 @@ export function report(file: string, issues: LSPClient.Diagnostic[]) {
   return `<diagnostics file="${file}">\n${limited.map(pretty).join("\n")}${suffix}\n</diagnostics>`
 }
 
+/**
+ * Scope LSP diagnostics persisted in tool metadata to the touched file(s) and
+ * severity-1 errors only, capped per file. Without scoping, workspace-wide LSPs
+ * (e.g. rubocop, tsserver) duplicate megabytes of unrelated diagnostics into
+ * every edit/write/patch part row in SQLite.
+ */
+export function forFiles(
+  diagnostics: Record<string, LSPClient.Diagnostic[]>,
+  files: Iterable<string>,
+  limit = MAX_PER_FILE,
+): Record<string, LSPClient.Diagnostic[]> {
+  const result: Record<string, LSPClient.Diagnostic[]> = {}
+  for (const file of files) {
+    const issues = diagnostics[file]
+    if (!issues?.length) continue
+    const errors = issues.filter((item) => item.severity === 1).slice(0, limit)
+    if (errors.length > 0) result[file] = errors
+  }
+  return result
+}
+
 export * as Diagnostic from "./diagnostic"

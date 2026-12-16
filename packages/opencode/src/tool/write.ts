@@ -109,7 +109,7 @@ export const WriteTool = Tool.define<
               return {
                 title: path.relative(instance.worktree, resolvedFilepath),
                 metadata: {
-                  diagnostics,
+                  diagnostics: LSP.Diagnostic.forFiles(diagnostics, [normalizedFilepath]),
                   filepath: resolvedFilepath,
                   exists: exists,
                 },

@@ -11,7 +11,6 @@ import { SessionProcessor } from "./processor"
 import { Agent } from "@/agent/agent"
 import { Plugin } from "@/plugin"
 import { Config } from "@/config/config"
-import { NotFoundError } from "@/storage/storage"
 import { ModelID, ProviderID } from "@/provider/schema"
 import { Effect, Layer, Context, Schema, Option } from "effect"
 import * as DateTime from "effect/DateTime"
@@ -247,18 +246,14 @@ export const layer: Layer.Layer<
       if (!cc.prune) return 0
       log.info("pruning")
 
-      const msgs = yield* session
-        .messages({ sessionID: input.sessionID })
-        .pipe(Effect.catchIf(NotFoundError.isInstance, () => Effect.succeed(undefined)))
-      if (!msgs) return 0
-
       let total = 0
       let pruned = 0
       const toPrune: MessageV2.ToolPart[] = []
       let userTurns = 0
 
-      messages: for (let msgIndex = msgs.length - 1; msgIndex >= 0; msgIndex--) {
-        const msg = msgs[msgIndex]
+      // Stream newest-first so prune stops at the latest compaction summary
+      // without loading and hydrating the entire session history into memory.
+      messages: for (const msg of MessageV2.stream(input.sessionID)) {
         if (isRealUserTurn(msg)) userTurns++
         if (userTurns < cc.tailTurns) continue
         if (msg.info.role === "assistant" && msg.info.summary) break messages

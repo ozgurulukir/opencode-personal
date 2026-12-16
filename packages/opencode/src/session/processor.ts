@@ -643,6 +643,14 @@ export const layer: Layer.Layer<
       const halt = Effect.fn("SessionProcessor.halt")(function* (e: unknown) {
         slog.error("process", { error: errorMessage(e), stack: e instanceof Error ? e.stack : undefined })
         const error = parse(e)
+        const safeEmitStepFailed = (type: "aborted" | "unknown") =>
+          events.emitStepFailed({ error: e, type }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.sync(() => {
+                slog.error("emitStepFailed failed during halt", { error: Cause.pretty(cause) })
+              }),
+            ),
+          )
         if (MessageV2.ContextOverflowError.isInstance(error)) {
           const cfg = yield* config.get()
           const cc = compactionConfig(cfg)
@@ -651,8 +659,8 @@ export const layer: Layer.Layer<
             ctx.compactionReason = "provider-rejected"
             return
           }
-          yield* events.emitStepFailed({ error: e, type: "unknown" })
           ctx.assistantMessage.error = error
+          yield* safeEmitStepFailed("unknown")
           yield* bus.publish(Session.Event.Error, {
             sessionID: ctx.assistantMessage.sessionID,
             error: ctx.assistantMessage.error,
@@ -660,8 +668,8 @@ export const layer: Layer.Layer<
           yield* status.set(ctx.sessionID, { type: "idle" })
           return
         }
-        yield* events.emitStepFailed({ error: e, type: aborted ? "aborted" : "unknown" })
         ctx.assistantMessage.error = error
+        yield* safeEmitStepFailed(aborted ? "aborted" : "unknown")
         yield* bus.publish(Session.Event.Error, {
           sessionID: ctx.assistantMessage.sessionID,
           error: ctx.assistantMessage.error,

@@ -191,7 +191,7 @@ export const EditTool = Tool.define<
 
           return {
             metadata: {
-              diagnostics,
+              diagnostics: LSP.Diagnostic.forFiles(diagnostics, [normalizedFilePath]),
               diff,
               filediff,
             },

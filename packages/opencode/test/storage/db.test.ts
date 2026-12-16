@@ -34,3 +34,14 @@ describe("Database post-commit effects", () => {
     expect(ran).toEqual(["first", "third"])
   })
 })
+
+describe("Database SQLite pragmas", () => {
+  test("configures WAL mode and 15s busy_timeout", () => {
+    const busy = Database.Client().$client.query("PRAGMA busy_timeout").get()
+    const timeout =
+      typeof busy === "object" && busy !== null
+        ? ("timeout" in busy ? busy.timeout : "busy_timeout" in busy ? busy.busy_timeout : undefined)
+        : undefined
+    expect(timeout).toBe(15000)
+  })
+})

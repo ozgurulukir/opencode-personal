@@ -96,7 +96,7 @@ export const Client = lazy(() => {
 
   db.run("PRAGMA journal_mode = WAL")
   db.run("PRAGMA synchronous = NORMAL")
-  db.run("PRAGMA busy_timeout = 5000")
+  db.run("PRAGMA busy_timeout = 15000")
   db.run("PRAGMA cache_size = -64000")
   db.run("PRAGMA foreign_keys = ON")
   db.run("PRAGMA wal_checkpoint(PASSIVE)")
@@ -196,7 +196,10 @@ export function transaction<T>(
     if (err instanceof LocalContext.NotFound) {
       const effects: (() => void | Promise<void>)[] = []
       const txCallback = InstanceState.bind((tx: TxOrDb) => ctx.provide({ tx, effects }, () => callback(tx)))
-      const result = Client().transaction(txCallback, { behavior: options?.behavior })
+      // Default to IMMEDIATE so read-then-write transactions acquire the write
+      // lock up front and honor PRAGMA busy_timeout instead of failing
+      // immediately with SQLITE_BUSY on lock upgrade.
+      const result = Client().transaction(txCallback, { behavior: options?.behavior ?? "immediate" })
       runEffects(effects)
       return result as NotPromise<T>
     }

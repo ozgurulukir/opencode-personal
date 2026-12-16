@@ -525,12 +525,16 @@ export const ApplyPatchTool = Tool.define<
         output += `\n\nLSP errors detected in ${rel}, please fix:\n${block}`
       }
 
+      const touchedFiles = fileChanges
+        .filter((change) => change.type !== "delete")
+        .map((change) => AppFileSystem.normalizePath(change.movePath ?? change.filePath))
+
       return {
         title: output,
         metadata: {
           diff: totalDiff,
           files,
-          diagnostics,
+          diagnostics: LSP.Diagnostic.forFiles(diagnostics, touchedFiles),
           failedHunks,
         },
         output,

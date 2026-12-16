@@ -182,14 +182,25 @@ function createLocalProvider(_modelId: string, dimension: number): EmbeddingProv
           const i64 = (a: number[]) => new BigInt64Array(a.map(BigInt))
           const names = session!.inputNames
           const feeds: Record<string, ort.Tensor> = {}
-          feeds[names[0]] = new ortModule!.Tensor("int64", i64(input_ids), [1, input_ids.length])
-          feeds[names[1]] = new ortModule!.Tensor("int64", i64(attention_mask), [1, attention_mask.length])
-          if (names.length > 2) {
-            feeds[names[2]] = new ortModule!.Tensor("int64", new BigInt64Array(input_ids.length), [1, input_ids.length])
+          let out: Record<string, ort.Tensor> | undefined
+          try {
+            feeds[names[0]] = new ortModule!.Tensor("int64", i64(input_ids), [1, input_ids.length])
+            feeds[names[1]] = new ortModule!.Tensor("int64", i64(attention_mask), [1, attention_mask.length])
+            if (names.length > 2) {
+              feeds[names[2]] = new ortModule!.Tensor("int64", new BigInt64Array(input_ids.length), [
+                1,
+                input_ids.length,
+              ])
+            }
+            out = await session!.run(feeds)
+            const logits = out[session!.outputNames[0]].data as Float32Array
+            results.push(meanPool(logits, attention_mask, dimension))
+          } finally {
+            for (const tensor of Object.values(feeds)) tensor.dispose()
+            if (out) {
+              for (const tensor of Object.values(out)) tensor.dispose()
+            }
           }
-          const out = await session!.run(feeds)
-          const logits = out[session!.outputNames[0]].data as Float32Array
-          results.push(meanPool(logits, attention_mask, dimension))
         }
         return results
       },
