@@ -2364,6 +2364,71 @@ describe("session.compaction.process", () => {
     { git: true },
   )
 
+  itCompaction.instance(
+    "clears user reasoning variant on compaction summarizer and fails on empty summary",
+    () => {
+      let capturedVariant: string | undefined = "not-called"
+      let capturedMaxOutputTokens: number | undefined
+      const ended: Array<Record<string, unknown>> = []
+      const stub = llm()
+      stub.push(
+        reply("", (input) => {
+          capturedVariant = input.user.model.variant
+          capturedMaxOutputTokens = input.maxOutputTokens
+        }),
+      )
+
+      return Effect.gen(function* () {
+        const ssn = yield* SessionNs.Service
+        const session = yield* ssn.create({})
+        yield* createUserMessage(session.id, "turn 1")
+        const parentMsg = yield* ssn.updateMessage({
+          id: MessageID.ascending(),
+          role: "user",
+          model: { ...ref, variant: "high" },
+          sessionID: session.id,
+          agent: "build",
+          time: { created: Date.now() },
+        })
+        yield* ssn.updatePart({
+          id: PartID.ascending(),
+          messageID: parentMsg.id,
+          sessionID: session.id,
+          type: "compaction",
+          auto: false,
+        })
+        const msgs = yield* ssn.messages({ sessionID: session.id })
+        const outcome = yield* SessionCompaction.use.process({
+          parentID: parentMsg.id,
+          messages: msgs,
+          sessionID: session.id,
+          auto: false,
+        })
+
+        expect(capturedVariant).toBeUndefined()
+        expect(capturedMaxOutputTokens).toBe(32_000)
+        expect(outcome).toBe("stop")
+        expect(ended).toHaveLength(1)
+        expect(ended[0]?.status).toBe("failed")
+        expect(ended[0]?.text).toBe("")
+      }).pipe(
+        withCompaction({
+          llm: stub.layer,
+          provider: ProviderTest.fake({
+            model: (() => {
+              const base = createModel({ context: 100_000, output: 32_000 })
+              return { ...base, capabilities: { ...base.capabilities, reasoning: true } }
+            })(),
+          }),
+          sync: trackEnded((payload) => {
+            if (payload) ended.push(payload)
+          }),
+        }),
+      )
+    },
+    { git: true },
+  )
+
   test("splitTurn performs a single O(N) estimation pass per message (#341)", async () => {
     const count = 50
     const messages: MessageV2.WithParts[] = Array.from({ length: count }, (_, idx) => ({

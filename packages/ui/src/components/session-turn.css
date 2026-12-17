@@ -43,6 +43,15 @@
     align-self: stretch;
   }
 
+  [data-slot="session-turn-compaction-summary"] {
+    width: 100%;
+    min-width: 0;
+    padding: 8px 0 4px;
+    color: var(--text-base);
+    font-size: var(--font-size-base);
+    line-height: 1.6;
+  }
+
   [data-slot="session-turn-thinking"] {
     display: flex;
     align-items: center;

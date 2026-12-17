@@ -72,6 +72,14 @@ type MessagePage = {
   complete: boolean
 }
 
+export function buildMessagesQuery(input: { sessionID: string; limit: number; cursor?: string }) {
+  // The v2 messages endpoint rejects combining `cursor` with `order` (400 BadRequest)
+  // because the cursor already encodes the original sort order.
+  return input.cursor
+    ? { sessionID: input.sessionID, limit: input.limit, cursor: input.cursor }
+    : { sessionID: input.sessionID, limit: input.limit, order: "desc" as const }
+}
+
 export function mergeOptimisticPage(page: MessagePage, items: OptimisticItem[]) {
   if (items.length === 0) return { ...page, confirmed: [] as string[] }
 
@@ -312,14 +320,7 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       limit: number
       cursor?: string
     }) => {
-      const messages = await retry(() =>
-        input.client.v2.session.messages({
-          sessionID: input.sessionID,
-          limit: input.limit,
-          order: "desc",
-          cursor: input.cursor,
-        }),
-      )
+      const messages = await retry(() => input.client.v2.session.messages(buildMessagesQuery(input)))
       const items = (messages.data?.items ?? []).filter((x) => !!x?.id)
       // The v2 endpoint always encodes cursor.next for a non-empty page, so
       // completeness is derived from the page size instead (a short page means
@@ -355,16 +356,30 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       await fetchMessages(input)
         .then((page) => {
           if (!tracked(input.directory, input.sessionID)) return
-          const next = mergeOptimisticPage(page, getOptimistic(input.directory, input.sessionID))
+          const [store] = globalSync.child(input.directory, { bootstrap: false })
+          // Seed the shared-reducer shadow from the loaded ascending page so
+          // live events continue from the same projection the store shows.
+          const shadow = mergeSessionShadow(store, input.sessionID, page.messages)
+          // On prepend, re-project the combined shadow so assistant messages from
+          // newer pages re-attach to parent user messages loaded in the older page.
+          const projected =
+            input.mode === "prepend"
+              ? (() => {
+                  const converted = sessionMessagesToV1(shadow.messages, input.sessionID)
+                  return {
+                    session: converted.session,
+                    part: Object.entries(converted.part).map(([id, part]) => ({ id, part })),
+                    cursor: page.cursor,
+                    complete: page.complete,
+                  }
+                })()
+              : page
+          const next = mergeOptimisticPage(projected, getOptimistic(input.directory, input.sessionID))
           for (const messageID of next.confirmed) {
             clearOptimistic(input.directory, input.sessionID, messageID)
           }
-          const [store] = globalSync.child(input.directory, { bootstrap: false })
           const cached = input.mode === "prepend" ? (store.message[input.sessionID] ?? []) : []
           const message = input.mode === "prepend" ? merge(cached, next.session) : next.session
-          // Seed the shared-reducer shadow from the loaded ascending page so
-          // live events continue from the same projection the store shows.
-          mergeSessionShadow(store, input.sessionID, page.messages)
           batch(() => {
             input.setStore("message", input.sessionID, reconcile(message, { key: "id" }))
             for (const p of next.part) {

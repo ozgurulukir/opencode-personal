@@ -447,6 +447,15 @@ export const layer: Layer.Layer<
         )
         const cc = ContextBudget.compactionConfig(cfg)
         const maxSummaryTokens = ContextBudget.summaryBudget(model, cc)
+        // Reasoning models share maxOutputTokens across thinking and text, so
+        // capping the API request at the 8K summary ceiling can exhaust the
+        // budget in reasoning with zero summary text. Keep the 8K target in the
+        // prompt while letting reasoning models use their model output limit
+        // unless the user explicitly configured compaction.summary_max_tokens.
+        const summarizerMaxOutputTokens =
+          cc.summaryMaxTokens === undefined && model.capabilities.reasoning
+            ? ContextBudget.maxOutputTokens(model)
+            : maxSummaryTokens
         const nextPrompt =
           compacting.prompt ??
           buildPrompt({
@@ -504,7 +513,9 @@ export const layer: Layer.Layer<
           sessionID: input.sessionID,
           mode: "compaction",
           agent: "compaction",
-          variant: userMessage.model.variant,
+          // Respect explicit agent.compaction.variant if configured, but do not
+          // inherit the user's high-effort reasoning variant on compaction.
+          variant: agent.variant,
           summary: true,
           path: {
             cwd: ctx.directory,
@@ -531,12 +542,12 @@ export const layer: Layer.Layer<
           model,
         })
         const result = yield* processor.process({
-          user: userMessage,
+          user: { ...userMessage, model: { ...userMessage.model, variant: agent.variant } },
           agent,
           sessionID: input.sessionID,
           tools: {},
           system: { prefix: "", suffix: "" },
-          maxOutputTokens: maxSummaryTokens,
+          maxOutputTokens: summarizerMaxOutputTokens,
           messages: [
             ...modelMessages,
             {
@@ -556,6 +567,38 @@ export const layer: Layer.Layer<
           processor.message.finish = "error"
           yield* session.updateMessage(processor.message)
           yield* emitEnded("", undefined, "failed", processor.message.error?.name ?? "ContextOverflowError")
+          return "stop" as const
+        }
+
+        if (processor.message.error) {
+          processor.message.finish = "error"
+          yield* session.updateMessage(processor.message)
+          yield* emitEnded("", undefined, "failed", processor.message.error.name ?? "CompactionFailed")
+          return "stop" as const
+        }
+
+        const summary =
+          result === "continue"
+            ? summaryText(
+                (yield* session.messages({ sessionID: input.sessionID })).find((item) => item.info.id === msg.id) ?? {
+                  info: msg,
+                  parts: [],
+                },
+              )
+            : undefined
+
+        if (result === "continue" && !summary && processor.message.finish !== undefined) {
+          const reason =
+            processor.message.finish === "length"
+              ? "Compaction summary hit output token limit before producing text"
+              : "Compaction produced an empty summary"
+          processor.message.finish = "error"
+          processor.message.error = {
+            name: "UnknownError",
+            data: { message: reason },
+          }
+          yield* session.updateMessage(processor.message)
+          yield* emitEnded("", undefined, "failed", reason)
           return "stop" as const
         }
 
@@ -673,19 +716,7 @@ export const layer: Layer.Layer<
           }
         }
 
-        if (processor.message.error) {
-          processor.message.finish = "error"
-          yield* session.updateMessage(processor.message)
-          yield* emitEnded("", undefined, "failed", processor.message.error.name ?? "CompactionFailed")
-          return "stop" as const
-        }
         if (result === "continue") {
-          const summary = summaryText(
-            (yield* session.messages({ sessionID: input.sessionID })).find((item) => item.info.id === msg.id) ?? {
-              info: msg,
-              parts: [],
-            },
-          )
           yield* emitEnded(summary ?? "", selected.tail_start_id, "ok")
           yield* bus.publish(Event.Compacted, { sessionID: input.sessionID })
         }

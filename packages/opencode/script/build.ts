@@ -440,6 +440,10 @@ for (const item of targets) {
   await Bun.build({
     conditions: ["bun"],
     tsconfig: "./tsconfig.json",
+    // Pin root to the package dir so bunfs always embeds worker.ts at
+    // /$bunfs/root/src/cli/cmd/tui/worker.js even when --skip-embed-web-ui
+    // omits root-level opencode-web-ui.gen.ts from entrypoints.
+    root: ".",
     plugins: [preserveOpenTuiSolidPlugin, fixEffectNodeWsReexportPlugin, solidPlugin, embeddedTsWorkerPlugin],
     external: ["node-gyp"],
     format: "esm",

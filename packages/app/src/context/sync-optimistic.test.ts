@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { Message, Part } from "@opencode-ai/sdk/v2/client"
-import { applyOptimisticAdd, applyOptimisticRemove, mergeOptimisticPage } from "./sync"
+import { applyOptimisticAdd, applyOptimisticRemove, buildMessagesQuery, mergeOptimisticPage } from "./sync"
 
 type Text = Extract<Part, { type: "text" }>
 
@@ -145,5 +145,21 @@ describe("sync optimistic reducers", () => {
 
     expect(page.confirmed).toEqual(["msg_2"])
     expect(page.session.map((x) => x.id)).toEqual(["evt_1", "msg_3"])
+  })
+
+  test("buildMessagesQuery omits order when cursor is provided", () => {
+    expect(buildMessagesQuery({ sessionID: "ses_1", limit: 40 })).toEqual({
+      sessionID: "ses_1",
+      limit: 40,
+      order: "desc",
+    })
+
+    const withCursor = buildMessagesQuery({ sessionID: "ses_1", limit: 40, cursor: "abc123" })
+    expect(withCursor).toEqual({
+      sessionID: "ses_1",
+      limit: 40,
+      cursor: "abc123",
+    })
+    expect("order" in withCursor).toBe(false)
   })
 })

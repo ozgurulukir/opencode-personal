@@ -3,6 +3,7 @@ import {
   type SnapshotFileDiff,
   Message as MessageType,
   Part as PartType,
+  type TextPart,
 } from "@opencode-ai/sdk/v2/client"
 import type { SessionStatus } from "@opencode-ai/sdk/v2"
 import { useData } from "../context"
@@ -11,6 +12,7 @@ import { useFileComponent } from "../context/file"
 import { Binary } from "@opencode-ai/core/util/binary"
 import { createMemo, ParentProps, Show } from "solid-js"
 import { AssistantParts, Message, type UserActions } from "./message-part"
+import { Markdown } from "./markdown"
 import { SessionRetry } from "./session-retry"
 import { SessionTurnDiffs } from "./session-turn-diffs"
 import { SessionTurnThinking } from "./session-turn-thinking"
@@ -121,6 +123,10 @@ export function SessionTurn(
   })
 
   const compaction = createMemo(() => parts().find((part) => part.type === "compaction"))
+  const compactionSummaryPart = createMemo(() => {
+    if (!compaction()) return undefined
+    return parts().find((part): part is TextPart => part.type === "text" && !part.synthetic && !!part.text.trim())
+  })
 
   const diffs = createMemo(() => {
     const files = message()?.summary?.diffs
@@ -273,10 +279,26 @@ export function SessionTurn(
               data-slot="session-turn-message-container"
               class={props.classes?.container}
             >
-              <div data-slot="session-turn-message-content" aria-live="off">
-                <Message message={message()!} parts={parts()} actions={props.actions} />
-              </div>
-              <SessionTurnHeader divider={divider()} error={error()} errorText={errorText()} />
+              <Show
+                when={compaction()}
+                fallback={
+                  <>
+                    <div data-slot="session-turn-message-content" aria-live="off">
+                      <Message message={message()!} parts={parts()} actions={props.actions} />
+                    </div>
+                    <SessionTurnHeader divider={divider()} error={error()} errorText={errorText()} />
+                  </>
+                }
+              >
+                <SessionTurnHeader divider={divider()} error={error()} errorText={errorText()} />
+                <Show when={compactionSummaryPart()}>
+                  {(summary) => (
+                    <div data-slot="session-turn-compaction-summary">
+                      <Markdown text={summary().text} cacheKey={summary().id} streaming={working()} />
+                    </div>
+                  )}
+                </Show>
+              </Show>
               <Show when={assistantMessages().length > 0}>
                 <div data-slot="session-turn-assistant-content" aria-hidden={working()}>
                   <AssistantParts
