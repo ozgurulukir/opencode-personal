@@ -69,6 +69,41 @@ const preserveOpenTuiSolidPlugin = {
   },
 }
 
+// Bun 1.4.5's bundler drops the synthesized namespace binding for
+// `import * as NodeWS from "./NodeWS.js"` in `@effect/platform-node/NodeHttpServer`
+// when `NodeWS.js` re-exports `"ws"` through two `export * from` hops, leaving
+// `new <id>.WebSocketServer(...)` with an undeclared identifier at runtime (500 on
+// every WebSocket upgrade such as `/pty/:ptyID/connect`). Rewriting both hops to
+// explicit named re-exports preserves the `WebSocketServer` binding in compiled binaries.
+const NODE_WS_EXPORTS = "WebSocket, WebSocketServer, createWebSocketStream, Receiver, Sender, extension, subprotocol"
+const fixEffectNodeWsReexportPlugin = {
+  name: "fix-effect-nodews-reexport",
+  setup(build: {
+    onLoad: (
+      options: { filter: RegExp },
+      callback: (args: { path: string }) => Promise<{ contents: string; loader: "js" }>,
+    ) => void
+  }) {
+    const rewrite = (filter: RegExp, target: string) => {
+      const from = `export * from "${target}";`
+      const to = `export { ${NODE_WS_EXPORTS} } from "${target}";`
+      build.onLoad({ filter }, async (args) => {
+        const src = await Bun.file(args.path).text()
+        if (!src.includes(from)) {
+          if (src.includes("WebSocketServer")) return { contents: src, loader: "js" }
+          throw new Error(
+            `Cannot patch ${args.path}: expected \`${from}\` not found. ` +
+              "The @effect/platform-node package may have changed its NodeWS re-exports — check fixEffectNodeWsReexportPlugin in script/build.ts.",
+          )
+        }
+        return { contents: src.replace(from, to), loader: "js" }
+      })
+    }
+    rewrite(/[/\\]@effect[/\\]platform-node-shared[/\\]dist[/\\]NodeWS\.js$/, "ws")
+    rewrite(/[/\\]@effect[/\\]platform-node[/\\]dist[/\\]NodeWS\.js$/, "@effect/platform-node-shared/NodeWS")
+  },
+}
+
 const createEmbeddedWebUIBundle = async () => {
   console.log(`Building Web UI to embed in the binary`)
   const appDir = path.join(import.meta.dirname, "../../app")
@@ -405,7 +440,7 @@ for (const item of targets) {
   await Bun.build({
     conditions: ["bun"],
     tsconfig: "./tsconfig.json",
-    plugins: [preserveOpenTuiSolidPlugin, solidPlugin, embeddedTsWorkerPlugin],
+    plugins: [preserveOpenTuiSolidPlugin, fixEffectNodeWsReexportPlugin, solidPlugin, embeddedTsWorkerPlugin],
     external: ["node-gyp"],
     format: "esm",
     minify: true,
