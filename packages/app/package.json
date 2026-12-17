@@ -51,7 +51,7 @@
     "@solid-primitives/media": "2.3.6",
     "@solid-primitives/resize-observer": "2.2.0",
     "@solid-primitives/storage": "catalog:",
-    "@solid-primitives/timer": "1.4.4",
+    "@solid-primitives/timer": "1.5.1",
     "@solidjs/meta": "catalog:",
     "@solidjs/router": "catalog:",
     "@tanstack/solid-query": "5.101.4",
