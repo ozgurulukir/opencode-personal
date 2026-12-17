@@ -135,7 +135,7 @@
     "drizzle-orm": "catalog:",
     "effect": "catalog:",
     "fuzzysort": "catalog:",
-    "gitlab-ai-provider": "6.23.1",
+    "gitlab-ai-provider": "6.25.1",
     "glob": "14.0.9",
     "google-auth-library": "10.9.1",
     "gray-matter": "4.0.3",
