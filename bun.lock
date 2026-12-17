@@ -58,7 +58,7 @@
         "@solid-primitives/media": "2.3.6",
         "@solid-primitives/resize-observer": "2.2.0",
         "@solid-primitives/storage": "catalog:",
-        "@solid-primitives/timer": "1.4.4",
+        "@solid-primitives/timer": "1.5.1",
         "@solidjs/meta": "catalog:",
         "@solidjs/router": "catalog:",
         "@tanstack/solid-query": "5.101.4",
@@ -1548,7 +1548,7 @@
 
     "@solid-primitives/storage": ["@solid-primitives/storage@4.4.3", "", { "dependencies": { "@solid-primitives/utils": "^6.4.3" }, "peerDependencies": { "@tauri-apps/plugin-store": "*", "solid-js": "^1.6.12", "solid-start": "*" }, "optionalPeers": ["@tauri-apps/plugin-store", "solid-start"] }, "sha512-KF9Ej6GnDJppNzZ/b769zRn70pDgZ9SaCfR7UytefCCKUWtWu65aMHGiU5XMK+H/V0CVFpyd69UPYuRoqwKD3Q=="],
 
-    "@solid-primitives/timer": ["@solid-primitives/timer@1.4.4", "", { "peerDependencies": { "solid-js": "^1.6.12" } }, "sha512-Ayjyb3+v1hyU92vuLUN0tVHq2mmTCPGxSDLGJMsDydRqx9ZfJIc9xj6cxK4XvdY3pif3ps2mIv52pjgToybEpQ=="],
+    "@solid-primitives/timer": ["@solid-primitives/timer@1.5.1", "", { "peerDependencies": { "solid-js": "^1.6.12" } }, "sha512-rUr2bBNHm35qeEUKvvj7uVzGHHk5nRCTVXamN7SuVYSNZ9cG8Vi4K87OSfbMSntxSup8/5nyiREPKdMFENI5Ew=="],
 
     "@solid-primitives/trigger": ["@solid-primitives/trigger@1.2.4", "", { "dependencies": { "@solid-primitives/utils": "^6.4.1" }, "peerDependencies": { "solid-js": "^1.6.12" } }, "sha512-Ju0e+ZOD7hpOp7nptJimvDSZHWFvIvF9iBWMvuwt30smX7c5wmB8Kmc0AdDuv0wOTi06PQ1J5IrP1WJbH2yUBQ=="],
 
