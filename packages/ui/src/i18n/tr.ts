@@ -42,6 +42,7 @@ export const dict = {
   "ui.sessionTurn.steps.show": "Adımları göster",
   "ui.sessionTurn.steps.hide": "Adımları gizle",
   "ui.sessionTurn.summary.response": "Yanıt",
+  "ui.sessionTurn.noVisibleOutput": "Görünür çıktı yok",
   "ui.sessionTurn.diff.showMore": "Daha fazla değişiklik göster ({{count}})",
 
   "ui.sessionTurn.retry.retrying": "yeniden deneniyor",

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import {
   assistantErrorState,
   clean,
+  hasVisiblePart,
   heading,
   list,
   partState,
@@ -180,6 +181,46 @@ describe("session-turn-utils", () => {
     test("returns undefined for unknown part types", () => {
       const part = { type: "unknown" } as unknown as Part
       expect(partState(part, true)).toBeUndefined()
+    })
+  })
+
+  describe("hasVisiblePart", () => {
+    const base = { id: "p_1", sessionID: "ses_test", messageID: "msg_test" }
+    const reasoningPart = (text: string): Part => ({ ...base, type: "reasoning", text, time: { start: 0 } })
+    const textPart = (text: string): Part => ({ ...base, type: "text", text })
+    const hiddenTool = (): Part => ({
+      ...base,
+      type: "tool",
+      callID: "call_test",
+      tool: "todowrite",
+      state: {
+        status: "completed",
+        input: {},
+        output: "",
+        title: "todos",
+        metadata: {},
+        time: { start: 0, end: 1 },
+      },
+    })
+
+    test("finds no visible part in a reasoning-only turn when summaries are hidden", () => {
+      expect(hasVisiblePart([reasoningPart("thinking...")], false)).toBe(false)
+    })
+
+    test("finds a visible part in a reasoning-only turn when summaries are shown", () => {
+      expect(hasVisiblePart([reasoningPart("thinking...")], true)).toBe(true)
+    })
+
+    test("finds no visible part when the turn contains only a hidden tool", () => {
+      expect(hasVisiblePart([hiddenTool()], false)).toBe(false)
+    })
+
+    test("finds no visible part in an empty turn", () => {
+      expect(hasVisiblePart([], false)).toBe(false)
+    })
+
+    test("finds a visible part when the turn has text", () => {
+      expect(hasVisiblePart([reasoningPart("thinking..."), textPart("answer")], false)).toBe(true)
     })
   })
 

@@ -21,8 +21,8 @@ import { createAutoScroll } from "../hooks"
 import { useI18n } from "../context/i18n"
 import {
   assistantErrorState,
+  hasVisiblePart,
   list,
-  partState,
   same,
   summaryDiff,
   type SummaryDiff,
@@ -232,28 +232,27 @@ export function SessionTurn(
     return end - start
   })
   const assistantDerived = createMemo(() => {
-    let visible = 0
+    let hasVisible = false
     let reason: string | undefined
     const show = showReasoningSummaries()
     for (const message of assistantMessages()) {
-      for (const part of list(data.store.part?.[message.id], emptyParts)) {
-        if (partState(part, show) === "visible") {
-          visible++
-        }
+      const parts = list(data.store.part?.[message.id], emptyParts)
+      if (hasVisiblePart(parts, show)) hasVisible = true
+      for (const part of parts) {
         if (part.type === "reasoning" && part.text) {
           const h = heading(part.text)
           if (h) reason = h
         }
       }
     }
-    return { visible, reason }
+    return { hasVisible, reason }
   })
-  const assistantVisible = createMemo(() => assistantDerived().visible)
+  const assistantVisible = createMemo(() => assistantDerived().hasVisible)
   const reasoningHeading = createMemo(() => assistantDerived().reason)
   const showThinking = createMemo(() => {
     if (!working() || !!error()) return false
     if (status().type === "retry") return false
-    if (showReasoningSummaries()) return assistantVisible() === 0
+    if (showReasoningSummaries()) return !assistantVisible()
     return true
   })
 
@@ -311,6 +310,11 @@ export function SessionTurn(
                     editToolDefaultOpen={props.editToolDefaultOpen}
                   />
                 </div>
+              </Show>
+              <Show
+                when={!working() && !error() && !interrupted() && assistantMessages().length > 0 && !assistantVisible()}
+              >
+                <div data-slot="session-turn-empty-assistant">{i18n.t("ui.sessionTurn.noVisibleOutput")}</div>
               </Show>
               <SessionTurnThinking
                 show={showThinking()}
