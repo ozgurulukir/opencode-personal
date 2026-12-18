@@ -1,5 +1,5 @@
 import { afterEach, describe, expect } from "bun:test"
-import { Cause, Deferred, Effect, Exit, Fiber, Layer } from "effect"
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Schema } from "effect"
 import { Config } from "@/config/config"
 import { Agent } from "../../src/agent/agent"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
@@ -469,6 +469,29 @@ describe("v2.session", () => {
       const fetched = yield* session.get(info.id)
       expect(fetched.id).toBe(info.id)
       expect(fetched.agent).toBe("build")
+    }),
+  )
+
+  it.instance("list encodes a session whose time.archived is set", () =>
+    Effect.gen(function* () {
+      const session = yield* SessionV2.Service
+      const info = yield* session.create({ agent: "build" })
+      const archivedAt = Date.now()
+      Database.use((db) => {
+        db.update(SessionTable)
+          .set({ time_archived: archivedAt })
+          .where(Database.eq(SessionTable.id, info.id))
+          .run()
+      })
+
+      const items = yield* session.list({})
+      const archived = items.find((item) => item.id === info.id)
+      expect(archived?.time.archived).toBeDefined()
+
+      // The HTTP response encodes Info through the body schema; an archived
+      // timestamp that fails here is what produced the 400 on GET /api/session.
+      const encoded = Schema.encodeSync(SessionV2.Info)(archived!)
+      expect(encoded.time.archived).toBe(archivedAt)
     }),
   )
 
