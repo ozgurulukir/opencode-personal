@@ -104,6 +104,10 @@ export function partState(part: Part, showReasoningSummaries: boolean) {
   return
 }
 
+export function hasVisiblePart(parts: Part[], showReasoningSummaries: boolean) {
+  return parts.some((part) => partState(part, showReasoningSummaries) === "visible")
+}
+
 export function assistantErrorState(messages: AssistantMessage[]) {
   return {
     interrupted: messages.some((message) => message.error?.name === "MessageAbortedError"),

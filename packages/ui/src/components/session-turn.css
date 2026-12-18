@@ -72,6 +72,16 @@
     }
   }
 
+  [data-slot="session-turn-empty-assistant"] {
+    width: 100%;
+    min-width: 0;
+    margin-top: 12px;
+    color: var(--text-weaker);
+    font-family: var(--font-family-sans);
+    font-size: var(--font-size-base);
+    line-height: 20px;
+  }
+
   [data-component="text-reveal"].session-turn-thinking-heading {
     flex: 1 1 auto;
     min-width: 0;

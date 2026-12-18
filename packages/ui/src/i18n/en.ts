@@ -39,6 +39,7 @@ export const dict: Record<string, string> = {
   "ui.sessionTurn.steps.show": "Show steps",
   "ui.sessionTurn.steps.hide": "Hide steps",
   "ui.sessionTurn.summary.response": "Response",
+  "ui.sessionTurn.noVisibleOutput": "No visible output",
   "ui.sessionTurn.diff.showMore": "Show more changes ({{count}})",
   "ui.sessionTurn.diffs.changed": "Changed",
   "ui.sessionTurn.diffs.showAll": "Show all",
