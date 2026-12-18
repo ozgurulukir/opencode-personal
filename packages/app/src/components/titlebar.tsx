@@ -306,11 +306,15 @@ export function Titlebar() {
                   </div>
                 </Show>
                 <div id="opencode-titlebar-left" class="flex items-center gap-3 min-w-0 px-2" />
-                {["beta", "dev"].includes(import.meta.env.VITE_OPENCODE_CHANNEL) && (
-                  <div class="bg-icon-interactive-base text-[#FFF] font-medium px-2 rounded-sm uppercase font-mono">
-                    {import.meta.env.VITE_OPENCODE_CHANNEL.toUpperCase()}
-                  </div>
-                )}
+                {(() => {
+                  const channel = import.meta.env.VITE_OPENCODE_CHANNEL
+                  if (!channel || !["beta", "dev"].includes(channel)) return null
+                  return (
+                    <div class="bg-icon-interactive-base text-[#FFF] font-medium px-2 rounded-sm uppercase font-mono">
+                      {channel.toUpperCase()}
+                    </div>
+                  )
+                })()}
               </div>
             </div>
           </div>
