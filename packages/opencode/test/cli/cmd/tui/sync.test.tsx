@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test"
 import { Global } from "@opencode-ai/core/global"
 import { tmpdir } from "../../../fixture/fixture"
-import { controllableEventSource, directory, mount, json } from "./sync-fixture"
+import { controllableEventSource, directory, mount, json, worktree } from "./sync-fixture"
 
 describe("tui sync", () => {
   test("refresh scopes sessions by default and lists project sessions when disabled", async () => {
@@ -20,6 +20,22 @@ describe("tui sync", () => {
       kv.set("session_directory_filter_enabled", false)
       await sync.session.refresh()
 
+      expect(session.at(-1)?.searchParams.get("scope")).toBe("project")
+      expect(session.at(-1)?.searchParams.get("path")).toBeNull()
+    } finally {
+      app.renderer.destroy()
+      Global.Path.state = previous
+    }
+  })
+
+  test("refresh uses project scope at the project root while the directory filter is on", async () => {
+    const previous = Global.Path.state
+    await using tmp = await tmpdir()
+    Global.Path.state = tmp.path
+    await Bun.write(`${tmp.path}/kv.json`, "{}")
+    const { app, session } = await mount(undefined, undefined, worktree)
+
+    try {
       expect(session.at(-1)?.searchParams.get("scope")).toBe("project")
       expect(session.at(-1)?.searchParams.get("path")).toBeNull()
     } finally {

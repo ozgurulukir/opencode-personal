@@ -116,11 +116,14 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
     function sessionListQuery(): { scope?: "project"; path?: string } {
       if (!kv.get("session_directory_filter_enabled", true)) return { scope: "project" }
       if (!project.data.instance.path.worktree || !project.data.instance.path.directory) return { scope: "project" }
-      return {
-        path: path
-          .relative(path.resolve(project.data.instance.path.worktree), project.data.instance.path.directory)
-          .replaceAll("\\", "/"),
-      }
+      const relative = path
+        .relative(path.resolve(project.data.instance.path.worktree), project.data.instance.path.directory)
+        .replaceAll("\\", "/")
+      // At the project root the relative path is empty. An empty path adds no path
+      // predicate on the server, leaving only its directory equality filter, which
+      // misses sessions stored with a different directory. Project scope restores
+      // V1 listByProject semantics; subdirectories keep the path filter.
+      return relative ? { path: relative } : { scope: "project" }
     }
 
     function listSessions() {

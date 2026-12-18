@@ -57,7 +57,7 @@ export function controllableEventSource() {
 
 type FetchHandler = (url: URL) => Response | Promise<Response> | undefined
 
-export function createFetch(override?: FetchHandler) {
+export function createFetch(override?: FetchHandler, cwd = directory) {
   const session = [] as URL[]
   const fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
@@ -93,7 +93,7 @@ export function createFetch(override?: FetchHandler) {
       case "/experimental/console":
         return json({ consoleManagedProviders: [], switchableOrgCount: 0 })
       case "/path":
-        return json({ home: "", state: "", config: "", worktree, directory })
+        return json({ home: "", state: "", config: "", worktree, directory: cwd })
       case "/project/current":
         return json({ id: "proj_test" })
       case "/provider":
@@ -114,8 +114,8 @@ export function createFetch(override?: FetchHandler) {
 
 type Ctx = { kv: ReturnType<typeof useKV>; sync: ReturnType<typeof useSync> }
 
-export async function mount(override?: FetchHandler, events?: EventSource) {
-  const calls = createFetch(override)
+export async function mount(override?: FetchHandler, events?: EventSource, cwd = directory) {
+  const calls = createFetch(override, cwd)
   let sync!: ReturnType<typeof useSync>
   let kv!: ReturnType<typeof useKV>
   let done!: () => void
@@ -137,7 +137,7 @@ export async function mount(override?: FetchHandler, events?: EventSource) {
     <ArgsProvider>
       <ExitProvider>
         <KVProvider>
-          <SDKProvider url="http://test" directory={directory} fetch={calls.fetch} events={events ?? eventSource()}>
+          <SDKProvider url="http://test" directory={cwd} fetch={calls.fetch} events={events ?? eventSource()}>
             <ProjectProvider>
               <SyncProvider>
                 <Probe />
