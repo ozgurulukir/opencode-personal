@@ -486,12 +486,18 @@ describe("v2.session", () => {
 
       const items = yield* session.list({})
       const archived = items.find((item) => item.id === info.id)
-      expect(archived?.time.archived).toBeDefined()
+      expect(DateTime.toEpochMillis(archived!.time.archived!)).toBe(archivedAt)
 
       // The HTTP response encodes Info through the body schema; an archived
       // timestamp that fails here is what produced the 400 on GET /api/session.
       const encoded = Schema.encodeSync(SessionV2.Info)(archived!)
       expect(encoded.time.archived).toBe(archivedAt)
+      const decoded = Schema.decodeSync(SessionV2.Info)(encoded)
+      expect(DateTime.toEpochMillis(decoded.time.archived!)).toBe(archivedAt)
+
+      // Unset archived stays out of the wire format: the key is undefined and JSON drops it.
+      const fresh = yield* session.create({ agent: "build" })
+      expect(JSON.stringify(Schema.encodeSync(SessionV2.Info)(fresh))).not.toContain("archived")
     }),
   )
 
