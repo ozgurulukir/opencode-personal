@@ -12,6 +12,8 @@ import { SessionStatus } from "../../src/session/status"
 import { Bus } from "@/bus"
 import { SyncEvent } from "@/sync"
 import { SessionID, MessageID, PartID } from "../../src/session/schema"
+import { ProjectID } from "../../src/project/schema"
+import { ProjectTable } from "../../src/project/project.sql"
 import { Identifier } from "../../src/id/id"
 import { ModelID, ProviderID } from "../../src/provider/schema"
 import { MessageV2 } from "../../src/session/message-v2"
@@ -422,6 +424,36 @@ describe("v2.session", () => {
       for (const { info, messageID } of infos) {
         expect(listed.find((item) => item.id === info.id)?.revert?.messageID).toBe(messageID)
       }
+    }),
+  )
+
+  it.instance("list with projectID excludes sessions from other projects", () =>
+    Effect.gen(function* () {
+      const session = yield* SessionV2.Service
+      const own = yield* session.create({ agent: "build" })
+      const foreign = yield* session.create({ agent: "build" })
+      const otherProjectID = ProjectID.make("other-project")
+      Database.use((db) => {
+        db.insert(ProjectTable)
+          .values({
+            id: otherProjectID,
+            worktree: "/tmp/other-project",
+            time_created: Date.now(),
+            time_updated: Date.now(),
+            sandboxes: [],
+          })
+          .onConflictDoNothing()
+          .run()
+        db.update(SessionTable).set({ project_id: otherProjectID }).where(eq(SessionTable.id, foreign.id)).run()
+      })
+
+      const scoped = yield* session.list({ projectID: own.projectID, roots: true, scope: "project" })
+      expect(scoped.map((item) => item.id)).toContain(own.id)
+      expect(scoped.map((item) => item.id)).not.toContain(foreign.id)
+
+      // Without projectID the service stays global — the filter is opt-in at this layer.
+      const unscoped = yield* session.list({ roots: true, scope: "project" })
+      expect(unscoped.map((item) => item.id)).toContain(foreign.id)
     }),
   )
 
