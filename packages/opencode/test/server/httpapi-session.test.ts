@@ -799,6 +799,34 @@ describe("session HttpApi", () => {
   )
 
   it.live(
+    "scopes v2 session list to the current project",
+    withTmp({ git: true, config: { formatter: false, lsp: false } }, (projectA) =>
+      withTmp({ git: true, config: { formatter: false, lsp: false } }, (projectB) =>
+        Effect.gen(function* () {
+          const headersA = { "x-opencode-directory": projectA.path }
+          const headersB = { "x-opencode-directory": projectB.path }
+          const sessionA = yield* createSession(projectA.path, { title: "project a" })
+          const sessionB = yield* createSession(projectB.path, { title: "project b" })
+
+          const listedA = yield* requestJson<{ items: Array<{ id: string }> }>("/api/session?scope=project", {
+            headers: headersA,
+          })
+          const idsA = listedA.items.map((item) => item.id)
+          expect(idsA).toContain(sessionA.id)
+          expect(idsA).not.toContain(sessionB.id)
+
+          const listedB = yield* requestJson<{ items: Array<{ id: string }> }>("/api/session?scope=project", {
+            headers: headersB,
+          })
+          const idsB = listedB.items.map((item) => item.id)
+          expect(idsB).toContain(sessionB.id)
+          expect(idsB).not.toContain(sessionA.id)
+        }),
+      ),
+    ),
+  )
+
+  it.live(
     "bridges V1 session lifecycle events to the V2 event stream",
     withTmp({ git: true, config: { formatter: false, lsp: false } }, (tmp) =>
       Effect.gen(function* () {

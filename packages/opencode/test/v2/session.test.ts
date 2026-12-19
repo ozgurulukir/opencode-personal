@@ -444,10 +444,7 @@ describe("v2.session", () => {
           })
           .onConflictDoNothing()
           .run()
-        db.update(SessionTable)
-          .set({ project_id: otherProjectID })
-          .where(eq(SessionTable.id, foreign.id))
-          .run()
+        db.update(SessionTable).set({ project_id: otherProjectID }).where(eq(SessionTable.id, foreign.id)).run()
       })
 
       const scoped = yield* session.list({ projectID: own.projectID, roots: true, scope: "project" })
