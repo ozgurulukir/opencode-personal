@@ -76,5 +76,18 @@ describe("schema", () => {
       expect(encoded).toEqual({})
       expect("value" in encoded).toBe(false)
     })
+
+    test("rejects an explicit undefined on decode", () => {
+      const schema = Schema.Struct({ value: optionalOmitUndefined(Transform) })
+      expect(() => Schema.decodeSync(schema)({ value: undefined })).toThrow()
+    })
+
+    test("preserves the Zod override when the wrapped schema has a transform", () => {
+      const schema = Schema.Struct({ value: optionalOmitUndefined(Transform) })
+      const zodSchema = zod(schema)
+      expect(zodSchema.safeParse({ value: 7 }).success).toBe(true)
+      expect(zodSchema.safeParse({}).success).toBe(true)
+      expect(zodSchema.safeParse({ value: "invalid" }).success).toBe(false)
+    })
   })
 })
