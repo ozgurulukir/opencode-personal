@@ -147,9 +147,11 @@ export const sessionHandlers = HttpApiBuilder.group(InstanceHttpApi, "v2.session
                 start: ctx.query.start,
                 search: ctx.query.search,
               }
+          const instance = yield* InstanceState.context
           const sessions = yield* session.list({
             limit: ctx.query.limit ?? DefaultSessionsLimit,
             order,
+            projectID: instance.project.id,
             directory: filters.directory,
             path: filters.path,
             workspaceID: filters.workspaceID,
