@@ -104,6 +104,7 @@ export interface Interface {
     order?: "asc" | "desc"
     directory?: string
     path?: string
+    projectID?: ProjectID
     workspaceID?: WorkspaceID
     roots?: boolean
     scope?: "project"
@@ -497,7 +498,9 @@ export const layer = Layer.effect(
         if (direction === "previous" && order === "asc") order = "desc"
         if (direction === "previous" && order === "desc") order = "asc"
         const conditions: SQL[] = []
-        // scope "project" opts out of the directory filter (V1 listByProject parity)
+        // scope "project" opts out of the directory filter; the project filter
+        // is applied whenever the caller supplies it (V1 listByProject parity).
+        if (input.projectID) conditions.push(eq(SessionTable.project_id, input.projectID))
         if (input.directory && input.scope !== "project") conditions.push(eq(SessionTable.directory, input.directory))
         if (input.path)
           conditions.push(or(eq(SessionTable.path, input.path), like(SessionTable.path, `${input.path}/%`))!)
