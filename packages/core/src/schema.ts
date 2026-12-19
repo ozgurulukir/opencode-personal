@@ -14,9 +14,15 @@ export const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 /**
  * Optional public JSON field that can hold explicit `undefined` on the type
  * side but encodes it as an omitted key, matching legacy `JSON.stringify`.
+ *
+ * The source side is `schema`'s encoded projection so a wrapped transform runs
+ * exactly once per direction: `decodeTo` re-enters the source parser after the
+ * link transformation, so wrapping `schema` itself on both sides would apply
+ * its encode/decode twice (#887). Decoding accepts a missing key, not an
+ * explicit `undefined` value, since JSON payloads cannot carry one.
  */
 export const optionalOmitUndefined = <S extends Schema.Top>(schema: S) =>
-  Schema.optionalKey(schema).pipe(
+  Schema.optionalKey(Schema.toEncoded(schema)).pipe(
     Schema.decodeTo(Schema.optional(schema), {
       decode: SchemaGetter.passthrough({ strict: false }),
       encode: SchemaGetter.transformOptional(Option.filter((value) => value !== undefined)),

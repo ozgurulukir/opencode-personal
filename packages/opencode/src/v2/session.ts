@@ -61,9 +61,7 @@ export class Info extends Schema.Class<Info>("Session.Info")({
   time: Schema.Struct({
     created: V2Schema.DateTimeUtcFromMillis,
     updated: V2Schema.DateTimeUtcFromMillis,
-    // `optionalOmitUndefined` double-applies the millis<->DateTime transform on
-    // encode, so an archived row fails response encoding with a 400.
-    archived: Schema.optional(V2Schema.DateTimeUtcFromMillis),
+    archived: optionalOmitUndefined(V2Schema.DateTimeUtcFromMillis),
   }),
   title: Schema.String,
   version: Schema.String,
