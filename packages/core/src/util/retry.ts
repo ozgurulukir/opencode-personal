@@ -1,3 +1,5 @@
+import { Duration, Effect, Schedule } from "effect"
+
 export interface RetryOptions {
   attempts?: number
   delay?: number
@@ -57,16 +59,15 @@ function isTransientError(error: unknown, depth = 0): boolean {
 export async function retry<T>(fn: () => Promise<T>, options: RetryOptions = {}): Promise<T> {
   const { attempts = 3, delay = 500, factor = 2, maxDelay = 10000, retryIf = isTransientError } = options
 
-  let lastError: unknown
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    try {
-      return await fn()
-    } catch (error) {
-      lastError = error
-      if (attempt === attempts - 1 || !retryIf(error)) throw error
-      const wait = Math.min(delay * Math.pow(factor, attempt), maxDelay)
-      await new Promise((resolve) => setTimeout(resolve, wait))
-    }
-  }
-  throw lastError
+  const schedule = Schedule.exponential(delay, factor).pipe(
+    Schedule.modifyDelay(({ duration }) => Effect.succeed(Math.min(Duration.toMillis(duration), maxDelay))),
+  )
+
+  return Effect.runPromise(
+    Effect.retry(Effect.tryPromise({ try: fn, catch: (error) => error }), {
+      schedule,
+      times: Math.max(0, attempts - 1),
+      while: retryIf,
+    }),
+  )
 }
