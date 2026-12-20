@@ -140,7 +140,10 @@ function upsertMessages(
   sessionID: string,
 ) {
   if (!current) {
-    setMessages(sessionID, [...incoming].sort(byID).filter((message) => !removed.has(message.id)))
+    setMessages(
+      sessionID,
+      [...incoming].sort(byID).filter((message) => !removed.has(message.id)),
+    )
     return
   }
   setMessages(
@@ -192,6 +195,42 @@ function insertionIndex<T extends { id: string }>(list: T[], id: string): number
   return lo
 }
 
+/**
+ * Pick the messages to re-project for a touched window. Conversion rebuilds
+ * turn structure (assistant parentID from the latest preceding user and
+ * synthetic notes folded onto that user), so the slice must contain the
+ * touched rows' governing user message and the rest of their turn; a slice
+ * starting at an assistant would overwrite it with parentID "".
+ */
+function conversionWindow(messages: SessionMessage[], touched: Set<string>): SessionMessage[] {
+  const indexes = new Map<string, number>()
+  let start = Infinity
+  let end = -1
+
+  for (let i = 0; i < messages.length; i++) {
+    indexes.set(messages[i]!.id, i)
+  }
+  for (const id of touched) {
+    const index = indexes.get(id)
+    if (index === undefined) continue
+    if (index < start) start = index
+    if (index > end) end = index
+  }
+  if (end < 0) return []
+
+  for (let i = start; i >= 0; i--) {
+    if (messages[i]?.type === "user") {
+      start = i
+      break
+    }
+  }
+  for (let i = end + 1; i < messages.length; i++) {
+    if (messages[i]?.type === "user") break
+    end = i
+  }
+
+  return messages.slice(start, end + 1)
+}
 
 /**
  * Convert the touched window to V1 shapes and merge it into the store
@@ -211,28 +250,7 @@ export function reconcileShadowWindow(input: {
   const { sessionID, state, touched } = input
   if (!sessionID || touched.ids.size === 0) return []
 
-  // Window = touched messages plus their immediate predecessor (turn
-  // context: parentID for assistants, wrapper context for shell/compaction,
-  // latest-user target for synthetic comment notes).
-  const windowIDs = new Set<string>()
-  for (const id of touched.ids) {
-    windowIDs.add(id)
-  }
-  const ordered = [...state.messages]
-  const firstTouched = ordered.findIndex((message) => touched.ids.has(message.id))
-  if (firstTouched > 0) windowIDs.add(ordered[firstTouched - 1]!.id)
-  // A synthetic folds onto the latest user message, which may precede the
-  // touched index by more than one row.
-  const lastUser = [...ordered].reverse().find((message) => message.type === "user")
-  if (lastUser && touched.ids.has(ordered[ordered.length - 1]?.id ?? "")) windowIDs.add(lastUser.id)
-  for (const message of ordered) {
-    if (message.type === "synthetic" && touched.ids.has(message.id)) {
-      const target = [...ordered].reverse().find((entry) => entry.type === "user")
-      if (target) windowIDs.add(target.id)
-    }
-  }
-
-  const window = ordered.filter((message) => windowIDs.has(message.id))
+  const window = conversionWindow(state.messages, touched.ids)
   const converted = sessionMessagesToV1(window, sessionID)
 
   // The legacy shell wrapper assistant mirrors the old event handler, which

@@ -465,6 +465,63 @@ describe("applyDirectoryEvent", () => {
     expect(store.message[sessionID]?.map((x) => x.id)).toEqual(["evt_1", "evt_2", "evt_3"])
   })
 
+  test("a new prompt keeps the previous assistant attached to its user turn", () => {
+    const sessionID = "ses_1"
+    const [store, setStore] = createStore(baseState())
+    const apply = (event: { type: string; id?: string; properties: Record<string, unknown> }) =>
+      applyDirectoryEvent({ event, store, setStore, push() {}, directory: "/tmp", loadLsp() {} })
+
+    apply(promptedEvent("evt_1", sessionID, "hello"))
+    apply({
+      id: "evt_2",
+      type: "session.next.step.started",
+      properties: { sessionID, timestamp: 2, agent: "assistant", model: { id: "gpt", providerID: "openai" } },
+    })
+    apply({ type: "session.next.text.started", properties: { sessionID, timestamp: 2 } })
+    apply({ type: "session.next.text.delta", properties: { sessionID, delta: "hi" } })
+
+    apply(promptedEvent("evt_3", sessionID, "next"))
+
+    expect(store.message[sessionID]?.find((x) => x.id === "evt_2")).toMatchObject({
+      role: "assistant",
+      parentID: "evt_1",
+    })
+  })
+
+  test("multi-step turns keep synthetic notes on the user message parts", () => {
+    const sessionID = "ses_1"
+    const [store, setStore] = createStore(baseState())
+    const apply = (event: { type: string; id?: string; properties: Record<string, unknown> }) =>
+      applyDirectoryEvent({ event, store, setStore, push() {}, directory: "/tmp", loadLsp() {} })
+
+    apply(promptedEvent("evt_1", sessionID, "hello"))
+    apply({
+      id: "evt_2",
+      type: "session.next.synthetic",
+      properties: {
+        sessionID,
+        timestamp: 2,
+        text: "The user made the following comment regarding line 3 of src/a.ts: fix this",
+      },
+    })
+    apply({
+      id: "evt_3",
+      type: "session.next.step.started",
+      properties: { sessionID, timestamp: 3, agent: "assistant", model: { id: "gpt", providerID: "openai" } },
+    })
+    apply({
+      id: "evt_4",
+      type: "session.next.step.started",
+      properties: { sessionID, timestamp: 4, agent: "assistant", model: { id: "gpt", providerID: "openai" } },
+    })
+    apply({ type: "session.next.text.started", properties: { sessionID, timestamp: 4 } })
+    apply({ type: "session.next.text.delta", properties: { sessionID, delta: "final" } })
+
+    expect(store.message[sessionID]?.find((x) => x.id === "evt_3")).toMatchObject({ parentID: "evt_1" })
+    expect(store.message[sessionID]?.find((x) => x.id === "evt_4")).toMatchObject({ parentID: "evt_1" })
+    expect(store.part["evt_1"]?.some((part) => part.type === "text" && part.synthetic)).toBe(true)
+  })
+
   test("synthetic comment notes attach to the latest user message and others are skipped", () => {
     const sessionID = "ses_1"
     const [store, setStore] = createStore(baseState())
@@ -1433,10 +1490,31 @@ describe("applyDirectoryEvent", () => {
     // Solid store proxies (browser build) defeat the matcher; unwrap before comparing
     expect(JSON.parse(JSON.stringify(store.part["evt_2"]))).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ type: "reasoning", id: "evt_2:reasoning:rsn_a", text: "A" }),
-        expect.objectContaining({ type: "reasoning", id: "evt_2:reasoning:rsn_b", text: "B" }),
+        expect.objectContaining({ type: "reasoning", id: "evt_2:0000:reasoning:rsn_a", text: "A" }),
+        expect.objectContaining({ type: "reasoning", id: "evt_2:0001:reasoning:rsn_b", text: "B" }),
       ]),
     )
+  })
+
+  test("orders reasoning parts with text by content position", () => {
+    const sessionID = "ses_1"
+    const [store, setStore] = createStore(baseState())
+    const apply = (event: { type: string; id?: string; properties: Record<string, unknown> }) =>
+      applyDirectoryEvent({ event, store, setStore, push() {}, directory: "/tmp", loadLsp() {} })
+
+    apply(promptedEvent("evt_1", sessionID, "hello"))
+    apply({
+      id: "evt_2",
+      type: "session.next.step.started",
+      properties: { sessionID, timestamp: 2, agent: "assistant", model: { id: "gpt", providerID: "openai" } },
+    })
+    apply({ type: "session.next.reasoning.started", properties: { sessionID, reasoningID: "rsn_1" } })
+    apply({ type: "session.next.reasoning.delta", properties: { sessionID, reasoningID: "rsn_1", delta: "think" } })
+    apply({ type: "session.next.text.started", properties: { sessionID, timestamp: 3 } })
+    apply({ type: "session.next.text.delta", properties: { sessionID, delta: "answer" } })
+
+    expect(store.part["evt_2"]?.map((part) => part.type)).toEqual(["reasoning", "text"])
+    expect(store.part["evt_2"]?.map((part) => part.id)).toEqual(["evt_2:0000:reasoning:rsn_1", "evt_2:0001:text"])
   })
 
   test("compaction started builds a user wrapper with a compaction part", () => {

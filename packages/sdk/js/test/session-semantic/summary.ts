@@ -22,11 +22,12 @@
  *     error message (server `error.message` / client `error.data.message`).
  *   - parts: `{type, id?, text?, synthetic?, name?, state?, input?, raw?,
  *     output?, error?}` — text/reasoning ids are positional on the client
- *     (`${messageID}:NNNN:type`) and absent/derived on the server, so text
- *     parts carry no id; reasoning keeps its semantic `reasoningID`; tool
- *     parts are keyed by `callID` (`id` in the summary) with `name` from
- *     server `name` / client `tool`, `state.status`, parsed `input` (pending
- *     keeps the raw streamed string), joined text `output`, and `error`.
+ *     (`${messageID}:NNNN:type`; reasoning appends `:reasoningID`) and
+ *     absent/derived on the server, so text parts carry no id; reasoning
+ *     keeps its semantic `reasoningID`; tool parts are keyed by `callID`
+ *     (`id` in the summary) with `name` from server `name` / client `tool`,
+ *     `state.status`, parsed `input` (pending keeps the raw streamed string),
+ *     joined text `output`, and `error`.
  *   - shell (`!`): server shell row and client wrapper pair both summarize
  *     to `{kind:"shell", callID, command, output, completed, parts:[bash tool]}`.
  *     Tool-side shell events produce no shell summary on either side.
@@ -45,8 +46,9 @@
  *     them from the expectation — documented delta, not drift.
  *   - message/part order is stream order on both sides: the client store is
  *     id-sorted, so its summarizer restores insertion order by created time
- *     and by the zero-padded part index (reasoning parts occupy index gaps —
- *     see `orderedParts` in the client suite).
+ *     and by the zero-padded part index (reasoning included; unindexed
+ *     synthetic notes sort after the indexed parts — see `orderedParts` in
+ *     the client suite).
  *
  * This module is test-only: it lives under `packages/sdk/js/test/` so both
  * packages can import it through the workspace SDK package (the same home

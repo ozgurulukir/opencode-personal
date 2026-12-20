@@ -65,49 +65,30 @@ function toolSummary(part: Extract<Part, { type: "tool" }>): PartSummary {
     return { type: "tool", id: part.callID, name: part.tool, state: "running", input: state.input }
   }
   if (state.status === "completed") {
-    return { type: "tool", id: part.callID, name: part.tool, state: "completed", input: state.input, output: state.output }
+    return {
+      type: "tool",
+      id: part.callID,
+      name: part.tool,
+      state: "completed",
+      input: state.input,
+      output: state.output,
+    }
   }
   return { type: "tool", id: part.callID, name: part.tool, state: "error", input: state.input, error: state.error }
 }
 
 /**
- * Client parts are stored sorted by part id. Text/tool/etc. ids embed a
- * zero-padded insertion index (`${messageID}:NNNN:type`) assigned from
- * `parts.length` at creation, so indices are sequential over ALL parts —
- * reasoning parts (`${messageID}:reasoning:${reasoningID}`, no index)
- * occupy the gaps in the indexed sequence. Assign reasoning parts to gap
- * positions in `reasoningOrder` (reasoningID → `reasoning.started` event
- * index, built by the runner) and sort everything by effective index,
- * recovering stream order like the server's content array.
+ * Client parts carry a zero-padded content index in every part id
+ * (`${messageID}:NNNN:type`, reasoning appends `:reasoningID`), so store id
+ * order is content order. Parts without an index (folded synthetic comment
+ * notes) belong after the user's own parts, matching content order.
  */
-function orderedParts(parts: Part[], reasoningOrder: Map<string, number>): Part[] {
-  const indexed = (part: Part) => {
-    const match = part.id.match(/:(\d{4}):(text|file|agent|tool|synthetic|compaction|subtask)$/)
-    return match ? Number(match[1]) : undefined
+function orderedParts(parts: Part[]): Part[] {
+  const order = (part: Part) => {
+    const match = part.id.match(/:(\d{4}):(?:text|file|agent|tool|synthetic|compaction|subtask|reasoning)(?::.*)?$/)
+    return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER
   }
-  const reasoningID = (part: Part) =>
-    part.type === "reasoning" ? part.id.slice(part.id.indexOf(":reasoning:") + ":reasoning:".length) : undefined
-
-  const taken = new Set(parts.map(indexed).filter((value): value is number => value !== undefined))
-  const max = taken.size ? Math.max(...taken) : -1
-  const gaps: number[] = []
-  for (let i = 0; i <= max; i++) if (!taken.has(i)) gaps.push(i)
-
-  const reasoningParts = parts
-    .filter((part) => reasoningID(part) !== undefined)
-    .sort((a, b) => (reasoningOrder.get(reasoningID(a)!) ?? 0) - (reasoningOrder.get(reasoningID(b)!) ?? 0))
-
-  const effective = new Map<Part, number>()
-  for (const part of parts) {
-    const index = indexed(part)
-    if (index !== undefined) effective.set(part, index)
-  }
-  reasoningParts.forEach((part, i) => {
-    // Gap slot if one exists, else append after the highest taken index.
-    effective.set(part, gaps[i] ?? max + 1 + i)
-  })
-
-  return [...parts].sort((a, b) => (effective.get(a) ?? 0) - (effective.get(b) ?? 0))
+  return [...parts].sort((a, b) => order(a) - order(b))
 }
 
 function partSummary(part: Part): PartSummary {
@@ -115,9 +96,13 @@ function partSummary(part: Part): PartSummary {
     return { type: "text", ...(part.synthetic ? { synthetic: true } : {}), text: part.text }
   }
   if (part.type === "reasoning") {
-    // Client reasoning ids are `${messageID}:reasoning:${reasoningID}`; the
-    // semantic id is the reasoningID suffix (server stores it bare).
-    return { type: "reasoning", id: part.id.slice(part.id.indexOf(":reasoning:") + ":reasoning:".length), text: part.text }
+    // Client reasoning ids are `${messageID}:NNNN:reasoning:${reasoningID}`;
+    // the semantic id is the reasoningID suffix (server stores it bare).
+    return {
+      type: "reasoning",
+      id: part.id.slice(part.id.indexOf(":reasoning:") + ":reasoning:".length),
+      text: part.text,
+    }
   }
   if (part.type === "tool") return toolSummary(part)
   if (part.type === "compaction") return { type: "compaction" }
@@ -151,22 +136,24 @@ function assistantErrorMessage(message: AssistantMessage): string | undefined {
 function insertionOrder(messages: Message[]): Message[] {
   return messages
     .map((message, index) => ({ message, index }))
-    .sort((a, b) => (a.message.time.created - b.message.time.created) || (a.index - b.index))
+    .sort((a, b) => a.message.time.created - b.message.time.created || a.index - b.index)
     .map((entry) => entry.message)
 }
 
-function summarizeClient(store: State, reasoningOrder: Map<string, number>): MessageSummary[] {
+function summarizeClient(store: State): MessageSummary[] {
   const messages = insertionOrder((store.message[SESSION] ?? []) as Message[])
   const out: MessageSummary[] = []
   for (let i = 0; i < messages.length; i++) {
     const message = messages[i]
-    const parts = orderedParts((store.part[message.id] ?? []) as Part[], reasoningOrder).map(partSummary)
+    const parts = orderedParts((store.part[message.id] ?? []) as Part[]).map(partSummary)
 
     // Shell wrapper: synthetic user text followed by `${id}:assistant`.
     if (message.role === "user" && parts.some((p) => p.text === SHELL_SYNTHETIC_TEXT)) {
       const assistantID = `${message.id}:assistant`
       const assistant = messages.find((m) => m.id === assistantID) as AssistantMessage | undefined
-      const tool = ((store.part[assistantID] ?? []) as Part[]).find((p): p is Extract<Part, { type: "tool" }> => p.type === "tool")
+      const tool = ((store.part[assistantID] ?? []) as Part[]).find(
+        (p): p is Extract<Part, { type: "tool" }> => p.type === "tool",
+      )
       out.push({
         kind: "shell",
         id: message.id,
@@ -193,7 +180,7 @@ function summarizeClient(store: State, reasoningOrder: Map<string, number>): Mes
     // Folded shell assistant (consumed by the wrapper branch above).
     if (message.id.endsWith(":assistant")) {
       const wrapper = messages.find((m) => m.id === message.id.slice(0, -":assistant".length))
-      const wrapperParts = orderedParts((store.part[wrapper?.id ?? ""] ?? []) as Part[], reasoningOrder).map(partSummary)
+      const wrapperParts = orderedParts((store.part[wrapper?.id ?? ""] ?? []) as Part[]).map(partSummary)
       if (wrapper && wrapperParts.some((p) => p.text === SHELL_SYNTHETIC_TEXT)) continue
     }
     // Compaction wrapper: user message carrying a compaction part.
@@ -258,13 +245,7 @@ describe("shared semantic fixtures (client reducer)", () => {
           loadLsp() {},
         })
       }
-      const reasoningOrder = new Map<string, number>()
-      scenario.events.forEach((event, index) => {
-        if (event.type === "session.next.reasoning.started") {
-          reasoningOrder.set(String(event.data.reasoningID), index)
-        }
-      })
-      expect(summarizeClient(store, reasoningOrder)).toEqual(clientExpectation(scenario))
+      expect(summarizeClient(store)).toEqual(clientExpectation(scenario))
     })
   }
 })

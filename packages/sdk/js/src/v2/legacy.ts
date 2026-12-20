@@ -358,7 +358,9 @@ function historyAssistantParts(
     }
     if (item.type === "reasoning") {
       return legacyReasoningPart({
-        id: `${message.id}:reasoning:${item.id}`,
+        // Keep the positional prefix so id-sort equals content order; append
+        // the semantic reasoning id for stable identity across deltas.
+        id: `${partID(message.id, index, "reasoning")}:${item.id}`,
         sessionID,
         messageID: message.id,
         text: item.text,

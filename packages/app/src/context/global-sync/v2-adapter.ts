@@ -204,9 +204,7 @@ export function reasoningPart(input: {
   end?: number
 }): ReasoningPart {
   return legacyReasoningPart({
-    id: input.reasoningID
-      ? `${input.messageID}:reasoning:${input.reasoningID}`
-      : partID.reasoning(input.messageID, input.index),
+    id: `${partID.reasoning(input.messageID, input.index)}${input.reasoningID ? `:${input.reasoningID}` : ""}`,
     sessionID: input.sessionID,
     messageID: input.messageID,
     text: input.text,
@@ -293,6 +291,7 @@ export function sessionMessagesToV1(
       if (type === "agent") return partID.agent(messageID, index)
       if (type === "subtask") return partID.subtask(messageID, index)
       if (type === "tool") return partID.tool(messageID, index)
+      if (type === "reasoning") return partID.reasoning(messageID, index)
       if (type === "compaction") return partID.compaction(messageID)
       return `${messageID}:${sequence(index)}:${type}`
     },

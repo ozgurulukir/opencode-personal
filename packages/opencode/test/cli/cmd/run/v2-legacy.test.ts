@@ -229,7 +229,7 @@ describe("sessionMessagesToLegacy", () => {
     })
     expect(result[1]?.parts[0]).toMatchObject({
       type: "reasoning",
-      id: "assistant_1:reasoning:rsn_1",
+      id: "assistant_1:0:reasoning:rsn_1",
       time: { start: 110, end: 130 },
     })
     expect(result[1]?.parts[1]).toMatchObject({

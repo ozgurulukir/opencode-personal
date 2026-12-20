@@ -129,7 +129,11 @@ describe("sessionMessagesToV1", () => {
       sessionID,
     )
 
-    expect(part["evt_2"]?.[0]).toMatchObject({ type: "reasoning", id: "evt_2:reasoning:rsn_1", text: "" })
+    expect(part["evt_2"]?.[0]).toMatchObject({
+      type: "reasoning",
+      id: "evt_2:0000:reasoning:rsn_1",
+      text: "",
+    })
   })
 
   test("preserves subtask, reasoning identity/time, attachments and abort errors", () => {
@@ -182,7 +186,7 @@ describe("sessionMessagesToV1", () => {
     })
     expect(part["evt_2"]?.[0]).toMatchObject({
       type: "reasoning",
-      id: "evt_2:reasoning:rsn_1",
+      id: "evt_2:0000:reasoning:rsn_1",
       time: { start: 2, end: 3 },
     })
     expect(part["evt_2"]?.[1]).toMatchObject({
