@@ -1,5 +1,8 @@
 # Bun shell migration plan
 
+> Historical audit: the `github` CLI command and action were later removed; the
+> baseline counts and hotspot entries below retain their original values.
+
 Practical phased replacement of Bun `$` calls.
 
 ## Goal

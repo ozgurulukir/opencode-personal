@@ -366,16 +366,12 @@ events unconditionally, and `session/projectors-next.ts` populates
 `SessionMessageTable` from those events.
 
 The existing `SessionPrompt.Service` is a compatibility facade over the same
-engine for legacy callers (`github.ts`, `control-plane/workspace.ts`, and the V1
-prediction route). This is compatibility support, not a second V2 engine.
+engine for legacy callers (`control-plane/workspace.ts` and the V1 prediction
+route). This is compatibility support, not a second V2 engine.
 
-The in-workspace GitHub command uses that facade to start the prompt but listens
-to `SessionEvent.*.Sync` for tool and text output. `share/share-next.ts` also
-listens to V2 lifecycle events; its compatibility read is intentional because
-the external share API still receives V1-shaped message/part payloads. The
-`github/` action (workspace member, vendored SDK) remains on the
-legacy-compatible `client.session.*` HTTP group until the deferred deletion
-pass.
+`share/share-next.ts` listens to V2 lifecycle events; its compatibility read is
+intentional because the external share API still receives V1-shaped
+message/part payloads.
 
 **Implementation** (`src/v2/session.ts`):
 

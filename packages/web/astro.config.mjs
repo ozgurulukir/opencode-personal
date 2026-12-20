@@ -100,7 +100,7 @@ export default defineConfig({
             en: "Usage",
             "tr-TR": "Kullanım",
           },
-          items: ["tui", "cli", "web", "ide", "github", "gitlab", "share"],
+          items: ["tui", "cli", "web", "ide", "gitlab", "share"],
         },
 
         {
