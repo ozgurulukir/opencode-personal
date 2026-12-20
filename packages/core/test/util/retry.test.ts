@@ -117,4 +117,59 @@ describe("retry", () => {
     expect(result).toBe("recovered-cause")
     expect(attempts).toBe(2)
   })
+
+  test("applies exponential backoff capped at maxDelay", async () => {
+    const start = performance.now()
+    let attempts = 0
+    let caught: unknown
+    try {
+      await retry(
+        async () => {
+          attempts++
+          throw new Error("load failed")
+        },
+        { attempts: 4, delay: 2, factor: 10, maxDelay: 5 },
+      )
+    } catch (error) {
+      caught = error
+    }
+    const elapsed = performance.now() - start
+    expect(caught instanceof Error ? caught.message : caught).toBe("load failed")
+    expect(attempts).toBe(4)
+    // Uncapped delays would be 2, 20, 200ms; the cap holds each at <= 5ms (~12ms total).
+    // The lower bound proves backoff ran; the generous upper bound proves the cap held.
+    expect(elapsed).toBeGreaterThanOrEqual(10)
+    expect(elapsed).toBeLessThan(150)
+  })
+
+  test("throws the original non-transient error object on first failure", async () => {
+    const error = new Error("validation failed")
+    let caught: unknown
+    try {
+      await retry(async () => {
+        throw error
+      })
+    } catch (caughtError) {
+      caught = caughtError
+    }
+    expect(caught).toBe(error)
+  })
+
+  test("makes exactly one call when attempts is one", async () => {
+    let attempts = 0
+    let caught: unknown
+    try {
+      await retry(
+        async () => {
+          attempts++
+          throw new Error("load failed")
+        },
+        { attempts: 1, delay: 0 },
+      )
+    } catch (error) {
+      caught = error
+    }
+    expect(caught instanceof Error ? caught.message : caught).toBe("load failed")
+    expect(attempts).toBe(1)
+  })
 })
