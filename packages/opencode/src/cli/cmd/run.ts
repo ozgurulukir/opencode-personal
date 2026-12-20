@@ -697,6 +697,7 @@ export const RunCommand = effectCmd({
           return await runInteractiveLocalMode({
             directory: directory ?? root,
             fetch: fetchFn,
+            headers: ServerAuth.headers(),
             resolveAgent: localAgent,
             session,
             share,
@@ -728,6 +729,7 @@ export const RunCommand = effectCmd({
         baseUrl: "http://opencode.internal",
         fetch: fetchFn,
         directory,
+        headers: ServerAuth.headers(),
       })
       await execute(sdk)
     })
