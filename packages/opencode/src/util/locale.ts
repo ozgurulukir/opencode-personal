@@ -1,30 +1,21 @@
+import { DateTime } from "luxon"
+
 export function titlecase(str: string) {
   return str.replace(/\b\w/g, (c) => c.toUpperCase())
 }
 
 export function time(input: number): string {
-  const date = new Date(input)
-  return date.toLocaleTimeString(undefined, { timeStyle: "short" })
+  return DateTime.fromMillis(input).toLocaleString(DateTime.TIME_SIMPLE)
 }
 
 export function datetime(input: number): string {
-  const date = new Date(input)
-  const localTime = time(input)
-  const localDate = date.toLocaleDateString()
-  return `${localTime} · ${localDate}`
+  return `${time(input)} · ${DateTime.fromMillis(input).toLocaleString(DateTime.DATE_SHORT)}`
 }
 
 export function todayTimeOrDateTime(input: number): string {
-  const date = new Date(input)
-  const now = new Date()
-  const isToday =
-    date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate()
-
-  if (isToday) {
-    return time(input)
-  } else {
-    return datetime(input)
-  }
+  const date = DateTime.fromMillis(input)
+  if (date.hasSame(DateTime.now(), "day")) return time(input)
+  return datetime(input)
 }
 
 export function number(num: number): string {
