@@ -7,7 +7,7 @@ import { RootHttpApi } from "../api"
 import { LogInput } from "../groups/control"
 
 const escapeNewlines = (text: string) =>
-  text.replace(/\r\n|[\r\n\x00-\x1f\x7f]/g, (ch) =>
+  text.replace(/\r\n|[\r\n\x00-\x1f\x7f-\x9f\u2028\u2029]/g, (ch) =>
     ch === "\n" || ch === "\r" || ch === "\r\n" ? "\\n" : `\\x${ch.charCodeAt(0).toString(16).padStart(2, "0")}`,
   )
 
