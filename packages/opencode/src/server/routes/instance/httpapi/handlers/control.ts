@@ -6,7 +6,10 @@ import { HttpApiBuilder, HttpApiError } from "effect/http-api"
 import { RootHttpApi } from "../api"
 import { LogInput } from "../groups/control"
 
-const escapeNewlines = (text: string) => text.replace(/\r\n?|\n/g, "\\n")
+const escapeNewlines = (text: string) =>
+  text.replace(/\r\n|[\r\n\x00-\x1f\x7f]/g, (ch) =>
+    ch === "\n" || ch === "\r" || ch === "\r\n" ? "\\n" : `\\x${ch.charCodeAt(0).toString(16).padStart(2, "0")}`,
+  )
 
 export const controlHandlers = HttpApiBuilder.group(RootHttpApi, "control", (handlers) =>
   Effect.gen(function* () {
