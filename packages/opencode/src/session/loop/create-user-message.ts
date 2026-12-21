@@ -265,7 +265,7 @@ export const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(fu
                 }
               }
               offset = Math.max(start, 1)
-              if (end != null) limit = end - (offset - 1)
+              if (end != null && end >= offset) limit = end - (offset - 1)
             }
             const args = { filePath: filepath, offset, limit }
             const pieces: Draft<MessageV2.Part>[] = [
