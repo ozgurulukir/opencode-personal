@@ -57,11 +57,12 @@ function replay(
   directory: string,
   headers: Record<string, string>,
   event: { id: string; aggregateID: string; seq: number; type: string; data: Record<string, unknown> },
+  ownerID?: string,
 ) {
   return app().request(SyncPaths.replay, {
     method: "POST",
     headers,
-    body: JSON.stringify({ directory, events: [event] }),
+    body: JSON.stringify({ directory, events: [event], ...(ownerID ? { ownerID } : {}) }),
   })
 }
 
@@ -286,6 +287,35 @@ describe("sync HttpApi", () => {
     const body = (await response.json()) as { name?: string; data?: { message?: string } }
     expect(body.name).toBe("BadRequest")
     expect(body.data?.message).toContain("Unknown event type")
+  })
+
+  test("replay ownerID gates claimed aggregates", async () => {
+    Flag.OPENCODE_EXPERIMENTAL_WORKSPACES = true
+    await using tmp = await tmpdir({ git: true, config: { formatter: false, lsp: false } })
+    const headers = { "x-opencode-directory": tmp.path, "content-type": "application/json" }
+    const session = await WithInstance.provide({
+      directory: tmp.path,
+      fn: async () => runSession(Session.Service.use((svc) => svc.create({ title: "claimed" }))),
+    })
+    SyncEvent.claim(session.id, "owner-1")
+    const seq = nextSeq(session.id)
+    const event = (text: string) => ({
+      id: EventID.ascending(),
+      aggregateID: session.id,
+      seq,
+      type: "session.next.synthetic.1",
+      data: { sessionID: session.id, timestamp: "2024-01-02T03:04:05.000Z", text },
+    })
+
+    const dropped = await replay(tmp.path, headers, event("dropped"))
+    expect(dropped.status).toBe(200)
+    expect(nextSeq(session.id)).toBe(seq)
+    expect(sessionMessages(session.id).filter((item) => item.type === "synthetic")).toHaveLength(0)
+
+    const applied = await replay(tmp.path, headers, event("applied"), "owner-1")
+    expect(applied.status).toBe(200)
+    expect(nextSeq(session.id)).toBe(seq + 1)
+    expect(sessionMessages(session.id).filter((item) => item.type === "synthetic")).toHaveLength(1)
   })
 
   test("returns declared 400 for steal without workspace context", async () => {

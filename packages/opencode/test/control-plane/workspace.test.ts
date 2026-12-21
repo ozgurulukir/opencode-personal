@@ -1066,6 +1066,7 @@ describe("workspace CRUD", () => {
             expect(calls[2].json).toEqual({ patch: "remote patch" })
             expect(calls[3].json).toMatchObject({
               directory: "remote-target-dir",
+              ownerID: previous.id,
               events: [
                 {
                   aggregateID: session.id,
