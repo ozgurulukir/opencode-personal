@@ -53,7 +53,7 @@ export const controlHandlers = HttpApiBuilder.group(RootHttpApi, "control", (han
       const extra = ctx.payload.extra
         ? Object.fromEntries(
             Object.entries(ctx.payload.extra).map(([key, value]) => [
-              key,
+              escapeNewlines(key),
               typeof value === "string" ? escapeNewlines(value) : value,
             ]),
           )

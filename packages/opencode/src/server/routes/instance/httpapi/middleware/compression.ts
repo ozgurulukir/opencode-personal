@@ -19,12 +19,39 @@ const THRESHOLD_BYTES = 1024
 
 type Encoding = "gzip" | "deflate"
 
+const SUPPORTED_ENCODINGS: Encoding[] = ["gzip", "deflate"]
+
+// Parse Accept-Encoding per RFC 9110: entries carry optional q-values
+// (default 1), q=0 means "not acceptable", and `*` covers encodings not
+// listed explicitly. Highest q wins; header order breaks ties.
 function pickEncoding(acceptEncoding: string | undefined): Encoding | undefined {
   if (!acceptEncoding) return undefined
-  const lower = acceptEncoding.toLowerCase()
-  if (lower.includes("gzip")) return "gzip"
-  if (lower.includes("deflate")) return "deflate"
-  return undefined
+  const entries = acceptEncoding
+    .split(",")
+    .map((part, index) => {
+      const [rawName, ...params] = part.split(";")
+      const qParam = params.map((param) => param.trim()).find((param) => param.toLowerCase().startsWith("q="))
+      const parsed = qParam ? Number.parseFloat(qParam.slice(2)) : 1
+      return { name: rawName.trim().toLowerCase(), q: Number.isNaN(parsed) ? 0 : parsed, index }
+    })
+    .filter((entry) => entry.name !== "")
+  const wildcard = entries.find((entry) => entry.name === "*")
+  const candidates = SUPPORTED_ENCODINGS.flatMap((name) => {
+    const explicit = entries.find((entry) => entry.name === name)
+    const entry = explicit ?? wildcard
+    if (!entry || entry.q <= 0) return []
+    return [{ name, q: entry.q, index: entry.index }]
+  })
+  candidates.sort((a, b) => b.q - a.q || a.index - b.index)
+  return candidates[0]?.name
+}
+
+function withVaryAcceptEncoding(response: HttpServerResponse.HttpServerResponse) {
+  const vary = response.headers["vary"]
+  if (!vary) return HttpServerResponse.setHeader(response, "vary", "Accept-Encoding")
+  const tokens = vary.split(",").map((token) => token.trim().toLowerCase())
+  if (tokens.includes("accept-encoding") || tokens.includes("*")) return response
+  return HttpServerResponse.setHeader(response, "vary", `${vary}, Accept-Encoding`)
 }
 
 function pathOf(url: string): string {
@@ -61,10 +88,12 @@ export const compressionLayer = HttpRouter.middleware<{ handles: unknown }>()((e
     const compressed = yield* Effect.promise(() =>
       encoding === "gzip" ? gzipAsync(body.body) : deflateAsync(body.body),
     )
-    return HttpServerResponse.setHeader(
-      HttpServerResponse.setBody(response, HttpBody.uint8Array(compressed, contentType)),
-      "content-encoding",
-      encoding,
+    return withVaryAcceptEncoding(
+      HttpServerResponse.setHeader(
+        HttpServerResponse.setBody(response, HttpBody.uint8Array(compressed, contentType)),
+        "content-encoding",
+        encoding,
+      ),
     )
   }),
 ).layer

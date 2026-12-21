@@ -5,6 +5,7 @@ import { Cause, Effect, Exit, FileSystem, Layer } from "effect"
 import { NodeFileSystem } from "@effect/platform-node"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { Global } from "@opencode-ai/core/global"
+import * as Log from "@opencode-ai/core/util/log"
 import { AuthV2, ServiceID, ApiKeyCredential, type AccountID } from "../../src/v2/auth"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { provideTmpdirInstance } from "../fixture/fixture"
@@ -302,6 +303,20 @@ describe("AuthV2", () => {
         }),
       ),
     )
+  })
+
+  test("malformed OPENCODE_AUTH_CONTENT does not leak its content into logs", async () => {
+    await Log.init({ print: false, dev: true })
+    const secret = "ghp_secretToken12345"
+    await withEnv(secret, () => withService((auth) => auth.all()))
+    let content = ""
+    for (let attempt = 0; attempt < 50; attempt++) {
+      content = await fs.readFile(Log.file(), "utf8").catch(() => "")
+      if (content.includes("failed to parse OPENCODE_AUTH_CONTENT")) break
+      await Bun.sleep(100)
+    }
+    expect(content).toContain("failed to parse OPENCODE_AUTH_CONTENT")
+    expect(content).not.toContain(secret)
   })
 
   test("an invalid OPENCODE_AUTH_CONTENT falls back to the disk store", async () => {
