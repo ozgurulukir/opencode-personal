@@ -235,7 +235,9 @@ export const layer: Layer.Layer<
         }
 
         const dirs = yield* config.directories()
-        const matches = dirs.flatMap((dir) =>
+        // directories() is low-to-high precedence, but pushCustom is
+        // first-wins — scan highest precedence first so it keeps the win.
+        const matches = dirs.toReversed().flatMap((dir) =>
           Glob.scanSync("{tool,tools}/*.{js,ts}", { cwd: dir, absolute: true, dot: true, symlink: true }),
         )
         if (matches.length) yield* config.waitForDependencies()

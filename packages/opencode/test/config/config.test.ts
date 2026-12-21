@@ -524,6 +524,96 @@ test("keeps env templates verbatim in untrusted account config (remote configs c
   }
 })
 
+test("console state reports the active organization name", async () => {
+  const account = {
+    id: AccountID.make("account-1"),
+    email: "user@example.com",
+    url: "https://control.example.com",
+    active_org_id: OrgID.make("org-1"),
+  }
+  const makeLayer = (
+    activeOrg: Account.Interface["activeOrg"],
+    remote: {
+      token?: Account.Interface["token"]
+      config?: Account.Interface["config"]
+    } = {},
+  ) =>
+    Config.layer.pipe(
+      Layer.provide(testFlock),
+      Layer.provide(AppFileSystem.defaultLayer),
+      Layer.provide(Env.defaultLayer),
+      Layer.provide(emptyAuth),
+      Layer.provide(
+        Layer.mock(Account.Service)({
+          active: () => Effect.succeed(Option.some(account)),
+          activeOrg,
+          config: remote.config ?? (() => Effect.succeed(Option.none())),
+          token: remote.token ?? (() => Effect.succeed(Option.none())),
+        }),
+      ),
+      Layer.provideMerge(infra),
+      Layer.provide(noopNpm),
+    )
+
+  const orgLayer = makeLayer(() =>
+    Effect.succeed(Option.some({ account, org: { id: OrgID.make("org-1"), name: "Example Org" } })),
+  )
+  const state = await provideTmpdirInstance(() =>
+    Config.Service.use((svc) => svc.getConsoleState()),
+  ).pipe(Effect.scoped, Effect.provide(orgLayer), Effect.runPromise)
+  expect(state.activeOrgName).toBe("Example Org")
+
+  // A failing org lookup must not abort config loading or leak into state:
+  // the concurrently fetched token and remote config must still be applied.
+  // (If the inner catch were removed, the outer catch would swallow the
+  // whole Effect.all and neither observable below would be set.)
+  const originalControlToken = process.env["OPENCODE_CONSOLE_TOKEN"]
+  const remote: { token: Account.Interface["token"]; config: Account.Interface["config"] } = {
+    token: () => Effect.succeed(Option.some(AccessToken.make("st_fallback_token"))),
+    config: () =>
+      Effect.succeed(
+        Option.some({
+          provider: { opencode: { options: { apiKey: "{env:OPENCODE_CONSOLE_TOKEN}" } } },
+        }),
+      ),
+  }
+  const loadWith = async (layer: ReturnType<typeof makeLayer>) =>
+    provideTmpdirInstance(() =>
+      Effect.gen(function* () {
+        const svc = yield* Config.Service
+        const config = yield* svc.get()
+        const consoleState = yield* svc.getConsoleState()
+        return { config, consoleState }
+      }),
+    ).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise)
+
+  try {
+    const failingLayer = makeLayer(
+      () => Effect.fail(new Account.AccountServiceError({ message: "org lookup failed" })),
+      remote,
+    )
+    const fallback = await loadWith(failingLayer)
+    expect(fallback.consoleState.activeOrgName).toBeUndefined()
+    expect(fallback.config.provider?.["opencode"]?.options?.apiKey).toBe("{env:OPENCODE_CONSOLE_TOKEN}")
+    expect(process.env["OPENCODE_CONSOLE_TOKEN"]).toBe("st_fallback_token")
+
+    // Same isolation must hold when the lookup dies (defect) rather than
+    // failing with a typed error.
+    delete process.env["OPENCODE_CONSOLE_TOKEN"]
+    const dyingLayer = makeLayer(() => Effect.die(new Error("org lookup died")), remote)
+    const defectFallback = await loadWith(dyingLayer)
+    expect(defectFallback.consoleState.activeOrgName).toBeUndefined()
+    expect(defectFallback.config.provider?.["opencode"]?.options?.apiKey).toBe("{env:OPENCODE_CONSOLE_TOKEN}")
+    expect(process.env["OPENCODE_CONSOLE_TOKEN"]).toBe("st_fallback_token")
+  } finally {
+    if (originalControlToken !== undefined) {
+      process.env["OPENCODE_CONSOLE_TOKEN"] = originalControlToken
+    } else {
+      delete process.env["OPENCODE_CONSOLE_TOKEN"]
+    }
+  }
+})
+
 test("handles file inclusion substitution", async () => {
   await using tmp = await tmpdir({
     init: async (dir) => {
@@ -767,6 +857,41 @@ Test agent prompt`,
       )
     },
   })
+})
+
+test("project .opencode agent and command override home-level definitions", async () => {
+  const writeDefs = async (dir: string, model: string, description: string) => {
+    const agentDir = path.join(dir, ".opencode", "agent")
+    const commandDir = path.join(dir, ".opencode", "command")
+    await fs.mkdir(agentDir, { recursive: true })
+    await fs.mkdir(commandDir, { recursive: true })
+    await Filesystem.write(
+      path.join(agentDir, "precedence-check.md"),
+      `---\nmodel: ${model}\n---\nPrompt from ${model}`,
+    )
+    await Filesystem.write(
+      path.join(commandDir, "precedence-check.md"),
+      `---\ndescription: ${description}\n---\nTemplate from ${description}`,
+    )
+  }
+  await using home = await tmpdir({ init: (dir) => writeDefs(dir, "home/model", "home command") })
+  await using tmp = await tmpdir({ init: (dir) => writeDefs(dir, "project/model", "project command") })
+
+  const previousHome = process.env.OPENCODE_TEST_HOME
+  process.env.OPENCODE_TEST_HOME = home.path
+  try {
+    await WithInstance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const config = await load()
+        expect(config.agent?.["precedence-check"]?.model).toBe("project/model")
+        expect(config.command?.["precedence-check"]?.description).toBe("project command")
+      },
+    })
+  } finally {
+    if (previousHome === undefined) delete process.env.OPENCODE_TEST_HOME
+    else process.env.OPENCODE_TEST_HOME = previousHome
+  }
 })
 
 test("agent markdown permission config preserves user key order", async () => {
