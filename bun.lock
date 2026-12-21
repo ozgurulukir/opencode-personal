@@ -409,7 +409,6 @@
     "@cloudflare/workers-types": "4.20260702.1",
     "@effect/opentelemetry": "4.2.1",
     "@effect/platform-node": "4.2.1",
-    "@hono/zod-validator": "0.4.2",
     "@kobalte/core": "0.13.14",
     "@lydell/node-pty": "1.2.0-beta.18",
     "@octokit/rest": "22.0.1",
