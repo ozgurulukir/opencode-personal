@@ -129,18 +129,6 @@ export const runLoop: (deps: RunLoopDeps, sessionID: SessionID) => Effect.Effect
         break
       }
 
-      step++
-      if (step === 1)
-        yield* title(
-          { agents: deps.agents, provider: deps.provider, llm: deps.llm, sessions: deps.sessions },
-          {
-            session,
-            modelID: lastUser.model.modelID,
-            providerID: lastUser.model.providerID,
-            history: msgs,
-          },
-        ).pipe(Effect.ignore, Effect.forkIn(runScope))
-
       const model = yield* getModel(
         { provider: deps.provider, bus: deps.bus },
         lastUser.model.providerID,
@@ -207,6 +195,22 @@ export const runLoop: (deps: RunLoopDeps, sessionID: SessionID) => Effect.Effect
         if (compacted === "breaker") break
         if (compacted) continue
       }
+
+      // Count only iterations that reach the model call: subtask, compaction
+      // and prune iterations above `continue` without one and must not
+      // consume the agent's step budget. The step===1 side effects (title
+      // fork here, summary fork below) stay tied to the first model turn.
+      step++
+      if (step === 1)
+        yield* title(
+          { agents: deps.agents, provider: deps.provider, llm: deps.llm, sessions: deps.sessions },
+          {
+            session,
+            modelID: lastUser.model.modelID,
+            providerID: lastUser.model.providerID,
+            history: msgs,
+          },
+        ).pipe(Effect.ignore, Effect.forkIn(runScope))
 
       const agent = yield* requireAgent(deps, lastUser.agent, sessionID)
       const maxSteps = agent.steps ?? Infinity
