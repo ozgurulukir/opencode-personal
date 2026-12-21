@@ -8715,6 +8715,7 @@ export type SyncReplayData = {
         [key: string]: unknown
       }
     }>
+    ownerID?: string
   }
   path?: never
   query?: {

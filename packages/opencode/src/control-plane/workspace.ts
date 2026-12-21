@@ -398,7 +398,7 @@ export const layer = Layer.effect(
                       type: event.type,
                       data: event.data,
                     },
-                    { publish: true },
+                    { publish: true, ownerID: space.id },
                   ),
                 { discard: true },
               ),
@@ -461,7 +461,7 @@ export const layer = Layer.effect(
                 if (payload.type === "server.heartbeat") return
 
                 if (payload.type === "sync" && payload.syncEvent) {
-                  const failed = yield* sync.replay(payload.syncEvent).pipe(
+                  const failed = yield* sync.replay(payload.syncEvent, { publish: false, ownerID: space.id }).pipe(
                     Effect.as(false),
                     Effect.catchCause((error) =>
                       Effect.sync(() => {
@@ -907,6 +907,10 @@ export const layer = Layer.effect(
                   body: HttpBody.jsonUnsafe({
                     directory: space.directory ?? "",
                     events,
+                    // Name the source workspace as owner so the target's
+                    // replay fencing accepts these events on warp-back
+                    // (where the target row is claimed by this workspace).
+                    ownerID: current?.workspaceID ?? undefined,
                   }),
                 }),
               )

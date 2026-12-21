@@ -64,13 +64,15 @@ export const syncHandlers = HttpApiBuilder.group(InstanceHttpApi, "sync", (handl
       // body and re-raise anything else (infra faults keep the sanitized 500).
       // The message echoes client-supplied data, so cap it like the
       // schema-error middleware does.
-      yield* sync.replayAll(events).pipe(
-        Effect.catchDefect((defect) =>
-          defect instanceof SyncEvent.ValidationError
-            ? Effect.fail(badRequest(truncateRejection(defect.message)))
-            : Effect.die(defect),
-        ),
-      )
+      yield* sync
+        .replayAll(events, ctx.payload.ownerID ? { publish: false, ownerID: ctx.payload.ownerID } : undefined)
+        .pipe(
+          Effect.catchDefect((defect) =>
+            defect instanceof SyncEvent.ValidationError
+              ? Effect.fail(badRequest(truncateRejection(defect.message)))
+              : Effect.die(defect),
+          ),
+        )
       log.info("sync replay complete", {
         sessionID: source,
         events: events.length,

@@ -4245,6 +4245,7 @@ export class Sync extends HeyApiClient {
           [key: string]: unknown
         }
       }>
+      ownerID?: string
     },
     options?: Options<never, ThrowOnError>,
   ): RequestResult<SyncReplayResponses, SyncReplayErrors, ThrowOnError> {
@@ -4265,6 +4266,7 @@ export class Sync extends HeyApiClient {
               map: "directory",
             },
             { in: "body", key: "events" },
+            { in: "body", key: "ownerID" },
           ],
         },
       ],
