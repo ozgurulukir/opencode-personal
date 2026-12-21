@@ -456,6 +456,56 @@ describe("SyncEvent", () => {
         }),
       ),
     )
+
+    it.live(
+      "applies replay when ownerID matches the claimed owner",
+      provideTmpdirInstance(() =>
+        Effect.gen(function* () {
+          const { Created } = setup()
+          const id = MessageID.ascending()
+          const event = (seq: number, name: string) => ({
+            id: `evt_${seq}`,
+            type: SyncEvent.versionedType(Created.type, Created.version),
+            seq,
+            aggregateID: id,
+            data: { id, name },
+          })
+
+          yield* SyncEvent.use.replay(event(0, "first"), { publish: false, ownerID: "owner-1" })
+          // Warp-back: the source workspace replays its events into a node
+          // whose sequence row is claimed by that same workspace.
+          yield* SyncEvent.use.replay(event(1, "from claimed owner"), { publish: false, ownerID: "owner-1" })
+
+          const events = Database.use((db) => db.select().from(EventTable).all())
+          expect(events.map((row) => row.id)).toEqual(["evt_0", "evt_1"])
+        }),
+      ),
+    )
+
+    it.live(
+      "ignores replay without ownerID against a claimed sequence",
+      provideTmpdirInstance(() =>
+        Effect.gen(function* () {
+          const { Created } = setup()
+          const id = MessageID.ascending()
+          const event = (seq: number, name: string) => ({
+            id: `evt_${seq}`,
+            type: SyncEvent.versionedType(Created.type, Created.version),
+            seq,
+            aggregateID: id,
+            data: { id, name },
+          })
+
+          yield* SyncEvent.use.replay(event(0, "first"), { publish: false, ownerID: "owner-1" })
+          // Callers that do not plumb an owner keep the fencing behavior:
+          // events for a claimed aggregate are dropped, not interleaved.
+          yield* SyncEvent.use.replay(event(1, "no owner named"))
+
+          const events = Database.use((db) => db.select().from(EventTable).all())
+          expect(events.map((row) => row.id)).toEqual(["evt_0"])
+        }),
+      ),
+    )
   })
 
   describe("runBatch", () => {

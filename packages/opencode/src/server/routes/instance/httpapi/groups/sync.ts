@@ -19,6 +19,10 @@ export const ReplayEvent = Schema.Struct({
 export const ReplayPayload = Schema.Struct({
   directory: Schema.String,
   events: Schema.NonEmptyArray(ReplayEvent),
+  // Workspace that produced the events. Replay fencing drops events whose
+  // aggregate was claimed by a different owner, so warp-back replays (where
+  // the target row is claimed by the source workspace) must name it here.
+  ownerID: Schema.optional(Schema.String),
 })
 export const ReplayResponse = Schema.Struct({
   sessionID: Schema.String,
