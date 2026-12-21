@@ -148,6 +148,63 @@ describe("createUserMessage", () => {
     ),
   )
 
+  it.live("expands a single-line selection to the enclosing LSP symbol using 1-based lines", () =>
+    provideTmpdirInstance(() =>
+      Effect.gen(function* () {
+        const captured: { offset?: number; limit?: number }[] = []
+        const symbol = (startLine: number, endLine: number) => ({
+          range: {
+            start: { line: startLine, character: 0 },
+            end: { line: endLine, character: 1 },
+          },
+        })
+        const run = (start: number, symbols: unknown[]) =>
+          Effect.gen(function* () {
+            captured.length = 0
+            const { deps } = makeDeps({
+              lsp: { documentSymbol: () => Effect.succeed(symbols) },
+              registry: {
+                named: () =>
+                  Effect.succeed({
+                    read: {
+                      execute: (args: { offset?: number; limit?: number }) => {
+                        captured.push(args)
+                        return Effect.succeed({ title: "", output: "ok", metadata: {} })
+                      },
+                    },
+                  }),
+              },
+            })
+            const input = {
+              ...baseInput(),
+              parts: [
+                {
+                  type: "file",
+                  mime: "text/plain",
+                  url: `file:///tmp/symbol.ts?start=${start}&end=${start}`,
+                  filename: "symbol.ts",
+                } satisfies PromptPart,
+              ],
+            }
+            const exit = yield* createUserMessage(deps, input).pipe(Effect.exit)
+            expect(Exit.isSuccess(exit)).toBe(true)
+            return captured[0]
+          })
+
+        // Symbol on the first line (0-based line 0) must match selection line 1.
+        const first = yield* run(1, [symbol(0, 4)])
+        expect(first?.offset).toBe(1)
+        expect(first?.limit).toBe(5)
+
+        // Selection line 11 (1-based) is the symbol starting at 0-based line 10,
+        // not the following symbol at 0-based line 11 listed first.
+        const middle = yield* run(11, [symbol(11, 20), symbol(10, 15)])
+        expect(middle?.offset).toBe(11)
+        expect(middle?.limit).toBe(6)
+      }),
+    ),
+  )
+
   it.live("degrades a missing MCP resource to a synthetic error part", () =>
     provideTmpdirInstance(() =>
       Effect.gen(function* () {

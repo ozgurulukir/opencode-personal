@@ -776,6 +776,79 @@ describe("runLoop characterization", () => {
       ),
     30_000,
   )
+
+  // ---------------------------------------------------------------------------
+  // Step budget: a compaction (bookkeeping) iteration must not consume the
+  // agent's step budget. With steps=2, the first real model turn after the
+  // compaction iteration must still have tools available (step 1 of 2), and
+  // only the second model turn is forced text-only.
+  // ---------------------------------------------------------------------------
+  it.live(
+    "bookkeeping iterations do not consume the agent step budget",
+    () =>
+      provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            llm.reset()
+            const prompt = yield* SessionPrompt.Service
+            const sessions = yield* Session.Service
+            const chat = yield* sessions.create({ title: "char-steps", permission: ALLOW_ALL })
+
+            // Seed a user turn carrying a compaction task; the loop processes
+            // it (and continues) before the first model call of the prompt turn.
+            const seeded = yield* sessions.updateMessage({
+              id: MessageID.ascending(),
+              role: "user",
+              sessionID: chat.id,
+              agent: "build",
+              model: ref,
+              time: { created: Date.now() },
+            })
+            yield* sessions.updatePart({
+              id: PartID.ascending(),
+              messageID: seeded.id,
+              sessionID: chat.id,
+              type: "text",
+              text: "seeded turn",
+            })
+            yield* sessions.updatePart({
+              id: PartID.ascending(),
+              messageID: seeded.id,
+              sessionID: chat.id,
+              type: "compaction",
+              auto: true,
+            })
+
+            const captured: LLM.StreamInput[] = []
+            // 1: compaction summary stream. 2: first parent model turn (tool
+            // call). 3: second parent model turn (text, forced last step).
+            llm.push(replyText("summary of seeded turn"))
+            llm.push((input) => {
+              captured.push(input)
+              return replyToolCall("_characterization_unknown", {})
+            })
+            llm.push((input) => {
+              captured.push(input)
+              return replyText("done within budget")
+            })
+
+            yield* prompt.prompt({
+              sessionID: chat.id,
+              agent: "build",
+              parts: [{ type: "text", text: "continue after compaction" }],
+            })
+
+            expect(llm.calls).toBe(3)
+            expect(captured).toHaveLength(2)
+            // First model turn is step 1 of 2: tools must be advertised.
+            expect(Object.keys(captured[0]?.tools ?? {})).not.toHaveLength(0)
+            // Second model turn is the last step: tools are emptied.
+            expect(captured[1]?.tools).toEqual({})
+          }),
+        { git: true, config: { ...cfg, agent: { build: { steps: 2 } } } },
+      ),
+    30_000,
+  )
 })
 
 // ID generators use the ascending factories from session/schema

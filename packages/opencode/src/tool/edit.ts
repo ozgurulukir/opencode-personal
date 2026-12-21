@@ -109,7 +109,6 @@ export const EditTool = Tool.define<
                   file: resolvedFilePath,
                   event: existed ? "change" : "add",
                 })
-                yield* todo.autoclose(ctx.sessionID, [{ filePath: resolvedFilePath, diff }])
                 return
               }
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { datetime, time, todayTimeOrDateTime } from "../../src/util/locale"
+import { datetime, duration, time, todayTimeOrDateTime } from "../../src/util/locale"
 
 const fixedTimestamp = Date.UTC(2020, 0, 15, 12, 30, 45, 123)
 
@@ -15,6 +15,20 @@ describe("util.locale", () => {
       expect(datetime(fixedTimestamp)).toBe(
         `${time(fixedTimestamp)} · ${new Date(fixedTimestamp).toLocaleDateString()}`,
       )
+    })
+  })
+
+  describe("duration", () => {
+    test("reports days and remaining hours for multi-day durations", () => {
+      expect(duration(86400000)).toBe("1d 0h")
+      expect(duration(90000000)).toBe("1d 1h")
+      expect(duration(604800000)).toBe("7d 0h")
+    })
+
+    test("keeps sub-day formats unchanged", () => {
+      expect(duration(500)).toBe("500ms")
+      expect(duration(90500)).toBe("1m 30s")
+      expect(duration(3660000)).toBe("1h 1m")
     })
   })
 

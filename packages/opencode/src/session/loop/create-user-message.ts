@@ -256,15 +256,16 @@ export const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(fu
                   let r: LSP.Range | undefined
                   if ("range" in symbol) r = symbol.range
                   else if ("location" in symbol) r = symbol.location.range
-                  if (r?.start?.line && r?.start?.line === start) {
-                    start = r.start.line
-                    end = r?.end?.line ?? start
+                  // Selection lines are 1-based; LSP lines are 0-based.
+                  if (r?.start?.line != null && r.start.line + 1 === start) {
+                    start = r.start.line + 1
+                    end = (r.end?.line ?? r.start.line) + 1
                     break
                   }
                 }
               }
               offset = Math.max(start, 1)
-              if (end) limit = end - (offset - 1)
+              if (end != null) limit = end - (offset - 1)
             }
             const args = { filePath: filepath, offset, limit }
             const pieces: Draft<MessageV2.Part>[] = [

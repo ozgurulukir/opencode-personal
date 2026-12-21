@@ -850,6 +850,80 @@ describe("tool.edit", () => {
       })
     })
 
+    test("calls todo.autoclose exactly once on both create and edit paths", async () => {
+      await using tmp = await tmpdir()
+      const created = path.join(tmp.path, "created.ts")
+      const existing = path.join(tmp.path, "existing.ts")
+      await fs.writeFile(existing, "// old code\n", "utf-8")
+
+      await WithInstance.provide({
+        directory: tmp.path,
+        fn: async () => {
+          let autocloseCalls = 0
+          const countingTodo = Layer.effect(
+            Todo.Service,
+            Effect.gen(function* () {
+              const svc = yield* Todo.Service
+              return {
+                ...svc,
+                autoclose: (...args: Parameters<Todo.Interface["autoclose"]>) => {
+                  autocloseCalls++
+                  return svc.autoclose(...args)
+                },
+              }
+            }),
+          ).pipe(Layer.provide(Todo.defaultLayer))
+
+          const countRuntime = ManagedRuntime.make(
+            Layer.mergeAll(
+              LSP.defaultLayer,
+              AppFileSystem.defaultLayer,
+              Format.defaultLayer,
+              Bus.layer,
+              Truncate.defaultLayer,
+              Agent.defaultLayer,
+              countingTodo,
+              Session.defaultLayer,
+            ),
+          )
+
+          try {
+            const todo = await countRuntime.runPromise(Todo.Service.use((svc) => Effect.succeed(svc)))
+            const session = await countRuntime.runPromise(Session.Service.use((svc) => Effect.succeed(svc)))
+            const info = await countRuntime.runPromise(session.create({ agent: "build" }))
+            const countCtx = { ...ctx, sessionID: info.id }
+            await countRuntime.runPromise(
+              todo.update({
+                sessionID: info.id,
+                todos: [{ content: "Export the feature function", status: "pending", priority: "high" }],
+              }),
+            )
+            const edit = await countRuntime.runPromise(
+              Effect.gen(function* () {
+                const tool = yield* EditTool
+                return yield* tool.init()
+              }),
+            )
+
+            await countRuntime.runPromise(
+              edit.execute({ filePath: created, oldString: "", newString: "export function feature() {}" }, countCtx),
+            )
+            expect(autocloseCalls).toBe(1)
+
+            await countRuntime.runPromise(
+              edit.execute(
+                { filePath: existing, oldString: "// old code", newString: "export function feature() {}" },
+                countCtx,
+              ),
+            )
+            expect(autocloseCalls).toBe(2)
+          } finally {
+            await countRuntime.dispose()
+          }
+        },
+      })
+    })
+
     test("autocloses matching todos after editing an existing file", async () => {
       await using tmp = await tmpdir()
       const filepath = path.join(tmp.path, "feature.ts")
