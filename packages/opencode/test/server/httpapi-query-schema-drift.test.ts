@@ -63,19 +63,39 @@ const openApiDriftRoutes = [
 const numericSdkQueryParams = [
   { method: "get", path: ExperimentalPaths.session, name: "start", schema: { type: "number" } },
   { method: "get", path: ExperimentalPaths.session, name: "cursor", schema: { type: "number" } },
-  { method: "get", path: ExperimentalPaths.session, name: "limit", schema: { type: "number" } },
+  {
+    method: "get",
+    path: ExperimentalPaths.session,
+    name: "limit",
+    schema: { type: "integer", minimum: 1, maximum: 200 },
+  },
   { method: "get", path: FilePaths.findFile, name: "limit", schema: { type: "integer", minimum: 1, maximum: 200 } },
   { method: "get", path: SessionPaths.list, name: "start", schema: { type: "number" } },
-  { method: "get", path: SessionPaths.list, name: "limit", schema: { type: "number" } },
+  {
+    method: "get",
+    path: SessionPaths.list,
+    name: "limit",
+    schema: { type: "integer", minimum: 1, maximum: 200 },
+  },
   {
     method: "get",
     path: SessionPaths.messages,
     name: "limit",
     schema: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
   },
-  { method: "get", path: "/api/session", name: "limit", schema: { type: "number" } },
+  {
+    method: "get",
+    path: "/api/session",
+    name: "limit",
+    schema: { type: "integer", minimum: 1, maximum: 200 },
+  },
   { method: "get", path: "/api/session", name: "start", schema: { type: "number" } },
-  { method: "get", path: "/api/session/:sessionID/message", name: "limit", schema: { type: "number" } },
+  {
+    method: "get",
+    path: "/api/session/:sessionID/message",
+    name: "limit",
+    schema: { type: "integer", minimum: 1, maximum: 200 },
+  },
 ] satisfies Array<{ method: Method; path: string; name: string; schema: OpenApiSchema }>
 
 const booleanSdkQueryParams = [

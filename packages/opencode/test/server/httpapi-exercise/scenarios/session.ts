@@ -16,6 +16,18 @@ export const sessionScenarios: Scenario[] = [
       )
     }),
   http.protected
+    .get("/session", "session.list.limitNegative")
+    .at((ctx) => ({ path: "/session?limit=-1", headers: ctx.headers() }))
+    .status(400),
+  http.protected
+    .get("/session", "session.list.limitFractional")
+    .at((ctx) => ({ path: "/session?limit=1.5", headers: ctx.headers() }))
+    .status(400),
+  http.protected
+    .get("/session", "session.list.limitTooLarge")
+    .at((ctx) => ({ path: "/session?limit=201", headers: ctx.headers() }))
+    .status(400),
+  http.protected
     .get("/session/status", "session.status")
     .seeded((ctx) => ctx.session({ title: "Status session" }))
     .json(200, object),

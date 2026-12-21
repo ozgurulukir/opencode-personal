@@ -109,6 +109,18 @@ export const experimentalControlScenarios: Scenario[] = [
     .get("/experimental/session", "experimental.session.list")
     .at((ctx) => ({ path: "/experimental/session?roots=false&archived=false", headers: ctx.headers() }))
     .json(200, array),
+  http.protected
+    .get("/experimental/session", "experimental.session.list.limitNegative")
+    .at((ctx) => ({ path: "/experimental/session?limit=-1", headers: ctx.headers() }))
+    .status(400),
+  http.protected
+    .get("/experimental/session", "experimental.session.list.limitFractional")
+    .at((ctx) => ({ path: "/experimental/session?limit=1.5", headers: ctx.headers() }))
+    .status(400),
+  http.protected
+    .get("/experimental/session", "experimental.session.list.limitTooLarge")
+    .at((ctx) => ({ path: "/experimental/session?limit=201", headers: ctx.headers() }))
+    .status(400),
   http.protected.get("/experimental/resource", "experimental.resource.list").json(),
   http.protected
     .post("/sync/history", "sync.history.list")

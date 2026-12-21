@@ -68,6 +68,33 @@ describe("HttpApi compression", () => {
       expect(response.headers.get("content-encoding")).toBe("gzip")
     })
 
+    test("honors q=0 refusals and q-value preference", async () => {
+      await using tmp = await tmpdir({ config: fatConfig() })
+      const refused = await app().request("/config", {
+        headers: { "x-opencode-directory": tmp.path, "accept-encoding": "gzip;q=0, deflate" },
+      })
+      expect(refused.headers.get("content-encoding")).toBe("deflate")
+
+      const preferred = await app().request("/config", {
+        headers: { "x-opencode-directory": tmp.path, "accept-encoding": "deflate;q=1, gzip;q=0.1" },
+      })
+      expect(preferred.headers.get("content-encoding")).toBe("deflate")
+
+      const noneAcceptable = await app().request("/config", {
+        headers: { "x-opencode-directory": tmp.path, "accept-encoding": "gzip;q=0, deflate;q=0" },
+      })
+      expect(noneAcceptable.headers.get("content-encoding")).toBeNull()
+    })
+
+    test("marks compressed responses with Vary: Accept-Encoding", async () => {
+      await using tmp = await tmpdir({ config: fatConfig() })
+      const response = await app().request("/config", {
+        headers: { "x-opencode-directory": tmp.path, "accept-encoding": "gzip" },
+      })
+      expect(response.headers.get("content-encoding")).toBe("gzip")
+      expect(response.headers.get("vary")?.toLowerCase()).toContain("accept-encoding")
+    })
+
     test("does not include the original Content-Length when compressed", async () => {
       await using tmp = await tmpdir({ config: fatConfig() })
       const response = await app().request("/config", {

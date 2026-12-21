@@ -178,8 +178,10 @@ export const layer = Layer.effect(
           return parsed as unknown as Writable
         }
         return migrate(parsed)
-      } catch (err) {
-        Log.Default.warn("failed to parse OPENCODE_AUTH_CONTENT, falling back to auth-v2.json", { error: err })
+      } catch {
+        // Never log the parse error: its message echoes a prefix of the
+        // input, which is the serialized credential store.
+        Log.Default.warn("failed to parse OPENCODE_AUTH_CONTENT, falling back to auth-v2.json")
         return undefined
       }
     }

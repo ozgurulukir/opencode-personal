@@ -2,6 +2,7 @@ import { beforeEach, describe, expect } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
 import { Effect, Layer } from "effect"
+import * as Log from "@opencode-ai/core/util/log"
 import { Auth } from "../../src/auth"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { Global } from "@opencode-ai/core/global"
@@ -219,6 +220,35 @@ describe("Auth", () => {
         expect(raw["unknown"]).toEqual(unknown)
         expect(raw["known"]).toBeDefined()
         expect(raw["added"]).toBeDefined()
+      }),
+    ),
+  )
+
+  it.live("malformed OPENCODE_AUTH_CONTENT does not leak its content into logs", () =>
+    provideTmpdirInstance(() =>
+      Effect.gen(function* () {
+        const auth = yield* Auth.Service
+        yield* Effect.promise(() => Log.init({ print: false, dev: true }))
+        const secret = "ghp_secretToken12345"
+        const previous = process.env.OPENCODE_AUTH_CONTENT
+        process.env.OPENCODE_AUTH_CONTENT = secret
+        try {
+          yield* auth.all()
+        } finally {
+          if (previous === undefined) delete process.env.OPENCODE_AUTH_CONTENT
+          else process.env.OPENCODE_AUTH_CONTENT = previous
+        }
+        const content = yield* Effect.promise(async () => {
+          let text = ""
+          for (let attempt = 0; attempt < 50; attempt++) {
+            text = await fs.readFile(Log.file(), "utf8").catch(() => "")
+            if (text.includes("failed to parse OPENCODE_AUTH_CONTENT")) break
+            await Bun.sleep(100)
+          }
+          return text
+        })
+        expect(content).toContain("failed to parse OPENCODE_AUTH_CONTENT")
+        expect(content).not.toContain(secret)
       }),
     ),
   )
