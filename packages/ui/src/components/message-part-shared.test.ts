@@ -65,9 +65,10 @@ describe("urls", () => {
 })
 
 describe("safeHttpUrl", () => {
-  test("passes http and https URLs through unchanged", () => {
+  test("passes http and https URLs through normalized", () => {
     expect(safeHttpUrl("https://example.com/a?b=1")).toBe("https://example.com/a?b=1")
-    expect(safeHttpUrl("http://example.com")).toBe("http://example.com")
+    expect(safeHttpUrl("http://example.com")).toBe("http://example.com/")
+    expect(safeHttpUrl(" HTTPS://Example.com/x ")).toBe("https://example.com/x")
   })
 
   test("rejects non-http schemes and malformed values", () => {

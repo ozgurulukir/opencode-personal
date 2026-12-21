@@ -28,7 +28,9 @@ export function safeHttpUrl(value: unknown) {
   if (typeof value !== "string") return ""
   try {
     const url = new URL(value)
-    return url.protocol === "http:" || url.protocol === "https:" ? value : ""
+    // Return the normalized href so the visible link text matches the
+    // destination the browser will navigate to.
+    return url.protocol === "http:" || url.protocol === "https:" ? url.href : ""
   } catch {
     return ""
   }
