@@ -3,7 +3,6 @@ export * as ConfigPaths from "./paths"
 import path from "path"
 import { Flag } from "@opencode-ai/core/flag/flag"
 import { Global } from "@opencode-ai/core/global"
-import { unique } from "remeda"
 import * as Effect from "effect/Effect"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 
@@ -38,12 +37,16 @@ export const directories = Effect.fn("ConfigPaths.directories")(function* (direc
         stop: worktree,
       })
     : []
-  return unique([
+  const tiers = [
     Global.Path.config,
     ...home,
     ...project.toReversed(),
     ...(Flag.OPENCODE_CONFIG_DIR ? [Flag.OPENCODE_CONFIG_DIR] : []),
-  ])
+  ]
+  // Dedupe keeping the LAST occurrence so a tier repeated later (e.g.
+  // OPENCODE_CONFIG_DIR pointing at an already-listed directory) keeps its
+  // higher-precedence slot instead of collapsing into the earlier one.
+  return tiers.filter((dir, index) => tiers.lastIndexOf(dir) === index)
 })
 
 export function fileInDirectory(dir: string, name: string) {

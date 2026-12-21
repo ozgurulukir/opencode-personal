@@ -808,17 +808,19 @@ export const layer = Layer.effect(
           const accountID = activeAccount.id
           const orgID = activeAccount.active_org_id
           const url = activeAccount.url
-          // Resolve the org name for console state in isolation: a failure
-          // here must not abort the token/remote-config load below.
-          const activeOrg = yield* accountSvc
-            .activeOrg()
-            .pipe(Effect.catch(() => Effect.succeed(Option.none())))
-          if (Option.isSome(activeOrg)) activeOrgName = activeOrg.value.org.name
           yield* Effect.gen(function* () {
-            const [configOpt, tokenOpt] = yield* Effect.all(
-              [accountSvc.config(accountID, orgID), accountSvc.token(accountID)],
-              { concurrency: 2 },
+            // The org-name lookup for console state runs concurrently with
+            // the config/token fetch and carries its own catch: a failure
+            // there must not abort the token/remote-config load.
+            const [configOpt, tokenOpt, activeOrg] = yield* Effect.all(
+              [
+                accountSvc.config(accountID, orgID),
+                accountSvc.token(accountID),
+                accountSvc.activeOrg().pipe(Effect.catch(() => Effect.succeed(Option.none()))),
+              ],
+              { concurrency: 3 },
             )
+            if (Option.isSome(activeOrg)) activeOrgName = activeOrg.value.org.name
             if (Option.isSome(tokenOpt)) {
               process.env["OPENCODE_CONSOLE_TOKEN"] = tokenOpt.value
               yield* env.set("OPENCODE_CONSOLE_TOKEN", tokenOpt.value)
