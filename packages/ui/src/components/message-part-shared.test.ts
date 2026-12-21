@@ -11,6 +11,7 @@ import {
   list,
   partDefaultOpen,
   relativizeProjectPath,
+  safeHttpUrl,
   same,
   sameGroup,
   sameGroups,
@@ -60,6 +61,24 @@ describe("urls", () => {
   test("stops at angle brackets, quotes, and backticks", () => {
     expect(urls("<https://x.dev/a>")).toEqual(["https://x.dev/a"])
     expect(urls('"https://x.dev/a"')).toEqual(["https://x.dev/a"])
+  })
+})
+
+describe("safeHttpUrl", () => {
+  test("passes http and https URLs through unchanged", () => {
+    expect(safeHttpUrl("https://example.com/a?b=1")).toBe("https://example.com/a?b=1")
+    expect(safeHttpUrl("http://example.com")).toBe("http://example.com")
+  })
+
+  test("rejects non-http schemes and malformed values", () => {
+    expect(safeHttpUrl("javascript:alert(1)")).toBe("")
+    expect(safeHttpUrl("data:text/html;base64,PHNjcmlwdD4=")).toBe("")
+    expect(safeHttpUrl("vbscript:msgbox")).toBe("")
+    expect(safeHttpUrl("//example.com/path")).toBe("")
+    expect(safeHttpUrl("not a url")).toBe("")
+    expect(safeHttpUrl("")).toBe("")
+    expect(safeHttpUrl(undefined)).toBe("")
+    expect(safeHttpUrl(42)).toBe("")
   })
 })
 

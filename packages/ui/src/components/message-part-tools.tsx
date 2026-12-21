@@ -23,7 +23,7 @@ import { TextShimmer } from "./text-shimmer"
 import { Tooltip } from "./tooltip"
 import { IconButton } from "./icon-button"
 import { ToolRegistry, taskAgent, webSearchProviderLabel } from "./message-part-registry"
-import { relativizeProjectPath, sessionLink, taskSession } from "./message-part-shared"
+import { relativizeProjectPath, safeHttpUrl, sessionLink, taskSession } from "./message-part-shared"
 import { getFilename } from "@opencode-ai/core/util/path"
 import { checksum } from "@opencode-ai/core/util/encode"
 import stripAnsi from "strip-ansi"
@@ -146,11 +146,7 @@ ToolRegistry.register({
   render(props) {
     const i18n = useI18n()
     const pending = createMemo(() => props.status === "pending" || props.status === "running")
-    const url = createMemo(() => {
-      const value = props.input.url
-      if (typeof value !== "string") return ""
-      return value
-    })
+    const url = createMemo(() => safeHttpUrl(props.input.url))
     return (
       <BasicTool
         {...props}

@@ -21,6 +21,19 @@ export function relativizeProjectPath(path: string, directory?: string) {
   return path.slice(directory.length)
 }
 
+// Tool inputs are model-controlled, so a URL destined for an anchor href
+// must be scheme-checked first: only http(s) passes, everything else
+// (javascript:, data:, malformed) collapses to "" and renders no link.
+export function safeHttpUrl(value: unknown) {
+  if (typeof value !== "string") return ""
+  try {
+    const url = new URL(value)
+    return url.protocol === "http:" || url.protocol === "https:" ? value : ""
+  } catch {
+    return ""
+  }
+}
+
 export function urls(text: string | undefined) {
   if (!text) return []
   const seen = new Set<string>()
