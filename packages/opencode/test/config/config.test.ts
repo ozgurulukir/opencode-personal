@@ -531,7 +531,13 @@ test("console state reports the active organization name", async () => {
     url: "https://control.example.com",
     active_org_id: OrgID.make("org-1"),
   }
-  const makeLayer = (activeOrg: Account.Interface["activeOrg"]) =>
+  const makeLayer = (
+    activeOrg: Account.Interface["activeOrg"],
+    remote: {
+      token?: Account.Interface["token"]
+      config?: Account.Interface["config"]
+    } = {},
+  ) =>
     Config.layer.pipe(
       Layer.provide(testFlock),
       Layer.provide(AppFileSystem.defaultLayer),
@@ -541,8 +547,8 @@ test("console state reports the active organization name", async () => {
         Layer.mock(Account.Service)({
           active: () => Effect.succeed(Option.some(account)),
           activeOrg,
-          config: () => Effect.succeed(Option.none()),
-          token: () => Effect.succeed(Option.none()),
+          config: remote.config ?? (() => Effect.succeed(Option.none())),
+          token: remote.token ?? (() => Effect.succeed(Option.none())),
         }),
       ),
       Layer.provideMerge(infra),
@@ -557,18 +563,55 @@ test("console state reports the active organization name", async () => {
   ).pipe(Effect.scoped, Effect.provide(orgLayer), Effect.runPromise)
   expect(state.activeOrgName).toBe("Example Org")
 
-  // A failing org lookup must not abort config loading or leak into state.
-  const failingLayer = makeLayer(() =>
-    Effect.fail(new Account.AccountServiceError({ message: "org lookup failed" })),
-  )
-  const fallback = await provideTmpdirInstance(() =>
-    Effect.gen(function* () {
-      const svc = yield* Config.Service
-      yield* svc.get()
-      return yield* svc.getConsoleState()
-    }),
-  ).pipe(Effect.scoped, Effect.provide(failingLayer), Effect.runPromise)
-  expect(fallback.activeOrgName).toBeUndefined()
+  // A failing org lookup must not abort config loading or leak into state:
+  // the concurrently fetched token and remote config must still be applied.
+  // (If the inner catch were removed, the outer catch would swallow the
+  // whole Effect.all and neither observable below would be set.)
+  const originalControlToken = process.env["OPENCODE_CONSOLE_TOKEN"]
+  const remote: { token: Account.Interface["token"]; config: Account.Interface["config"] } = {
+    token: () => Effect.succeed(Option.some(AccessToken.make("st_fallback_token"))),
+    config: () =>
+      Effect.succeed(
+        Option.some({
+          provider: { opencode: { options: { apiKey: "{env:OPENCODE_CONSOLE_TOKEN}" } } },
+        }),
+      ),
+  }
+  const loadWith = async (layer: ReturnType<typeof makeLayer>) =>
+    provideTmpdirInstance(() =>
+      Effect.gen(function* () {
+        const svc = yield* Config.Service
+        const config = yield* svc.get()
+        const consoleState = yield* svc.getConsoleState()
+        return { config, consoleState }
+      }),
+    ).pipe(Effect.scoped, Effect.provide(layer), Effect.runPromise)
+
+  try {
+    const failingLayer = makeLayer(
+      () => Effect.fail(new Account.AccountServiceError({ message: "org lookup failed" })),
+      remote,
+    )
+    const fallback = await loadWith(failingLayer)
+    expect(fallback.consoleState.activeOrgName).toBeUndefined()
+    expect(fallback.config.provider?.["opencode"]?.options?.apiKey).toBe("{env:OPENCODE_CONSOLE_TOKEN}")
+    expect(process.env["OPENCODE_CONSOLE_TOKEN"]).toBe("st_fallback_token")
+
+    // Same isolation must hold when the lookup dies (defect) rather than
+    // failing with a typed error.
+    delete process.env["OPENCODE_CONSOLE_TOKEN"]
+    const dyingLayer = makeLayer(() => Effect.die(new Error("org lookup died")), remote)
+    const defectFallback = await loadWith(dyingLayer)
+    expect(defectFallback.consoleState.activeOrgName).toBeUndefined()
+    expect(defectFallback.config.provider?.["opencode"]?.options?.apiKey).toBe("{env:OPENCODE_CONSOLE_TOKEN}")
+    expect(process.env["OPENCODE_CONSOLE_TOKEN"]).toBe("st_fallback_token")
+  } finally {
+    if (originalControlToken !== undefined) {
+      process.env["OPENCODE_CONSOLE_TOKEN"] = originalControlToken
+    } else {
+      delete process.env["OPENCODE_CONSOLE_TOKEN"]
+    }
+  }
 })
 
 test("handles file inclusion substitution", async () => {

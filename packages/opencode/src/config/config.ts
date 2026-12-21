@@ -811,12 +811,18 @@ export const layer = Layer.effect(
           yield* Effect.gen(function* () {
             // The org-name lookup for console state runs concurrently with
             // the config/token fetch and carries its own catch: a failure
-            // there must not abort the token/remote-config load.
+            // there must not abort the token/remote-config load. catchCauseIf
+            // (not catch) so defects degrade too, while interrupts propagate.
             const [configOpt, tokenOpt, activeOrg] = yield* Effect.all(
               [
                 accountSvc.config(accountID, orgID),
                 accountSvc.token(accountID),
-                accountSvc.activeOrg().pipe(Effect.catch(() => Effect.succeed(Option.none()))),
+                accountSvc.activeOrg().pipe(
+                  Effect.catchCauseIf(
+                    (cause) => !Cause.hasInterruptsOnly(cause),
+                    () => Effect.succeed(Option.none()),
+                  ),
+                ),
               ],
               { concurrency: 3 },
             )
