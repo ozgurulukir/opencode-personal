@@ -147,19 +147,17 @@ Agent'ları `opencode.json` yapılandırma dosyanızda yapılandırın:
       "mode": "primary",
       "model": "anthropic/claude-sonnet-4-5-20250929",
       "prompt": "{file:./prompts/build.txt}",
-      "tools": {
-        "write": true,
-        "edit": true,
-        "bash": true
+      "permission": {
+        "edit": "allow",
+        "bash": "allow"
       }
     },
     "plan": {
       "mode": "primary",
       "model": "anthropic/claude-haiku-4-5",
-      "tools": {
-        "write": false,
-        "edit": false,
-        "bash": false
+      "permission": {
+        "edit": "deny",
+        "bash": "deny"
       }
     },
     "code-reviewer": {
@@ -167,9 +165,8 @@ Agent'ları `opencode.json` yapılandırma dosyanızda yapılandırın:
       "mode": "subagent",
       "model": "anthropic/claude-sonnet-4-5-20250929",
       "prompt": "You are a code reviewer. Focus on security, performance, and maintainability.",
-      "tools": {
-        "write": false,
-        "edit": false
+      "permission": {
+        "edit": "deny"
       }
     }
   }
@@ -191,10 +188,9 @@ description: Reviews code for quality and best practices
 mode: subagent
 model: anthropic/claude-sonnet-4-5-20250929
 temperature: 0.1
-tools:
-  write: false
-  edit: false
-  bash: false
+permission:
+  edit: deny
+  bash: deny
 ---
 
 You are in code review mode. Focus on:
@@ -362,9 +358,11 @@ Bir model belirtmezseniz, birincil agent'lar [küresel olarak yapılandırılmı
 
 ---
 
-### Araçlar
+### Araçlar (kullanımdan kaldırıldı)
 
-`tools` yapılandırmasıyla bu agent'ta hangi araçların mevcut olduğunu kontrol edin. Belirli araçları `true` veya `false` olarak ayarlayarak etkinleştirebilir veya devre dışı bırakabilirsiniz.
+`tools` **kullanımdan kaldırıldı**. Yeni yapılandırmalar, güncellemeler ve daha ayrıntılı kontrol için agent'ın [`permission`](#i̇zinler) alanını tercih edin.
+
+Bu agent'ta hangi araçların mevcut olduğunu kontrol etmenizi sağlar. Belirli araçları `true` veya `false` olarak ayarlayarak etkinleştirebilir veya devre dışı bırakabilirsiniz. Bir agent'ın `tools` yapılandırmasında `true`, `{"*": "allow"}` iznine; `false` ise `{"*": "deny"}` iznine eşdeğerdir.
 
 ```json title="opencode.json" {3-6,9-12}
 {
@@ -388,7 +386,7 @@ Bir model belirtmezseniz, birincil agent'lar [küresel olarak yapılandırılmı
 Agent'a özgü yapılandırma, genel yapılandırmayı geçersiz kılar.
 :::
 
-Aynı anda birden fazla aracı kontrol etmek için joker karakterleri de kullanabilirsiniz. Örneğin, bir MCP sunucusundaki tüm araçları devre dışı bırakmak için:
+Eski `tools` girdilerinde joker karakterler kullanarak aynı anda birden fazla aracı da kontrol edebilirsiniz. Örneğin, bir MCP sunucusundaki tüm araçları devre dışı bırakmak için:
 
 ```json title="opencode.json"
 {
@@ -707,8 +705,8 @@ Paylaşmak istediğiniz bir agent'ınız var mı? [Submit a PR](https://github.c
 ---
 description: Writes and maintains project documentation
 mode: subagent
-tools:
-  bash: false
+permission:
+  bash: deny
 ---
 
 You are a technical writer. Create clear, comprehensive documentation.
@@ -729,9 +727,8 @@ Focus on:
 ---
 description: Performs security audits and identifies vulnerabilities
 mode: subagent
-tools:
-  write: false
-  edit: false
+permission:
+  edit: deny
 ---
 
 You are a security expert. Focus on identifying potential security issues.

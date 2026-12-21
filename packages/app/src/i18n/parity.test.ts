@@ -49,4 +49,21 @@ describe("i18n parity", () => {
     )
     expect(drift).toEqual({})
   })
+
+  test("every locale has the same placeholders per key as en", () => {
+    const placeholders = (text: string) => [...text.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map((m) => m[1]).sort()
+    const drift: Record<string, string[]> = {}
+    for (const [name, dict] of Object.entries(locales)) {
+      const mismatched = Object.keys(en).filter((key) => {
+        const localeText = dict[key as keyof typeof dict]
+        if (localeText === undefined) return false
+        if (typeof localeText !== "string") return true
+        const expected = placeholders(en[key as keyof typeof en])
+        const actual = placeholders(localeText)
+        return JSON.stringify(actual) !== JSON.stringify(expected)
+      })
+      if (mismatched.length > 0) drift[name] = mismatched
+    }
+    expect(drift).toEqual({})
+  })
 })
