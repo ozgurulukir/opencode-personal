@@ -10,6 +10,7 @@ import { disposeMiddleware } from "./routes/instance/httpapi/lifecycle"
 import { WebSocketTracker } from "./routes/instance/httpapi/websocket-tracker"
 import { PublicApi } from "./routes/instance/httpapi/public"
 import type { CorsOptions } from "./cors"
+import { lazy } from "@/util/lazy"
 
 // @ts-ignore This global is needed to prevent ai-sdk from logging warnings to stdout https://github.com/vercel/ai/blob/2dc67e0ef538307f21368db32d5a12345d98831b/packages/ai/src/logger/log-warnings.ts#L85
 globalThis.AI_SDK_LOG_WARNINGS = false
@@ -37,7 +38,13 @@ type ListenOptions = CorsOptions & {
   mdnsDomain?: string
 }
 
-const defaultHttpApi = (() => {
+// Lazy: Effect v4 HttpRouter.toWebHandler builds its layer immediately
+// (Layer construction starts at creation), so building the web handler at
+// module import would construct every service — and emit build-time logs to
+// the pre-Log.init stderr fallback — before Log.init runs. Deferring to the
+// first Default() call (a runtime fetch path, after Log.init) keeps startup
+// log routing intact; the handler itself waits for the build to finish.
+const defaultHttpApi = lazy(() => {
   const handler = ExperimentalHttpApiServer.webHandler().handler
   const app: ServerApp = {
     fetch: (request: Request) => handler(request, ExperimentalHttpApiServer.context),
@@ -46,9 +53,9 @@ const defaultHttpApi = (() => {
     },
   }
   return { app }
-})()
+})
 
-export const Default = () => defaultHttpApi
+export const Default = () => defaultHttpApi()
 
 export async function openapi() {
   return OpenApi.fromApi(PublicApi)
