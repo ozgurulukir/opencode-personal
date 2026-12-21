@@ -808,6 +808,12 @@ export const layer = Layer.effect(
           const accountID = activeAccount.id
           const orgID = activeAccount.active_org_id
           const url = activeAccount.url
+          // Resolve the org name for console state in isolation: a failure
+          // here must not abort the token/remote-config load below.
+          const activeOrg = yield* accountSvc
+            .activeOrg()
+            .pipe(Effect.catch(() => Effect.succeed(Option.none())))
+          if (Option.isSome(activeOrg)) activeOrgName = activeOrg.value.org.name
           yield* Effect.gen(function* () {
             const [configOpt, tokenOpt] = yield* Effect.all(
               [accountSvc.config(accountID, orgID), accountSvc.token(accountID)],

@@ -22,20 +22,26 @@ export const files = Effect.fn("ConfigPaths.projectFiles")(function* (
 
 export const directories = Effect.fn("ConfigPaths.directories")(function* (directory: string, worktree?: string) {
   const afs = yield* AppFileSystem.Service
+  // Returned low-to-high precedence: every consumer merges in iteration
+  // order with later sources winning, so project .opencode directories
+  // (far to near) must come after the home-level tiers, and the explicit
+  // OPENCODE_CONFIG_DIR override stays last (highest).
+  const home = yield* afs.up({
+    targets: [".opencode"],
+    start: Global.Path.home,
+    stop: Global.Path.home,
+  })
+  const project = !Flag.OPENCODE_DISABLE_PROJECT_CONFIG
+    ? yield* afs.up({
+        targets: [".opencode"],
+        start: directory,
+        stop: worktree,
+      })
+    : []
   return unique([
     Global.Path.config,
-    ...(!Flag.OPENCODE_DISABLE_PROJECT_CONFIG
-      ? yield* afs.up({
-          targets: [".opencode"],
-          start: directory,
-          stop: worktree,
-        })
-      : []),
-    ...(yield* afs.up({
-      targets: [".opencode"],
-      start: Global.Path.home,
-      stop: Global.Path.home,
-    })),
+    ...home,
+    ...project.toReversed(),
     ...(Flag.OPENCODE_CONFIG_DIR ? [Flag.OPENCODE_CONFIG_DIR] : []),
   ])
 })

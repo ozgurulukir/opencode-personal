@@ -524,6 +524,53 @@ test("keeps env templates verbatim in untrusted account config (remote configs c
   }
 })
 
+test("console state reports the active organization name", async () => {
+  const account = {
+    id: AccountID.make("account-1"),
+    email: "user@example.com",
+    url: "https://control.example.com",
+    active_org_id: OrgID.make("org-1"),
+  }
+  const makeLayer = (activeOrg: Account.Interface["activeOrg"]) =>
+    Config.layer.pipe(
+      Layer.provide(testFlock),
+      Layer.provide(AppFileSystem.defaultLayer),
+      Layer.provide(Env.defaultLayer),
+      Layer.provide(emptyAuth),
+      Layer.provide(
+        Layer.mock(Account.Service)({
+          active: () => Effect.succeed(Option.some(account)),
+          activeOrg,
+          config: () => Effect.succeed(Option.none()),
+          token: () => Effect.succeed(Option.none()),
+        }),
+      ),
+      Layer.provideMerge(infra),
+      Layer.provide(noopNpm),
+    )
+
+  const orgLayer = makeLayer(() =>
+    Effect.succeed(Option.some({ account, org: { id: OrgID.make("org-1"), name: "Example Org" } })),
+  )
+  const state = await provideTmpdirInstance(() =>
+    Config.Service.use((svc) => svc.getConsoleState()),
+  ).pipe(Effect.scoped, Effect.provide(orgLayer), Effect.runPromise)
+  expect(state.activeOrgName).toBe("Example Org")
+
+  // A failing org lookup must not abort config loading or leak into state.
+  const failingLayer = makeLayer(() =>
+    Effect.fail(new Account.AccountServiceError({ message: "org lookup failed" })),
+  )
+  const fallback = await provideTmpdirInstance(() =>
+    Effect.gen(function* () {
+      const svc = yield* Config.Service
+      yield* svc.get()
+      return yield* svc.getConsoleState()
+    }),
+  ).pipe(Effect.scoped, Effect.provide(failingLayer), Effect.runPromise)
+  expect(fallback.activeOrgName).toBeUndefined()
+})
+
 test("handles file inclusion substitution", async () => {
   await using tmp = await tmpdir({
     init: async (dir) => {
@@ -767,6 +814,41 @@ Test agent prompt`,
       )
     },
   })
+})
+
+test("project .opencode agent and command override home-level definitions", async () => {
+  const writeDefs = async (dir: string, model: string, description: string) => {
+    const agentDir = path.join(dir, ".opencode", "agent")
+    const commandDir = path.join(dir, ".opencode", "command")
+    await fs.mkdir(agentDir, { recursive: true })
+    await fs.mkdir(commandDir, { recursive: true })
+    await Filesystem.write(
+      path.join(agentDir, "precedence-check.md"),
+      `---\nmodel: ${model}\n---\nPrompt from ${model}`,
+    )
+    await Filesystem.write(
+      path.join(commandDir, "precedence-check.md"),
+      `---\ndescription: ${description}\n---\nTemplate from ${description}`,
+    )
+  }
+  await using home = await tmpdir({ init: (dir) => writeDefs(dir, "home/model", "home command") })
+  await using tmp = await tmpdir({ init: (dir) => writeDefs(dir, "project/model", "project command") })
+
+  const previousHome = process.env.OPENCODE_TEST_HOME
+  process.env.OPENCODE_TEST_HOME = home.path
+  try {
+    await WithInstance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        const config = await load()
+        expect(config.agent?.["precedence-check"]?.model).toBe("project/model")
+        expect(config.command?.["precedence-check"]?.description).toBe("project command")
+      },
+    })
+  } finally {
+    if (previousHome === undefined) delete process.env.OPENCODE_TEST_HOME
+    else process.env.OPENCODE_TEST_HOME = previousHome
+  }
 })
 
 test("agent markdown permission config preserves user key order", async () => {
