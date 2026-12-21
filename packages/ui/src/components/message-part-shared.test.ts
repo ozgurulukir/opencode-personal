@@ -81,6 +81,15 @@ describe("safeHttpUrl", () => {
     expect(safeHttpUrl(undefined)).toBe("")
     expect(safeHttpUrl(42)).toBe("")
   })
+
+  test("rejects control-character scheme splitting", () => {
+    expect(safeHttpUrl("java\tscript:alert(1)")).toBe("")
+    expect(safeHttpUrl("java\nscript:alert(1)")).toBe("")
+    expect(safeHttpUrl("java\rscript:alert(1)")).toBe("")
+    expect(safeHttpUrl("java\x00script:alert(1)")).toBe("")
+    expect(safeHttpUrl("\x01javascript:alert(1)")).toBe("")
+    expect(safeHttpUrl("\x00javascript:alert(1)")).toBe("")
+  })
 })
 
 describe("sessionLink / currentSession", () => {
