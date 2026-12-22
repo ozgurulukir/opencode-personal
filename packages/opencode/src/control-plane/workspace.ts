@@ -949,13 +949,18 @@ export const layer = Layer.effect(
         ).pipe(
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
-              // A 400 means the target rejected the batch up front (e.g. a
-              // fenced replay): the target session pre-existed and nothing
-              // new was applied, so deleting it would destroy the target
-              // copy. Skip cleanup for 400s; transport/5xx failures may
-              // have partially applied and still clean up below.
+              // A fenced 400 means the target rejected this batch up front:
+              // nothing new was applied in this batch and the target session
+              // pre-existed, so deleting it would destroy the target copy.
+              // Skip cleanup only for fenced rejections; other failures
+              // (including non-fenced 400s) may have partially applied earlier
+              // batches and still clean up below.
               const failure = Cause.squash(cause)
-              if (failure instanceof SessionWarpHttpError && failure.status === 400) {
+              if (
+                failure instanceof SessionWarpHttpError &&
+                failure.status === 400 &&
+                failure.body.includes("fenced")
+              ) {
                 log.warn("session warp batch rejected, skipping partial cleanup", {
                   workspaceID: input.workspaceID,
                   sessionID: input.sessionID,
