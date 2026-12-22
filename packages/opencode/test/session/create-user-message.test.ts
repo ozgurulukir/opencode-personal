@@ -205,6 +205,89 @@ describe("createUserMessage", () => {
     ),
   )
 
+  it.live("expands a single-line selection into nested hierarchical LSP symbols", () =>
+    provideTmpdirInstance(() =>
+      Effect.gen(function* () {
+        const captured: { offset?: number; limit?: number }[] = []
+        const symbol = (startLine: number, endLine: number, children?: unknown[]) => ({
+          range: {
+            start: { line: startLine, character: 0 },
+            end: { line: endLine, character: 1 },
+          },
+          ...(children ? { children } : {}),
+        })
+        const run = (start: number, symbols: unknown[]) =>
+          Effect.gen(function* () {
+            captured.length = 0
+            const { deps } = makeDeps({
+              lsp: { documentSymbol: () => Effect.succeed(symbols) },
+              registry: {
+                named: () =>
+                  Effect.succeed({
+                    read: {
+                      execute: (args: { offset?: number; limit?: number }) => {
+                        captured.push(args)
+                        return Effect.succeed({ title: "", output: "ok", metadata: {} })
+                      },
+                    },
+                  }),
+              },
+            })
+            const input = {
+              ...baseInput(),
+              parts: [
+                {
+                  type: "file",
+                  mime: "text/plain",
+                  url: `file:///tmp/symbol.ts?start=${start}&end=${start}`,
+                  filename: "symbol.ts",
+                } satisfies PromptPart,
+              ],
+            }
+            const exit = yield* createUserMessage(deps, input).pipe(Effect.exit)
+            expect(Exit.isSuccess(exit)).toBe(true)
+            return captured[0]
+          })
+
+        // Selection on a nested child method line expands to the child range,
+        // not the enclosing root.
+        const nested = yield* run(8, [symbol(0, 20, [symbol(2, 5), symbol(7, 12)])])
+        expect(nested?.offset).toBe(8)
+        expect(nested?.limit).toBe(6)
+
+        // Root and child share the start line: post-order means the child wins.
+        const shared = yield* run(1, [symbol(0, 20, [symbol(0, 4)])])
+        expect(shared?.offset).toBe(1)
+        expect(shared?.limit).toBe(5)
+
+        // Nesting beyond the depth bound falls back to the single line.
+        let deep: unknown = symbol(3, 9)
+        for (let i = 0; i < 40; i++) deep = symbol(0, 50, [deep])
+        const bounded = yield* run(4, [deep])
+        expect(bounded?.offset).toBe(4)
+        expect(bounded?.limit).toBe(1)
+
+        // Malformed nodes (nulls, non-array children, missing ranges) are
+        // skipped without crashing; a valid nested location.range still wins.
+        const malformed = yield* run(6, [
+          null,
+          "nope",
+          { children: "nope" },
+          {
+            children: [
+              null,
+              {},
+              { range: null },
+              { location: { range: { start: { line: 5, character: 0 }, end: { line: 9, character: 1 } } } },
+            ],
+          },
+        ])
+        expect(malformed?.offset).toBe(6)
+        expect(malformed?.limit).toBe(5)
+      }),
+    ),
+  )
+
   it.live("degrades a missing MCP resource to a synthetic error part", () =>
     provideTmpdirInstance(() =>
       Effect.gen(function* () {
