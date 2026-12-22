@@ -24,6 +24,11 @@ describe("extractBlocks", () => {
     expect(blocks).toEqual([{ info: "md", body: "```json\n{}\n```", line: 1 }])
   })
 
+  test("extracts blocks from CRLF text", () => {
+    const blocks = extractBlocks("```ts\r\nconst x=1\r\n```\r\n")
+    expect(blocks).toEqual([{ info: "ts", body: "const x=1", line: 1 }])
+  })
+
   test("throws on an unclosed fence naming the opening line", () => {
     expect(() => extractBlocks(page("text", "```ts", "const x = 1"))).toThrow("line 2")
   })

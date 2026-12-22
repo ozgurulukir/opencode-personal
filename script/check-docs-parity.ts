@@ -5,9 +5,9 @@
 // for months while EN used `permission` — fixed in #918, guarded here).
 //
 // Widening scope requires an audit first: several pages legitimately
-// translate inside code blocks (sdk.mdx) or carry pre-existing TR drift
-// (cli/config/keybinds/lsp/providers/tui). Pass page names as arguments to
-// audit other pairs on demand without failing CI:
+// translate inside code blocks (sdk.mdx, index.mdx) or carry pre-existing TR
+// drift (cli/config/formatters/keybinds/lsp/providers/tui). Pass page names
+// as arguments to audit other pairs on demand without failing CI:
 //   bun script/check-docs-parity.ts          # enforced scope (agents.mdx)
 //   bun script/check-docs-parity.ts tui.mdx  # audit one pair
 import fs from "node:fs"
@@ -30,7 +30,7 @@ export interface CodeBlock {
 const OPENING = /^(\s*)(`{3,}|~{3,})(.*)$/
 
 export function extractBlocks(text: string): CodeBlock[] {
-  const lines = text.split("\n")
+  const lines = text.split(/\r?\n/)
   const blocks: CodeBlock[] = []
   let i = 0
   while (i < lines.length) {
