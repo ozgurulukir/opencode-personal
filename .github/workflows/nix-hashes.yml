@@ -12,7 +12,9 @@ on:
       - "package.json"
       - "packages/*/package.json"
       - "flake.lock"
+      - "flake.nix"
       - "nix/node_modules.nix"
+      - "nix/opencode.nix"
       - "nix/scripts/**"
       - "patches/**"
       - ".github/workflows/nix-hashes.yml"
@@ -91,11 +93,36 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.ref_name }}
 
+      # Preferred: commit as the GitHub App when its credentials are
+      # configured. The app token path is unchanged when vars are set.
       - name: Setup git committer
+        if: vars.OPENCODE_APP_ID != ''
         uses: ./.github/actions/setup-git-committer
         with:
           opencode-app-id: ${{ vars.OPENCODE_APP_ID }}
           opencode-app-secret: ${{ secrets.OPENCODE_APP_SECRET }}
+
+      # Fallback: this repo has no OPENCODE_APP_ID/SECRET configured, so the
+      # app-token step above can never succeed. Commit with the default
+      # GITHUB_TOKEN instead (job permissions grant contents: write above);
+      # configure the app vars to switch back to app commits.
+      - name: Setup git committer (workflow token fallback)
+        if: vars.OPENCODE_APP_ID == ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          helper="$HOME/.git-credential-github-token"
+          cat > "$helper" <<'SH'
+          #!/usr/bin/env bash
+          if [ "$1" = "get" ] && [ -n "$GH_TOKEN" ]; then
+            printf "protocol=https\nhost=github.com\nusername=x-access-token\npassword=%s\n" "$GH_TOKEN"
+          fi
+          SH
+          chmod 700 "$helper"
+          git config --global credential.https://github.com.helper "!$helper"
+        shell: bash
 
       - name: Pull latest changes
         run: |
