@@ -447,13 +447,12 @@ export const layer: Layer.Layer<
         )
         const cc = ContextBudget.compactionConfig(cfg)
         const maxSummaryTokens = ContextBudget.summaryBudget(model, cc)
-        // Reasoning models share maxOutputTokens across thinking and text, so
-        // capping the API request at the 8K summary ceiling can exhaust the
-        // budget in reasoning with zero summary text. Keep the 8K target in the
-        // prompt while letting reasoning models use their model output limit
-        // unless the user explicitly configured compaction.summary_max_tokens.
+        // When reasoning is enabled, it shares maxOutputTokens with summary
+        // text, so cap the API request at the model's output limit instead of
+        // the 8K prompt target. With reasoning off (default), the 8K summary
+        // budget is the natural cap.
         const summarizerMaxOutputTokens =
-          cc.summaryMaxTokens === undefined && model.capabilities.reasoning
+          cc.reasoning && cc.summaryMaxTokens === undefined && model.capabilities.reasoning
             ? ContextBudget.maxOutputTokens(model)
             : maxSummaryTokens
         const nextPrompt =
@@ -469,94 +468,152 @@ export const layer: Layer.Layer<
         // Memoizes the last conversion so the summarizer input reuses the one
         // planHead already estimated instead of repeating the (potentially
         // large) head conversion + stringify.
-        let last: { head: MessageV2.WithParts[]; chars: number; tokens: number; modelMessages: ModelMessage[] } | undefined
-        const estimateHead = (head: MessageV2.WithParts[], toolOutputMaxChars: number) => {
-          if (last && last.head === head && last.chars === toolOutputMaxChars) return Effect.succeed(last.tokens)
-          return Effect.map(
-            MessageV2.toModelMessagesEffect(head, model, { stripMedia: true, toolOutputMaxChars }),
-            (modelMessages) => {
-              last = { head, chars: toolOutputMaxChars, tokens: Token.estimate(JSON.stringify(modelMessages)), modelMessages }
-              return last.tokens
-            },
-          )
-        }
-        const headPlan = yield* CompactionShared.planHead({
-          head: msgs,
-          promptTokens: Token.estimate(nextPrompt),
-          summarizerCapacity,
-          toolOutputMaxChars: cc.toolOutputMaxChars,
-          estimate: estimateHead,
-        })
-        if (headPlan.dropped > 0) {
-          log.info("compaction head truncated for summarizer", {
-            dropped: headPlan.dropped,
-            headTokens: headPlan.headTokens,
-            summarizerCapacity,
-          })
-        }
-        // The final head is identical to planHead's last estimate input, so the
-        // memo above always hits; the fallback covers the degenerate empty-head case.
-        const modelMessages = yield* (
-          last && last.head === headPlan.head && last.chars === headPlan.toolOutputMaxChars
-            ? Effect.succeed(last.modelMessages)
-            : MessageV2.toModelMessagesEffect(headPlan.head, model, {
+        const buildSummarizerMessages = (target: Provider.Model, capacity: number) =>
+          Effect.gen(function* () {
+            let last:
+              { head: MessageV2.WithParts[]; chars: number; tokens: number; modelMessages: ModelMessage[] } | undefined
+            const estimateHead = (head: MessageV2.WithParts[], toolOutputMaxChars: number) => {
+              if (last && last.head === head && last.chars === toolOutputMaxChars) return Effect.succeed(last.tokens)
+              return Effect.map(
+                MessageV2.toModelMessagesEffect(head, target, { stripMedia: true, toolOutputMaxChars }),
+                (modelMessages) => {
+                  last = {
+                    head,
+                    chars: toolOutputMaxChars,
+                    tokens: Token.estimate(JSON.stringify(modelMessages)),
+                    modelMessages,
+                  }
+                  return last.tokens
+                },
+              )
+            }
+            const headPlan = yield* CompactionShared.planHead({
+              head: msgs,
+              promptTokens: Token.estimate(nextPrompt),
+              summarizerCapacity: capacity,
+              toolOutputMaxChars: cc.toolOutputMaxChars,
+              estimate: estimateHead,
+            })
+            if (headPlan.dropped > 0) {
+              log.info("compaction head truncated for summarizer", {
+                dropped: headPlan.dropped,
+                headTokens: headPlan.headTokens,
+                summarizerCapacity: capacity,
+              })
+            }
+            // The final head is identical to planHead's last estimate input, so
+            // the memo above always hits; the fallback covers the degenerate empty-head case.
+            const memo =
+              last && last.head === headPlan.head && last.chars === headPlan.toolOutputMaxChars
+                ? last.modelMessages
+                : undefined
+            const modelMessages =
+              memo ??
+              (yield* MessageV2.toModelMessagesEffect(headPlan.head, target, {
                 stripMedia: true,
                 toolOutputMaxChars: headPlan.toolOutputMaxChars,
-              })
-        )
+              }))
+            return [...modelMessages, { role: "user", content: [{ type: "text", text: nextPrompt }] }] as ModelMessage[]
+          })
 
-        const ctx = yield* InstanceState.context
-        const msg: MessageV2.Assistant = {
-          id: MessageID.ascending(),
-          role: "assistant",
-          parentID: input.parentID,
-          sessionID: input.sessionID,
-          mode: "compaction",
-          agent: "compaction",
-          // Respect explicit agent.compaction.variant if configured, but do not
-          // inherit the user's high-effort reasoning variant on compaction.
-          variant: agent.variant,
-          summary: true,
-          path: {
-            cwd: ctx.directory,
-            root: ctx.worktree,
-          },
-          cost: 0,
-          tokens: {
-            output: 0,
-            input: 0,
-            reasoning: 0,
-            cache: { read: 0, write: 0 },
-          },
-          modelID: model.id,
-          providerID: model.providerID,
-          time: {
-            created: Date.now(),
-          },
-        }
-        assistantMsg = msg
-        yield* session.updateMessage(msg)
-        const processor = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: input.sessionID,
-          model,
-        })
-        const result = yield* processor.process({
-          user: { ...userMessage, model: { ...userMessage.model, variant: agent.variant } },
-          agent,
-          sessionID: input.sessionID,
-          tools: {},
-          system: { prefix: "", suffix: "" },
-          maxOutputTokens: summarizerMaxOutputTokens,
-          messages: [
-            ...modelMessages,
-            {
-              role: "user",
-              content: [{ type: "text", text: nextPrompt }],
+        let summarizerMessages = yield* buildSummarizerMessages(model, summarizerCapacity)
+        // Compaction is a side-channel call: unless `compaction.reasoning` is
+        // enabled, `small` + `disableReasoning` skip the user's reasoning
+        // variant and apply ProviderTransform.disableReasoningOptions (lowest
+        // supported tier / off) so thinking cannot burn the output budget.
+        const runSummarizer = Effect.fn("SessionCompaction.runSummarizer")(function* (args: {
+          model: Provider.Model
+          maxOutputTokens: number
+        }) {
+          const ctx = yield* InstanceState.context
+          const msg: MessageV2.Assistant = {
+            id: MessageID.ascending(),
+            role: "assistant",
+            parentID: input.parentID,
+            sessionID: input.sessionID,
+            mode: "compaction",
+            agent: "compaction",
+            // `small` skips the configured variant in llm.ts; this records the
+            // compaction agent's variant for metadata without inheriting the
+            // user's high-effort reasoning variant.
+            variant: agent.variant,
+            summary: true,
+            path: {
+              cwd: ctx.directory,
+              root: ctx.worktree,
             },
-          ],
-          model,
+            cost: 0,
+            tokens: {
+              output: 0,
+              input: 0,
+              reasoning: 0,
+              cache: { read: 0, write: 0 },
+            },
+            modelID: args.model.id,
+            providerID: args.model.providerID,
+            time: {
+              created: Date.now(),
+            },
+          }
+          assistantMsg = msg
+          resolvedModel = args.model
+          yield* session.updateMessage(msg)
+          const processor = yield* processors.create({
+            assistantMessage: msg,
+            sessionID: input.sessionID,
+            model: args.model,
+          })
+          const result = yield* processor.process({
+            user: { ...userMessage, model: { ...userMessage.model, variant: agent.variant } },
+            agent,
+            sessionID: input.sessionID,
+            tools: {},
+            system: { prefix: "", suffix: "" },
+            small: !cc.reasoning,
+            disableReasoning: !cc.reasoning,
+            maxOutputTokens: args.maxOutputTokens,
+            messages: summarizerMessages,
+            model: args.model,
+          })
+          const summary =
+            result === "continue"
+              ? summaryText(
+                  (yield* session.messages({ sessionID: input.sessionID })).find((item) => item.info.id === msg.id) ?? {
+                    info: msg,
+                    parts: [],
+                  },
+                )
+              : undefined
+          return { result, summary, processor, msg }
         })
+
+        let attempt = yield* runSummarizer({ model, maxOutputTokens: summarizerMaxOutputTokens })
+        // Even with minimal reasoning, a configured model may force adaptive
+        // thinking and exhaust the output cap. Retry once on a small model so a
+        // summarizer reasoning overrun does not strand the session.
+        if (attempt.result === "continue" && !attempt.summary && attempt.processor.message.finish === "length") {
+          const fallback = yield* provider.getSmallModel(model.providerID).pipe(
+            Effect.catchDefect((defect) => {
+              log.warn("compaction small model lookup failed", { defect })
+              return Effect.succeed<Provider.Model | undefined>(undefined)
+            }),
+          )
+          if (fallback && (fallback.providerID !== model.providerID || fallback.id !== model.id)) {
+            const fallbackOutputCap = Math.min(ContextBudget.maxOutputTokens(fallback), maxSummaryTokens)
+            if (fallback.limit.context < model.limit.context || fallback.providerID !== model.providerID) {
+              summarizerMessages = yield* buildSummarizerMessages(
+                fallback,
+                Math.max(1000, ContextBudget.usable(cfg, fallback) - fallbackOutputCap),
+              )
+            }
+            yield* session.removeMessage({ sessionID: input.sessionID, messageID: attempt.msg.id })
+            attempt = yield* runSummarizer({
+              model: fallback,
+              maxOutputTokens: fallbackOutputCap,
+            })
+          }
+        }
+        const { result, summary, processor } = attempt
 
         if (result === "compact") {
           processor.message.error = new MessageV2.ContextOverflowError({
@@ -576,16 +633,6 @@ export const layer: Layer.Layer<
           yield* emitEnded("", undefined, "failed", processor.message.error.name ?? "CompactionFailed")
           return "stop" as const
         }
-
-        const summary =
-          result === "continue"
-            ? summaryText(
-                (yield* session.messages({ sessionID: input.sessionID })).find((item) => item.info.id === msg.id) ?? {
-                  info: msg,
-                  parts: [],
-                },
-              )
-            : undefined
 
         if (result === "continue" && !summary && processor.message.finish !== undefined) {
           const reason =

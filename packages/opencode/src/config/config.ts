@@ -392,6 +392,10 @@ export const Info = Schema.Struct({
       summary_max_tokens: Schema.optional(NonNegativeInt).annotate({
         description: `Maximum token budget for the compaction summary, passed both as maxOutputTokens to the compaction LLM call and as the target length hint in the summary prompt. Defaults to min(model output limit, ${COMPACTION_DEFAULTS.maxSummaryTokens}).`,
       }),
+      reasoning: Schema.optional(Schema.Boolean).annotate({
+        description:
+          "Allow reasoning/thinking on the compaction summarizer call (default: false). When disabled, reasoning is turned off where supported, otherwise the lowest supported effort tier is selected to limit how much of the summary output budget thinking consumes.",
+      }),
       autocontinue: Schema.optional(Schema.Boolean).annotate({
         description:
           "After auto-compaction, inject a synthetic 'Continue' message so the model can proceed (default: true). Only applies to auto compaction, not manual /compact.",

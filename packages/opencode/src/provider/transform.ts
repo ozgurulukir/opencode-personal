@@ -614,8 +614,8 @@ export function variants(model: Model): Record<string, Record<string, any>> {
     case "venice-ai-sdk-provider":
     // https://docs.venice.ai/overview/guides/reasoning-models#reasoning-effort
     case "@ai-sdk/openai-compatible":
-      const efforts = [...WIDELY_SUPPORTED_EFFORTS]
-      if (model.api.id.toLowerCase().includes("deepseek-v4")) {
+      const efforts = model.capabilities.reasoningEfforts ?? [...WIDELY_SUPPORTED_EFFORTS]
+      if (!model.capabilities.reasoningEfforts && model.api.id.toLowerCase().includes("deepseek-v4")) {
         efforts.push("max")
       }
       return Object.fromEntries(efforts.map((effort) => [effort, { reasoningEffort: effort }]))
@@ -1022,6 +1022,54 @@ export function smallOptions(model: Model) {
   }
 
   return {}
+}
+
+// Provider-native options that turn reasoning/thinking off for side-channel
+// calls (compaction with `compaction.reasoning: false`). Uses the lowest tier
+// the model actually exposes — "none" where supported, otherwise "minimal" /
+// "low" — because older models 400 on unsupported effort tiers. Applied last
+// in llm.ts so a configured high-effort variant cannot re-enable thinking.
+export function disableReasoningOptions(model: Model): Record<string, any> {
+  if (!model.capabilities.reasoning) return {}
+  const options: Record<string, any> = smallOptions(model)
+  const id = model.api.id.toLowerCase()
+
+  // Catalog effort tiers are authoritative when present: an empty list means
+  // the model declares no effort tiers, so fall back to the ID/date heuristic.
+  const catalogEfforts = model.capabilities.reasoningEfforts?.length ? model.capabilities.reasoningEfforts : undefined
+
+  if (model.api.npm === "@ai-sdk/openai" || (model.api.npm === "ai-gateway-provider" && id.startsWith("openai/"))) {
+    const efforts = catalogEfforts ?? openaiReasoningEfforts(model.api.id, model.release_date)
+    if (efforts[0]) options.reasoningEffort = efforts[0]
+  }
+  if (model.api.npm === "@ai-sdk/azure") {
+    const fallback = GPT5_FAMILY_RE.test(id) && gpt5Version(id) === undefined ? "minimal" : "low"
+    options.reasoningEffort = catalogEfforts?.includes(fallback) ? fallback : (catalogEfforts?.[0] ?? fallback)
+  }
+  if (model.api.npm === "@ai-sdk/anthropic" || model.api.npm === "@ai-sdk/google-vertex/anthropic") {
+    options.thinking = { type: "disabled", budgetTokens: undefined }
+  }
+  if (model.api.npm === "@ai-sdk/google" || model.api.npm === "@ai-sdk/google-vertex") {
+    options.thinkingConfig = { ...googleSmallThinkingConfig(model.api.id), includeThoughts: false }
+  }
+  if (model.api.npm === "@openrouter/ai-sdk-provider" || model.api.npm === "@llmgateway/ai-sdk-provider") {
+    // Clears the `reasoningEffort: "minimal"` that smallOptions sets for
+    // openrouter/llmgateway providerIDs; merged user options are applied later.
+    delete options.reasoningEffort
+    options.reasoning = { enabled: false, effort: undefined }
+  }
+  // OpenAI-compatible endpoints (e.g. opencode-go/hy4-flash) declare their
+  // effort tiers in the catalog; pick the lowest ("none" when supported) so
+  // the provider default cannot spend the output budget on thinking. Skip the
+  // effort entirely when the catalog explicitly declares none (variants() is empty).
+  if (model.api.npm === "@ai-sdk/openai-compatible") {
+    if (model.capabilities.reasoningEfforts?.length) {
+      options.reasoningEffort = model.capabilities.reasoningEfforts[0]
+    } else if (!model.capabilities.reasoningEfforts) {
+      options.reasoningEffort = "low"
+    }
+  }
+  return options
 }
 
 // Maps model ID prefix to provider slug used in providerOptions.

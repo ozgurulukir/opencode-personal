@@ -676,6 +676,7 @@ You can control context compaction behavior through the `compaction` option.
 - `preserve_recent_tokens` - Maximum number of tokens from recent turns to preserve verbatim. When omitted, the budget is calculated automatically.
 - `min_preserve_recent_tokens` / `max_preserve_recent_tokens` - Lower and upper bounds for the automatically calculated recent-turn token budget (defaults: `2000` and `8000`).
 - `summary_max_tokens` - Maximum token budget for the compaction summary, passed both as `maxOutputTokens` to the compaction LLM call and as the target length hint in the summary prompt. Defaults to `min(model output limit, 8000)`.
+- `reasoning` - Allow reasoning/thinking on the compaction summarizer call (default: `false`). When disabled, reasoning is turned off where the provider supports it, otherwise the lowest supported effort tier is selected to limit how much of the summary output budget thinking consumes.
 - `prune_minimum_tokens` - Minimum token savings required before pruning old tool output (default: `20000`).
 - `prune_protect_tokens` - Number of recent tool-output tokens protected from pruning (default: `40000`).
 - `tool_output_max_chars` - Maximum characters of each tool output used during compaction tail size estimation and summarizer context truncation (default: `2000`).

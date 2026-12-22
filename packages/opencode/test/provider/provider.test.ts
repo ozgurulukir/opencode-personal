@@ -16,7 +16,7 @@ import { Auth } from "../../src/auth"
 import { ProviderID, ModelID } from "../../src/provider/schema"
 import { Filesystem } from "@/util/filesystem"
 import { Env } from "../../src/env"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { AppRuntime } from "../../src/effect/app-runtime"
 import { makeRuntime } from "../../src/effect/run-service"
 
@@ -2197,6 +2197,38 @@ test("models.dev normalization fills required response fields", () => {
   expect(model.capabilities.attachment).toBe(false)
   expect(model.capabilities.toolcall).toBe(true)
   expect(model.release_date).toBe("")
+})
+
+test("models.dev normalization tolerates malformed reasoning_options metadata", () => {
+  const base = {
+    id: "gateway",
+    name: "Gateway",
+    env: [],
+    models: {
+      mixed: {
+        id: "mixed",
+        name: "Mixed",
+        release_date: "2026-01-01",
+        attachment: false,
+        reasoning: true,
+        tool_call: true,
+        reasoning_options: ["malformed", { type: "effort", values: ["none", 42, "high"] }],
+      },
+      nonArray: {
+        id: "nonArray",
+        name: "Non-array",
+        release_date: "2026-01-01",
+        attachment: false,
+        reasoning: true,
+        tool_call: true,
+        reasoning_options: "bad",
+      },
+    },
+  }
+  const decoded = Schema.decodeUnknownSync(ModelsDev.Provider)(base)
+  const models = Provider.fromModelsDevProvider(decoded).models
+  expect(models["mixed"].capabilities.reasoningEfforts).toEqual(["none", "high"])
+  expect(models["nonArray"].capabilities.reasoningEfforts).toBeUndefined()
 })
 
 test("model variants are generated for reasoning models", async () => {

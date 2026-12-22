@@ -32,6 +32,9 @@ export const Model = Schema.Struct({
   release_date: Schema.String,
   attachment: Schema.Boolean,
   reasoning: Schema.Boolean,
+  // Unvalidated remote capability metadata: a single malformed entry must not
+  // reject the whole catalog. Extracted defensively in fromModelsDevModel.
+  reasoning_options: Schema.optional(Schema.Unknown),
   // models.dev omits `temperature` for models that do not support it.
   temperature: Schema.optional(Schema.Boolean),
   tool_call: Schema.Boolean,
