@@ -308,7 +308,15 @@ describe("sync HttpApi", () => {
     })
 
     const dropped = await replay(tmp.path, headers, event("dropped"))
-    expect(dropped.status).toBe(200)
+    expect(dropped.status).toBe(400)
+    const droppedBody = (await dropped.json()) as { name?: string; data?: { message?: string } }
+    expect(droppedBody.name).toBe("BadRequest")
+    expect(droppedBody.data?.message).toContain("fenced")
+    expect(nextSeq(session.id)).toBe(seq)
+    expect(sessionMessages(session.id).filter((item) => item.type === "synthetic")).toHaveLength(0)
+
+    const wrongOwner = await replay(tmp.path, headers, event("wrong owner"), "owner-2")
+    expect(wrongOwner.status).toBe(400)
     expect(nextSeq(session.id)).toBe(seq)
     expect(sessionMessages(session.id).filter((item) => item.type === "synthetic")).toHaveLength(0)
 
