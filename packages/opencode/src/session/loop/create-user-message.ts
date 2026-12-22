@@ -53,6 +53,47 @@ export interface CreateUserMessageDeps {
   sessions: Session.Interface
 }
 
+const MAX_SYMBOL_DEPTH = 32
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null
+
+// LSP lines are 0-based; the caller converts the found lines to the 1-based
+// selection space exactly once. Both symbol shapes are handled at every
+// level: hierarchical symbols carry `range`, flat symbols `location.range`.
+function symbolLines(node: Record<string, unknown>): { startLine: number; endLine: number } | undefined {
+  const range = isRecord(node.range)
+    ? node.range
+    : isRecord(node.location) && isRecord(node.location.range)
+      ? node.location.range
+      : undefined
+  if (!range || !isRecord(range.start) || typeof range.start.line !== "number") return undefined
+  const endLine = isRecord(range.end) && typeof range.end.line === "number" ? range.end.line : range.start.line
+  return { startLine: range.start.line, endLine }
+}
+
+// Post-order walk: children are checked before the node itself so a nested
+// symbol starting on the selection line wins over an enclosing root (e.g. a
+// whole-file module symbol) starting on the same line. The depth bound also
+// terminates cyclic payloads from misbehaving servers.
+function findSymbolRange(
+  symbols: readonly unknown[],
+  start: number,
+  depth = 0,
+): { startLine: number; endLine: number } | undefined {
+  if (depth > MAX_SYMBOL_DEPTH) return undefined
+  for (const symbol of symbols) {
+    if (!isRecord(symbol)) continue
+    if (Array.isArray(symbol.children)) {
+      const found = findSymbolRange(symbol.children, start, depth + 1)
+      if (found) return found
+    }
+    const lines = symbolLines(symbol)
+    if (lines && lines.startLine + 1 === start) return lines
+  }
+  return undefined
+}
+
 export const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(function* (
   deps: CreateUserMessageDeps,
   input: PromptInput,
@@ -252,16 +293,10 @@ export const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(fu
               let end = range.end ? parseInt(range.end) : undefined
               if (start === end) {
                 const symbols = yield* deps.lsp.documentSymbol(filePathURI).pipe(Effect.catch(() => Effect.succeed([])))
-                for (const symbol of symbols) {
-                  let r: LSP.Range | undefined
-                  if ("range" in symbol) r = symbol.range
-                  else if ("location" in symbol) r = symbol.location.range
-                  // Selection lines are 1-based; LSP lines are 0-based.
-                  if (r?.start?.line != null && r.start.line + 1 === start) {
-                    start = r.start.line + 1
-                    end = (r.end?.line ?? r.start.line) + 1
-                    break
-                  }
+                const found = findSymbolRange(symbols, start)
+                if (found) {
+                  start = found.startLine + 1
+                  end = found.endLine + 1
                 }
               }
               offset = Math.max(start, 1)
