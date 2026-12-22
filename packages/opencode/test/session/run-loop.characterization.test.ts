@@ -900,7 +900,7 @@ describe("runLoop characterization", () => {
             const routed = (input: LLM.StreamInput) =>
               input.small
                 ? replyText("Seeded compaction title")
-                : Stream.unwrap(Effect.sleep("25 millis").pipe(Effect.as(replyText(""))))
+                : Stream.unwrap(Effect.sleep("250 millis").pipe(Effect.as(replyText(""))))
             llm.push(routed)
             llm.push(routed)
 
