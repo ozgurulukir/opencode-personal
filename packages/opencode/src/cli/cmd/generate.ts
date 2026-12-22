@@ -29,8 +29,9 @@ export const GenerateCommand = {
     }
     const raw = JSON.stringify(specs, null, 2)
 
-    // Format through prettier so output is byte-identical to committed file
-    // regardless of whether ./script/format.ts runs afterward.
+    // Format through prettier so the SDK generator receives stable,
+    // consistently formatted JSON regardless of whether ./script/format.ts
+    // runs afterward.
     const prettier = await import("prettier")
     const babel = await import("prettier/plugins/babel")
     const estree = await import("prettier/plugins/estree")
