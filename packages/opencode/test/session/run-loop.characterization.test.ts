@@ -849,6 +849,71 @@ describe("runLoop characterization", () => {
       ),
     30_000,
   )
+
+  // ---------------------------------------------------------------------------
+  // Title generation must survive a compaction stop: the title fork runs
+  // before the task branches, so a compaction returning "stop" (empty
+  // summary) cannot lose the session title. The seeded turn carries the
+  // compaction task and is the session's only real user message, which is
+  // what title.ts's guards require. The stub is content-routed because the
+  // title fork races the compaction summary call for the shared queue:
+  // title calls carry `small: true`; everything else gets the delayed empty
+  // reply that forces the stop (the delay lets the forked title fiber
+  // finish before the run scope closes on loop exit).
+  // ---------------------------------------------------------------------------
+  it.live(
+    "generates the session title even when compaction stops the loop",
+    () =>
+      provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            llm.reset()
+            const prompt = yield* SessionPrompt.Service
+            const sessions = yield* Session.Service
+            // No title: the default "New session - ..." title is what
+            // title.ts's isDefaultTitle guard accepts.
+            const chat = yield* sessions.create({ permission: ALLOW_ALL })
+
+            const seeded = yield* sessions.updateMessage({
+              id: MessageID.ascending(),
+              role: "user",
+              sessionID: chat.id,
+              agent: "build",
+              model: ref,
+              time: { created: Date.now() },
+            })
+            yield* sessions.updatePart({
+              id: PartID.ascending(),
+              messageID: seeded.id,
+              sessionID: chat.id,
+              type: "text",
+              text: "seeded turn needing a title",
+            })
+            yield* sessions.updatePart({
+              id: PartID.ascending(),
+              messageID: seeded.id,
+              sessionID: chat.id,
+              type: "compaction",
+              auto: true,
+            })
+
+            const routed = (input: LLM.StreamInput) =>
+              input.small
+                ? replyText("Seeded compaction title")
+                : Stream.unwrap(Effect.sleep("250 millis").pipe(Effect.as(replyText(""))))
+            llm.push(routed)
+            llm.push(routed)
+
+            yield* prompt.loop({ sessionID: chat.id })
+
+            expect(llm.calls).toBe(2)
+            const after = yield* sessions.get(chat.id)
+            expect(after.title).toBe("Seeded compaction title")
+          }),
+        { git: true, config: cfg },
+      ),
+    30_000,
+  )
 })
 
 // ID generators use the ascending factories from session/schema

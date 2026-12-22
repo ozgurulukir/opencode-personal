@@ -83,6 +83,7 @@ export const runLoop: (deps: RunLoopDeps, sessionID: SessionID) => Effect.Effect
   const slog = elog.with({ sessionID })
   let structured: unknown
   let step = 0
+  let titleForked = false
   let consecutiveAutoCompactions = 0
   let lastPrunedId: MessageID | undefined
   const session = yield* deps.sessions.get(sessionID).pipe(Effect.orDie)
@@ -127,6 +128,23 @@ export const runLoop: (deps: RunLoopDeps, sessionID: SessionID) => Effect.Effect
       ) {
         yield* slog.info("exiting loop")
         break
+      }
+
+      // Fork title generation before the task branches below: a compaction
+      // task that stops the loop must not be able to lose the session title.
+      // The title guards (default title, exactly one real user message) keep
+      // this safe to attempt on any iteration; `titleForked` makes it once.
+      if (!titleForked) {
+        titleForked = true
+        yield* title(
+          { agents: deps.agents, provider: deps.provider, llm: deps.llm, sessions: deps.sessions },
+          {
+            session,
+            modelID: lastUser.model.modelID,
+            providerID: lastUser.model.providerID,
+            history: msgs,
+          },
+        ).pipe(Effect.ignore, Effect.forkIn(runScope))
       }
 
       const model = yield* getModel(
@@ -198,19 +216,10 @@ export const runLoop: (deps: RunLoopDeps, sessionID: SessionID) => Effect.Effect
 
       // Count only iterations that reach the model call: subtask, compaction
       // and prune iterations above `continue` without one and must not
-      // consume the agent's step budget. The step===1 side effects (title
-      // fork here, summary fork below) stay tied to the first model turn.
+      // consume the agent's step budget. The step===1 summary fork below
+      // stays tied to the first model turn; the title fork runs before the
+      // task branches above so a compaction stop cannot lose it.
       step++
-      if (step === 1)
-        yield* title(
-          { agents: deps.agents, provider: deps.provider, llm: deps.llm, sessions: deps.sessions },
-          {
-            session,
-            modelID: lastUser.model.modelID,
-            providerID: lastUser.model.providerID,
-            history: msgs,
-          },
-        ).pipe(Effect.ignore, Effect.forkIn(runScope))
 
       const agent = yield* requireAgent(deps, lastUser.agent, sessionID)
       const maxSteps = agent.steps ?? Infinity
