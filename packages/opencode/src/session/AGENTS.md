@@ -118,7 +118,7 @@ The double-compaction guard lives in `session/compaction-trigger.ts` (`isCurrent
 
 ### `summary_max_tokens` config — summary budget is now configurable
 
-`summaryBudget` — now hosted at `@opencode-ai/sdk/v2/context-budget` (imported by `compaction.ts`, was `compaction.ts:150`) — the compaction summary length was previously unbounded (model decided). Now: `cc.summaryMaxTokens ?? min(maxOutputTokens, maxSummaryTokens)`. Config key `compaction.summary_max_tokens` overrides; default caps at `min(model output limit, 8000)`. The `buildPrompt` function (`compaction.ts:121`) appends `Target length: under N tokens.` to the template when a budget is set, and `maxSummaryTokens` is also passed as `maxOutputTokens` to `processor.process`.
+`summaryBudget` — now hosted at `@opencode-ai/sdk/v2/context-budget` (imported by `compaction.ts`, was `compaction.ts:150`) — the compaction summary length was previously unbounded (model decided). Now: `cc.summaryMaxTokens ?? min(maxOutputTokens, 8000)` (`summaryBudget(model, cc)`). Config key `compaction.summary_max_tokens` overrides; default caps at `min(model output limit, 8000)`. The `buildPrompt` function (`compaction.ts:121`) appends `Target length: under N tokens.` to the template when a budget is set, and `maxSummaryTokens` is also passed as `maxOutputTokens` to `processor.process`. The small-model fallback retry uses `min(ContextBudget.maxOutputTokens(fallback), maxSummaryTokens)` — it never raises the configured summary cap.
 
 ### `autocontinue` only fires on auto compaction
 
@@ -136,25 +136,34 @@ The double-compaction guard lives in `session/compaction-trigger.ts` (`isCurrent
 
 `compaction.reasoning` (default `false`) controls reasoning on the summarizer call. When off,
 `compaction.ts` passes `small: true` + `disableReasoning: true` to `SessionProcessor.process`;
-`LLM.run` applies `ProviderTransform.disableReasoningOptions` **last** (after `model.options`,
-`agent.options`, and `variant`) so configured high-effort options cannot re-enable thinking.
-`disableReasoningOptions` builds on `smallOptions` and uses the lowest tier the model exposes —
-`"none"` when supported, otherwise `"minimal"`/`"low"`, Anthropic `thinking: { type: "disabled" }`,
-Google `includeThoughts: false`, OpenRouter `reasoning: { enabled: false }`, and for
-`@ai-sdk/openai-compatible` the lowest tier from `capabilities.reasoningEfforts` (propagated from
-models.dev `reasoning_options`, e.g. `opencode-go/hy4-flash` → `"none"`) — avoiding 400s on
-unsupported effort tiers.
+`small: true` skips `agent.compaction.variant` (and every variant) in `LLM.run`, which then applies
+`ProviderTransform.disableReasoningOptions` **last** among option layers (after `model.options`,
+`agent.options`, and `variant` — empty under `small: true`) so configured high-effort options
+cannot re-enable thinking. Note the `chat.params` plugin hook runs _after_ `disableReasoningOptions`
+and can still override `options` or `maxOutputTokens`.
+
+`disableReasoningOptions` builds on `smallOptions` and turns reasoning off where the provider
+supports it, otherwise selects the lowest supported effort tier — `"none"` when supported,
+`"minimal"`/`"low"`, Anthropic `thinking: { type: "disabled" }`, Google `includeThoughts: false`,
+OpenRouter `reasoning: { enabled: false }`. For `@ai-sdk/openai`, `ai-gateway-provider` (`openai/`
+ids), `@ai-sdk/azure`, and `@ai-sdk/openai-compatible`, catalog
+`capabilities.reasoningEfforts` (from models.dev `reasoning_options`) takes precedence over the
+hardcoded effort defaults, avoiding 400s on unsupported tiers and ensuring a minimum tier is
+always sent (e.g. `"low"` for `gpt-6.3-astra`, `"medium"` for `gpt-5.4-pro`). An empty
+`reasoningEfforts: []` sends no effort; variants catalog efforts apply to 6 providers in
+`ProviderTransform.variants`' switch.
 
 Provider defaults in `ProviderTransform.options` (e.g. `gpt-5` `reasoningEffort: "medium"`,
 `gemini-3` `thinkingLevel: "high"`) otherwise spend the shared `maxOutputTokens` budget on
 thinking and finish with `finishReason: "length"` before emitting summary text — the
 `"Compaction summary hit output token limit before producing text"` failure. With reasoning off,
-the summarizer's output cap is `summaryBudget` (8K); with `compaction.reasoning: true`, reasoning
-models get their full output cap as before. If a summarizer still hits `finish: "length"` with no
-text, compaction removes the empty summary assistant and retries once with
-`provider.getSmallModel(model.providerID)` before reporting an error.
-`run-loop.characterization.test.ts` routes title vs compaction calls by `agent.name` because
-both now carry `small: true`.
+the summarizer's output cap is `summaryBudget` (`min(maxOutputTokens, 8000)` or
+`summary_max_tokens`); with `compaction.reasoning: true`, reasoning models get their full output
+cap as before. If a summarizer still hits `finish: "length"` with no text, compaction removes the
+empty summary assistant and retries once with `provider.getSmallModel(model.providerID)`, honoring
+the configured summary cap and replanning the head when the fallback's context limit or provider
+differs, before reporting an error. `run-loop.characterization.test.ts` routes title vs compaction
+calls by `agent.name` because both now carry `small: true`.
 
 ### `SUMMARY_TEMPLATE` — tool call shorthand and file roles
 

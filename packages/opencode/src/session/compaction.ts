@@ -468,46 +468,55 @@ export const layer: Layer.Layer<
         // Memoizes the last conversion so the summarizer input reuses the one
         // planHead already estimated instead of repeating the (potentially
         // large) head conversion + stringify.
-        let last: { head: MessageV2.WithParts[]; chars: number; tokens: number; modelMessages: ModelMessage[] } | undefined
-        const estimateHead = (head: MessageV2.WithParts[], toolOutputMaxChars: number) => {
-          if (last && last.head === head && last.chars === toolOutputMaxChars) return Effect.succeed(last.tokens)
-          return Effect.map(
-            MessageV2.toModelMessagesEffect(head, model, { stripMedia: true, toolOutputMaxChars }),
-            (modelMessages) => {
-              last = { head, chars: toolOutputMaxChars, tokens: Token.estimate(JSON.stringify(modelMessages)), modelMessages }
-              return last.tokens
-            },
-          )
-        }
-        const headPlan = yield* CompactionShared.planHead({
-          head: msgs,
-          promptTokens: Token.estimate(nextPrompt),
-          summarizerCapacity,
-          toolOutputMaxChars: cc.toolOutputMaxChars,
-          estimate: estimateHead,
-        })
-        if (headPlan.dropped > 0) {
-          log.info("compaction head truncated for summarizer", {
-            dropped: headPlan.dropped,
-            headTokens: headPlan.headTokens,
-            summarizerCapacity,
-          })
-        }
-        // The final head is identical to planHead's last estimate input, so the
-        // memo above always hits; the fallback covers the degenerate empty-head case.
-        const modelMessages = yield* (
-          last && last.head === headPlan.head && last.chars === headPlan.toolOutputMaxChars
-            ? Effect.succeed(last.modelMessages)
-            : MessageV2.toModelMessagesEffect(headPlan.head, model, {
+        const buildSummarizerMessages = (target: Provider.Model, capacity: number) =>
+          Effect.gen(function* () {
+            let last:
+              { head: MessageV2.WithParts[]; chars: number; tokens: number; modelMessages: ModelMessage[] } | undefined
+            const estimateHead = (head: MessageV2.WithParts[], toolOutputMaxChars: number) => {
+              if (last && last.head === head && last.chars === toolOutputMaxChars) return Effect.succeed(last.tokens)
+              return Effect.map(
+                MessageV2.toModelMessagesEffect(head, target, { stripMedia: true, toolOutputMaxChars }),
+                (modelMessages) => {
+                  last = {
+                    head,
+                    chars: toolOutputMaxChars,
+                    tokens: Token.estimate(JSON.stringify(modelMessages)),
+                    modelMessages,
+                  }
+                  return last.tokens
+                },
+              )
+            }
+            const headPlan = yield* CompactionShared.planHead({
+              head: msgs,
+              promptTokens: Token.estimate(nextPrompt),
+              summarizerCapacity: capacity,
+              toolOutputMaxChars: cc.toolOutputMaxChars,
+              estimate: estimateHead,
+            })
+            if (headPlan.dropped > 0) {
+              log.info("compaction head truncated for summarizer", {
+                dropped: headPlan.dropped,
+                headTokens: headPlan.headTokens,
+                summarizerCapacity: capacity,
+              })
+            }
+            // The final head is identical to planHead's last estimate input, so
+            // the memo above always hits; the fallback covers the degenerate empty-head case.
+            const memo =
+              last && last.head === headPlan.head && last.chars === headPlan.toolOutputMaxChars
+                ? last.modelMessages
+                : undefined
+            const modelMessages =
+              memo ??
+              (yield* MessageV2.toModelMessagesEffect(headPlan.head, target, {
                 stripMedia: true,
                 toolOutputMaxChars: headPlan.toolOutputMaxChars,
-              })
-        )
+              }))
+            return [...modelMessages, { role: "user", content: [{ type: "text", text: nextPrompt }] }] as ModelMessage[]
+          })
 
-        const summarizerMessages: ModelMessage[] = [
-          ...modelMessages,
-          { role: "user", content: [{ type: "text", text: nextPrompt }] },
-        ]
+        let summarizerMessages = yield* buildSummarizerMessages(model, summarizerCapacity)
         // Compaction is a side-channel call: unless `compaction.reasoning` is
         // enabled, `small` + `disableReasoning` skip the user's reasoning
         // variant and apply ProviderTransform.disableReasoningOptions (lowest
@@ -524,8 +533,9 @@ export const layer: Layer.Layer<
             sessionID: input.sessionID,
             mode: "compaction",
             agent: "compaction",
-            // Respect explicit agent.compaction.variant if configured, but do not
-            // inherit the user's high-effort reasoning variant on compaction.
+            // `small` skips the configured variant in llm.ts; this records the
+            // compaction agent's variant for metadata without inheriting the
+            // user's high-effort reasoning variant.
             variant: agent.variant,
             summary: true,
             path: {
@@ -589,10 +599,17 @@ export const layer: Layer.Layer<
             }),
           )
           if (fallback && (fallback.providerID !== model.providerID || fallback.id !== model.id)) {
+            const fallbackOutputCap = Math.min(ContextBudget.maxOutputTokens(fallback), maxSummaryTokens)
+            if (fallback.limit.context < model.limit.context || fallback.providerID !== model.providerID) {
+              summarizerMessages = yield* buildSummarizerMessages(
+                fallback,
+                Math.max(1000, ContextBudget.usable(cfg, fallback) - fallbackOutputCap),
+              )
+            }
             yield* session.removeMessage({ sessionID: input.sessionID, messageID: attempt.msg.id })
             attempt = yield* runSummarizer({
               model: fallback,
-              maxOutputTokens: ContextBudget.maxOutputTokens(fallback),
+              maxOutputTokens: fallbackOutputCap,
             })
           }
         }

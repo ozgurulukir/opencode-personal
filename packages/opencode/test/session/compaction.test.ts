@@ -2452,14 +2452,18 @@ describe("session.compaction.process", () => {
       const ended: Array<Record<string, unknown>> = []
       const stub = llm()
       stub.push(
-        reply("", (input) => {
-          calls.push({
-            small: input.small,
-            disableReasoning: input.disableReasoning,
-            modelID: input.model.id,
-            maxOutputTokens: input.maxOutputTokens,
-          })
-        }, "length"),
+        reply(
+          "",
+          (input) => {
+            calls.push({
+              small: input.small,
+              disableReasoning: input.disableReasoning,
+              modelID: input.model.id,
+              maxOutputTokens: input.maxOutputTokens,
+            })
+          },
+          "length",
+        ),
       )
       stub.push(
         reply("fallback summary", (input) => {
@@ -2534,6 +2538,64 @@ describe("session.compaction.process", () => {
           }),
           sync: trackEnded((payload) => {
             if (payload) ended.push(payload)
+          }),
+        }),
+      )
+    },
+    { git: true },
+  )
+
+  itCompaction.instance(
+    "caps the small-model fallback retry with summary_max_tokens",
+    () => {
+      const caps: number[] = []
+      const stub = llm()
+      stub.push(reply("", (input) => caps.push(input.maxOutputTokens ?? -1), "length"))
+      stub.push(reply("fallback summary", (input) => caps.push(input.maxOutputTokens ?? -1)))
+
+      return Effect.gen(function* () {
+        const ssn = yield* SessionNs.Service
+        const session = yield* ssn.create({})
+        yield* createUserMessage(session.id, "turn 1")
+        const parentMsg = yield* ssn.updateMessage({
+          id: MessageID.ascending(),
+          role: "user",
+          model: { ...ref, variant: "high" },
+          sessionID: session.id,
+          agent: "build",
+          time: { created: Date.now() },
+        })
+        yield* ssn.updatePart({
+          id: PartID.ascending(),
+          messageID: parentMsg.id,
+          sessionID: session.id,
+          type: "compaction",
+          auto: false,
+        })
+        const msgs = yield* ssn.messages({ sessionID: session.id })
+        const outcome = yield* SessionCompaction.use.process({
+          parentID: parentMsg.id,
+          messages: msgs,
+          sessionID: session.id,
+          auto: false,
+        })
+
+        expect(outcome).toBe("continue")
+        expect(caps).toEqual([1200, 1200])
+      }).pipe(
+        withCompaction({
+          llm: stub.layer,
+          config: cfg({ summary_max_tokens: 1200 }),
+          provider: ProviderTest.fake({
+            model: (() => {
+              const base = createModel({ context: 100_000, output: 32_000 })
+              return { ...base, capabilities: { ...base.capabilities, reasoning: true } }
+            })(),
+            getSmallModel: () =>
+              Effect.succeed({
+                ...createModel({ context: 32_000, output: 8_000 }),
+                id: ModelID.make("test-small"),
+              }),
           }),
         }),
       )

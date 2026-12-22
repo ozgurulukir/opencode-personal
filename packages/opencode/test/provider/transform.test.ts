@@ -2465,7 +2465,7 @@ describe("ProviderTransform gpt-5 default effort invariant", () => {
     for (const apiId of gpt5Fixtures) {
       const model = fixture(apiId)
       const effort = ProviderTransform.disableReasoningOptions(model).reasoningEffort
-      if (effort === undefined) continue
+      expect(effort).toBeDefined()
       expect(Object.keys(ProviderTransform.variants(model))).toContain(effort)
     }
   })
@@ -2533,13 +2533,77 @@ describe("ProviderTransform.disableReasoningOptions - provider-native off", () =
   })
 
   test("falls back to low when OpenAI-compatible model declares no effort tiers", () => {
-    expect(ProviderTransform.disableReasoningOptions(fixture("@ai-sdk/openai-compatible", "some-reasoning-model"))).toEqual({
+    expect(
+      ProviderTransform.disableReasoningOptions(fixture("@ai-sdk/openai-compatible", "some-reasoning-model")),
+    ).toEqual({
       reasoningEffort: "low",
     })
   })
 
+  test("sends no effort when OpenAI-compatible catalog explicitly declares empty effort tiers", () => {
+    const model = {
+      ...fixture("@ai-sdk/openai-compatible", "gpt-6.3-astra"),
+      capabilities: { ...base.capabilities, reasoningEfforts: [] },
+    }
+    expect(ProviderTransform.variants(model)).toEqual({})
+    expect(ProviderTransform.disableReasoningOptions(model).reasoningEffort).toBeUndefined()
+  })
+
+  test("uses lowest catalog effort for OpenAI models instead of sending unsupported none", () => {
+    const model = {
+      ...fixture("@ai-sdk/openai", "gpt-6.3-astra"),
+      release_date: "2026-12-11",
+      capabilities: { ...base.capabilities, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+    }
+    expect(ProviderTransform.disableReasoningOptions(model).reasoningEffort).toBe("low")
+  })
+
+  test("sends lowest supported tier for OpenAI pro models whose catalog omits none and low", () => {
+    const model = {
+      ...fixture("@ai-sdk/openai", "gpt-5.4-pro"),
+      release_date: "2026-03-05",
+      capabilities: { ...base.capabilities, reasoningEfforts: ["medium", "high", "xhigh"] },
+    }
+    expect(ProviderTransform.disableReasoningOptions(model).reasoningEffort).toBe("medium")
+  })
+
+  test("uses catalog effort tiers for Cloudflare AI Gateway OpenAI models", () => {
+    const astra = {
+      ...fixture("ai-gateway-provider", "openai/gpt-6.3-astra"),
+      release_date: "2026-12-11",
+      capabilities: { ...base.capabilities, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+    }
+    const pro = {
+      ...fixture("ai-gateway-provider", "openai/gpt-5.4-pro"),
+      release_date: "2026-03-05",
+      capabilities: { ...base.capabilities, reasoningEfforts: ["medium", "high", "xhigh"] },
+    }
+    expect(ProviderTransform.disableReasoningOptions(astra).reasoningEffort).toBe("low")
+    expect(ProviderTransform.disableReasoningOptions(pro).reasoningEffort).toBe("medium")
+  })
+
+  test("respects catalog effort tiers for Azure models", () => {
+    const astra = {
+      ...fixture("@ai-sdk/azure", "gpt-6.3-astra"),
+      capabilities: { ...base.capabilities, reasoningEfforts: ["low", "medium", "high", "xhigh", "max"] },
+    }
+    const pro = {
+      ...fixture("@ai-sdk/azure", "gpt-5.4-pro"),
+      capabilities: { ...base.capabilities, reasoningEfforts: ["medium", "high", "xhigh"] },
+    }
+    const gpt5 = {
+      ...fixture("@ai-sdk/azure", "gpt-5"),
+      capabilities: { ...base.capabilities, reasoningEfforts: ["minimal", "low", "medium", "high"] },
+    }
+    expect(ProviderTransform.disableReasoningOptions(astra).reasoningEffort).toBe("low")
+    expect(ProviderTransform.disableReasoningOptions(pro).reasoningEffort).toBe("medium")
+    expect(ProviderTransform.disableReasoningOptions(gpt5).reasoningEffort).toBe("minimal")
+  })
+
   test("returns empty options for models without reasoning capability", () => {
-    expect(ProviderTransform.disableReasoningOptions({ ...base, capabilities: { ...base.capabilities, reasoning: false } })).toEqual({})
+    expect(
+      ProviderTransform.disableReasoningOptions({ ...base, capabilities: { ...base.capabilities, reasoning: false } }),
+    ).toEqual({})
   })
 })
 

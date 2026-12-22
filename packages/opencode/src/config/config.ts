@@ -394,7 +394,7 @@ export const Info = Schema.Struct({
       }),
       reasoning: Schema.optional(Schema.Boolean).annotate({
         description:
-          "Allow reasoning/thinking on the compaction summarizer call (default: false). By default reasoning is disabled or set to the lowest tier the model supports so thinking cannot consume the summary output budget.",
+          "Allow reasoning/thinking on the compaction summarizer call (default: false). When disabled, reasoning is turned off where supported, otherwise the lowest supported effort tier is selected to limit how much of the summary output budget thinking consumes.",
       }),
       autocontinue: Schema.optional(Schema.Boolean).annotate({
         description:

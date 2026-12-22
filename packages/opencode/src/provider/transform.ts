@@ -1034,15 +1034,17 @@ export function disableReasoningOptions(model: Model): Record<string, any> {
   const options: Record<string, any> = smallOptions(model)
   const id = model.api.id.toLowerCase()
 
-  if (
-    model.api.npm === "@ai-sdk/openai" ||
-    (model.api.npm === "ai-gateway-provider" && id.startsWith("openai/"))
-  ) {
-    const efforts = openaiReasoningEfforts(model.api.id, model.release_date)
-    if (efforts[0] === "none") options.reasoningEffort = "none"
+  // Catalog effort tiers are authoritative when present: an empty list means
+  // the model declares no effort tiers, so fall back to the ID/date heuristic.
+  const catalogEfforts = model.capabilities.reasoningEfforts?.length ? model.capabilities.reasoningEfforts : undefined
+
+  if (model.api.npm === "@ai-sdk/openai" || (model.api.npm === "ai-gateway-provider" && id.startsWith("openai/"))) {
+    const efforts = catalogEfforts ?? openaiReasoningEfforts(model.api.id, model.release_date)
+    if (efforts[0]) options.reasoningEffort = efforts[0]
   }
   if (model.api.npm === "@ai-sdk/azure") {
-    options.reasoningEffort = GPT5_FAMILY_RE.test(id) && gpt5Version(id) === undefined ? "minimal" : "low"
+    const fallback = GPT5_FAMILY_RE.test(id) && gpt5Version(id) === undefined ? "minimal" : "low"
+    options.reasoningEffort = catalogEfforts?.includes(fallback) ? fallback : (catalogEfforts?.[0] ?? fallback)
   }
   if (model.api.npm === "@ai-sdk/anthropic" || model.api.npm === "@ai-sdk/google-vertex/anthropic") {
     options.thinking = { type: "disabled", budgetTokens: undefined }
@@ -1051,14 +1053,21 @@ export function disableReasoningOptions(model: Model): Record<string, any> {
     options.thinkingConfig = { ...googleSmallThinkingConfig(model.api.id), includeThoughts: false }
   }
   if (model.api.npm === "@openrouter/ai-sdk-provider" || model.api.npm === "@llmgateway/ai-sdk-provider") {
+    // Clears the `reasoningEffort: "minimal"` that smallOptions sets for
+    // openrouter/llmgateway providerIDs; merged user options are applied later.
     delete options.reasoningEffort
     options.reasoning = { enabled: false, effort: undefined }
   }
   // OpenAI-compatible endpoints (e.g. opencode-go/hy4-flash) declare their
   // effort tiers in the catalog; pick the lowest ("none" when supported) so
-  // the provider default cannot spend the output budget on thinking.
+  // the provider default cannot spend the output budget on thinking. Skip the
+  // effort entirely when the catalog explicitly declares none (variants() is empty).
   if (model.api.npm === "@ai-sdk/openai-compatible") {
-    options.reasoningEffort = model.capabilities.reasoningEfforts?.[0] ?? "low"
+    if (model.capabilities.reasoningEfforts?.length) {
+      options.reasoningEffort = model.capabilities.reasoningEfforts[0]
+    } else if (!model.capabilities.reasoningEfforts) {
+      options.reasoningEffort = "low"
+    }
   }
   return options
 }

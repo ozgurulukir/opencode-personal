@@ -1332,6 +1332,7 @@ export type Model = {
   capabilities: {
     temperature: boolean
     reasoning: boolean
+    reasoningEfforts?: Array<string>
     attachment: boolean
     toolcall: boolean
     input: {
@@ -2098,6 +2099,7 @@ export type Config = {
     max_preserve_recent_tokens?: number
     prune_protected_tools?: Array<string>
     summary_max_tokens?: number
+    reasoning?: boolean
     autocontinue?: boolean
     context_limit?: number
   }
