@@ -12,8 +12,9 @@ on:
       - "package.json"
       - "packages/*/package.json"
       - "flake.lock"
+      - "flake.nix"
       - "nix/node_modules.nix"
-      - "nix/scripts/**"
+      - "nix/opencode.nix"
       - "patches/**"
       - ".github/workflows/nix-hashes.yml"
 
@@ -24,15 +25,18 @@ concurrency:
 jobs:
   # Native runners required: bun install cross-compilation flags (--os/--cpu)
   # do not produce byte-identical node_modules as native installs.
+  # Linux runners use GitHub-hosted labels: the inherited Blacksmith labels
+  # never provision on this repo (jobs sat queued indefinitely across two
+  # dispatches while GitHub-hosted macOS runners started immediately).
   compute-hash:
     strategy:
       fail-fast: false
       matrix:
         include:
           - system: x86_64-linux
-            runner: blacksmith-4vcpu-ubuntu-2404
+            runner: ubuntu-24.04
           - system: aarch64-linux
-            runner: blacksmith-4vcpu-ubuntu-2404-arm
+            runner: ubuntu-24.04-arm
           - system: x86_64-darwin
             runner: macos-15-intel
           - system: aarch64-darwin
@@ -43,8 +47,14 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      # Pin nix_version: the action default (2.36.0) no longer ships an
+      # x86_64-darwin tarball (installer download 404s on macos-15-intel).
+      # 2.35.6 is the newest v36-supported version with all four archives.
+      # The derivation output hash does not depend on the installer version.
       - name: Setup Nix
         uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+        with:
+          nix_version: "2.35.6"
 
       - name: Compute node_modules hash
         id: hash
@@ -81,7 +91,7 @@ jobs:
   update-hashes:
     needs: compute-hash
     if: github.event_name != 'pull_request'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
@@ -91,11 +101,40 @@ jobs:
           fetch-depth: 0
           ref: ${{ github.ref_name }}
 
+      # Preferred: commit as the GitHub App when its credentials are
+      # configured. The app token path is unchanged when vars are set.
       - name: Setup git committer
+        if: vars.OPENCODE_APP_ID != ''
         uses: ./.github/actions/setup-git-committer
         with:
           opencode-app-id: ${{ vars.OPENCODE_APP_ID }}
           opencode-app-secret: ${{ secrets.OPENCODE_APP_SECRET }}
+
+      # Fallback: this repo has no OPENCODE_APP_ID/SECRET configured, so the
+      # app-token step above can never succeed. Commit with the default
+      # GITHUB_TOKEN instead (job permissions grant contents: write above);
+      # configure the app vars to switch back to app commits.
+      - name: Setup git committer (workflow token fallback)
+        if: vars.OPENCODE_APP_ID == ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          helper="$HOME/.git-credential-github-token"
+          cat > "$helper" <<'SH'
+          #!/usr/bin/env bash
+          if [ "$1" = "get" ] && [ -n "$GH_TOKEN" ]; then
+            printf "protocol=https\nhost=github.com\nusername=x-access-token\npassword=%s\n" "$GH_TOKEN"
+          fi
+          SH
+          chmod 700 "$helper"
+          git config --global credential.https://github.com.helper "!$helper"
+          # Step-local env does not reach later steps; export via GITHUB_ENV
+          # (runner masks the value in logs) so the helper can read it at
+          # credential-lookup time, mirroring setup-git-committer.
+          echo "GH_TOKEN=${{ secrets.GITHUB_TOKEN }}" >> "$GITHUB_ENV"
+        shell: bash
 
       - name: Pull latest changes
         run: |
