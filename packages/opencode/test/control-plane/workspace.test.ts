@@ -1237,6 +1237,135 @@ describe("workspace CRUD", () => {
       )
     })
   })
+
+  it.live("sessionWarp from a local session posts the project as ownerID and steals", () => {
+    const calls: FetchCall[] = []
+    return Effect.gen(function* () {
+      yield* HttpServer.serveEffect()(
+        Effect.gen(function* () {
+          const req = yield* HttpServerRequest.HttpServerRequest
+          const bodyText = yield* req.text
+          const call = {
+            url: new URL(req.url, "http://localhost"),
+            method: req.method,
+            headers: new Headers(req.headers),
+            bodyText,
+            json: bodyText ? JSON.parse(bodyText) : undefined,
+          }
+          calls.push(call)
+          if (call.url.pathname === "/local-source-target/sync/replay")
+            return yield* HttpServerResponse.json({ sessionID: "ok" })
+          if (call.url.pathname === "/local-source-target/sync/steal")
+            return yield* HttpServerResponse.json({ sessionID: "ok" })
+          return HttpServerResponse.text("unexpected", { status: 500 })
+        }),
+      )
+      const url = yield* serverUrl()
+      yield* provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            const workspace = yield* Workspace.Service
+            const sessionSvc = yield* SessionNs.Service
+            const targetType = unique("warp-local-source-target")
+            const target = workspaceInfo(Instance.project.id, targetType, { directory: "remote-target-dir" })
+            insertWorkspace(target)
+            registerAdapter(Instance.project.id, targetType, remoteAdapter(`${url}/local-source-target`).adapter)
+            const session = yield* sessionSvc.create({})
+            // Local source: not attached to any workspace. The poster's
+            // canonical owner identity falls back to the session project,
+            // which is what the target claimed the sequence with on detach.
+            const row = Database.use((db) =>
+              db
+                .select({ workspaceID: SessionTable.workspace_id, projectID: SessionTable.project_id })
+                .from(SessionTable)
+                .where(eq(SessionTable.id, session.id))
+                .get(),
+            )
+            expect(row?.workspaceID).toBeNull()
+            expect(row?.projectID).toBeDefined()
+
+            yield* workspace.sessionWarp({ workspaceID: target.id, sessionID: session.id })
+
+            expect(calls.map((call) => `${call.method} ${call.url.pathname}`)).toEqual([
+              "POST /local-source-target/sync/replay",
+              "POST /local-source-target/sync/steal",
+            ])
+            const body = calls[0].json as { ownerID?: string; events?: Array<{ aggregateID: string }> }
+            expect(body.ownerID).toBe(row?.projectID)
+            expect(body.events?.length).toBeGreaterThan(0)
+            expect(body.events?.every((event) => event.aggregateID === session.id)).toBe(true)
+            expect(calls[1].json).toEqual({ sessionID: session.id })
+          }),
+        { git: true },
+      )
+    })
+  })
+
+  it.live("sessionWarp aborts on a fenced replay without stealing or deleting the target session", () => {
+    const calls: FetchCall[] = []
+    return Effect.gen(function* () {
+      yield* HttpServer.serveEffect()(
+        Effect.gen(function* () {
+          const req = yield* HttpServerRequest.HttpServerRequest
+          const bodyText = yield* req.text
+          const call = {
+            url: new URL(req.url, "http://localhost"),
+            method: req.method,
+            headers: new Headers(req.headers),
+            bodyText,
+            json: bodyText ? JSON.parse(bodyText) : undefined,
+          }
+          calls.push(call)
+          if (call.url.pathname === "/warp-fenced-source/sync/history") return yield* HttpServerResponse.json([])
+          if (call.url.pathname === "/warp-fenced-target/sync/replay")
+            return HttpServerResponse.text("Replay fenced by sequence owner", { status: 400 })
+          if (call.url.pathname === "/warp-fenced-target/sync/steal")
+            return yield* HttpServerResponse.json({ sessionID: call.json?.sessionID })
+          return HttpServerResponse.text("unexpected", { status: 500 })
+        }),
+      )
+      const url = yield* serverUrl()
+      yield* provideTmpdirInstance(
+        () =>
+          Effect.gen(function* () {
+            const workspace = yield* Workspace.Service
+            const sessionSvc = yield* SessionNs.Service
+            const previousType = unique("warp-fenced-source")
+            const targetType = unique("warp-fenced-target")
+            const previous = workspaceInfo(Instance.project.id, previousType)
+            const target = workspaceInfo(Instance.project.id, targetType, { directory: "remote-target-dir" })
+            insertWorkspace(previous)
+            insertWorkspace(target)
+            registerAdapter(Instance.project.id, previousType, remoteAdapter(`${url}/warp-fenced-source`).adapter)
+            registerAdapter(Instance.project.id, targetType, remoteAdapter(`${url}/warp-fenced-target`).adapter)
+            const session = yield* sessionSvc.create({})
+            attachSessionToWorkspace(session.id, previous.id)
+
+            const exit = yield* Effect.exit(workspace.sessionWarp({ workspaceID: target.id, sessionID: session.id }))
+
+            // A 400 fence rejection applied nothing new on the target, whose
+            // session pre-existed: the warp must fail without stealing and
+            // without the partial-cleanup DELETE that 5xx failures trigger.
+            expect(exit._tag).toBe("Failure")
+            expect(calls.map((call) => `${call.method} ${call.url.pathname}`)).toEqual([
+              "POST /warp-fenced-source/sync/history",
+              "POST /warp-fenced-target/sync/replay",
+            ])
+            expect(sessionSequenceOwner(session.id)).toBeNull()
+            expect(
+              Database.use((db) =>
+                db
+                  .select({ workspaceID: SessionTable.workspace_id })
+                  .from(SessionTable)
+                  .where(eq(SessionTable.id, session.id))
+                  .get(),
+              )?.workspaceID,
+            ).toBe(previous.id)
+          }),
+        { git: true },
+      )
+    })
+  })
 })
 
 describe("workspace sync state", () => {

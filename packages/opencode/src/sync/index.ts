@@ -78,7 +78,10 @@ export interface Interface {
     entries: { readonly [K in keyof Defs]: { readonly def: Defs[K]; readonly data: Event<Defs[K]>["data"] } },
     options?: { publish?: boolean },
   ) => Effect.Effect<void>
-  readonly replay: (event: SerializedEvent, options?: { publish: boolean; ownerID?: string }) => Effect.Effect<void>
+  readonly replay: (
+    event: SerializedEvent,
+    options?: { publish: boolean; ownerID?: string },
+  ) => Effect.Effect<"applied" | "duplicate" | "fenced">
   readonly replayAll: (
     events: SerializedEvent[],
     options?: { publish: boolean; ownerID?: string },
@@ -120,6 +123,7 @@ export const layer = Layer.effect(Service)(
       // "immediate" transaction. Concurrent replay sources (SSE loop, HTTP
       // /sync/replay, reconnect history) could otherwise both pass the gap
       // check and drop or double-apply events for the same aggregate.
+      let status: "applied" | "duplicate" | "fenced" = "duplicate"
       Database.transaction(
         (tx) => {
           const row = tx
@@ -129,9 +133,18 @@ export const layer = Layer.effect(Service)(
             .get()
 
           const latest = row?.seq ?? -1
-          if (event.seq <= latest) return
+          if (event.seq <= latest) {
+            status = "duplicate"
+            return
+          }
 
           if (row?.ownerID && row.ownerID !== options?.ownerID) {
+            log.warn("sync replay fenced by sequence owner", {
+              aggregateID: event.aggregateID,
+              ownerID: row.ownerID,
+              callerOwnerID: options?.ownerID ?? null,
+            })
+            status = "fenced"
             return
           }
 
@@ -142,12 +155,14 @@ export const layer = Layer.effect(Service)(
             )
           }
 
-          process(def, event, { publish, context, ownerID: options?.ownerID })
+          process(def, event, { publish, context })
+          status = "applied"
         },
         {
           behavior: "immediate",
         },
       )
+      return status
     })
 
     const replayAll: Interface["replayAll"] = Effect.fn("SyncEvent.replayAll")(function* (events, options) {
@@ -164,7 +179,12 @@ export const layer = Layer.effect(Service)(
         }
       }
       for (const item of events) {
-        yield* replay(item, options)
+        const result = yield* replay(item, options)
+        if (result === "fenced") {
+          throw new ValidationError(
+            `Replay fenced by sequence owner for aggregate "${item.aggregateID}" at seq ${item.seq}`,
+          )
+        }
       }
       return source
     })
@@ -392,7 +412,7 @@ export function encodeDateTimes(value: unknown): unknown {
 function process<Def extends Definition>(
   def: Def,
   event: Event<Def>,
-  options: { publish: boolean; context?: PublishContext; ownerID?: string },
+  options: { publish: boolean; context?: PublishContext },
 ) {
   if (projectors == null) {
     throw new Error("No projectors available. Call `SyncEvent.init` to install projectors")
@@ -417,7 +437,6 @@ function process<Def extends Definition>(
         .values({
           aggregate_id: event.aggregateID,
           seq: event.seq,
-          owner_id: options?.ownerID,
         })
         .onConflictDoUpdate({
           target: EventSequenceTable.aggregate_id,

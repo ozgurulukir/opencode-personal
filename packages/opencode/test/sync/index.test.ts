@@ -387,13 +387,13 @@ describe("SyncEvent", () => {
     )
 
     it.live(
-      "claims unowned event sequence on replay with ownerID",
+      "leaves first-seen event sequence unclaimed on replay with ownerID",
       provideTmpdirInstance(() =>
         Effect.gen(function* () {
           const { Created } = setup()
           const id = MessageID.ascending()
 
-          yield* SyncEvent.use.replay(
+          const result = yield* SyncEvent.use.replay(
             {
               id: "evt_1",
               type: SyncEvent.versionedType(Created.type, Created.version),
@@ -403,6 +403,7 @@ describe("SyncEvent", () => {
             },
             { publish: false, ownerID: "owner-1" },
           )
+          expect(result).toBe("applied")
 
           const row = Database.use((db) =>
             db
@@ -410,7 +411,43 @@ describe("SyncEvent", () => {
               .from(EventSequenceTable)
               .get(),
           )
-          expect(row).toEqual({ seq: 0, ownerID: "owner-1" })
+          expect(row).toEqual({ seq: 0, ownerID: null })
+        }),
+      ),
+    )
+
+    it.live(
+      "applies replay from a second source against an unclaimed sequence",
+      provideTmpdirInstance(() =>
+        Effect.gen(function* () {
+          const { Created } = setup()
+          const id = MessageID.ascending()
+          const event = (seq: number, name: string) => ({
+            id: `evt_${seq}`,
+            type: SyncEvent.versionedType(Created.type, Created.version),
+            seq,
+            aggregateID: id,
+            data: { id, name },
+          })
+
+          // Neither replay stamps an owner, so the second source is not
+          // fenced out by the first — only an explicit claim() fences.
+          yield* SyncEvent.use.replay(event(0, "from owner-1"), { publish: false, ownerID: "owner-1" })
+          const result = yield* SyncEvent.use.replay(event(1, "from owner-2"), {
+            publish: false,
+            ownerID: "owner-2",
+          })
+          expect(result).toBe("applied")
+
+          const events = Database.use((db) => db.select().from(EventTable).all())
+          expect(events.map((row) => row.id)).toEqual(["evt_0", "evt_1"])
+          const sequence = Database.use((db) =>
+            db
+              .select({ seq: EventSequenceTable.seq, ownerID: EventSequenceTable.owner_id })
+              .from(EventSequenceTable)
+              .get(),
+          )
+          expect(sequence).toEqual({ seq: 1, ownerID: null })
         }),
       ),
     )
@@ -432,7 +469,8 @@ describe("SyncEvent", () => {
             },
             { publish: false, ownerID: "owner-1" },
           )
-          yield* SyncEvent.use.replay(
+          SyncEvent.claim(id, "owner-1")
+          const result = yield* SyncEvent.use.replay(
             {
               id: "evt_2",
               type: SyncEvent.versionedType(Created.type, Created.version),
@@ -442,6 +480,7 @@ describe("SyncEvent", () => {
             },
             { publish: false, ownerID: "owner-2" },
           )
+          expect(result).toBe("fenced")
 
           const events = Database.use((db) => db.select().from(EventTable).all())
           const sequence = Database.use((db) =>
@@ -472,9 +511,14 @@ describe("SyncEvent", () => {
           })
 
           yield* SyncEvent.use.replay(event(0, "first"), { publish: false, ownerID: "owner-1" })
+          SyncEvent.claim(id, "owner-1")
           // Warp-back: the source workspace replays its events into a node
           // whose sequence row is claimed by that same workspace.
-          yield* SyncEvent.use.replay(event(1, "from claimed owner"), { publish: false, ownerID: "owner-1" })
+          const result = yield* SyncEvent.use.replay(event(1, "from claimed owner"), {
+            publish: false,
+            ownerID: "owner-1",
+          })
+          expect(result).toBe("applied")
 
           const events = Database.use((db) => db.select().from(EventTable).all())
           expect(events.map((row) => row.id)).toEqual(["evt_0", "evt_1"])
@@ -497,9 +541,38 @@ describe("SyncEvent", () => {
           })
 
           yield* SyncEvent.use.replay(event(0, "first"), { publish: false, ownerID: "owner-1" })
+          SyncEvent.claim(id, "owner-1")
           // Callers that do not plumb an owner keep the fencing behavior:
           // events for a claimed aggregate are dropped, not interleaved.
-          yield* SyncEvent.use.replay(event(1, "no owner named"))
+          const result = yield* SyncEvent.use.replay(event(1, "no owner named"))
+          expect(result).toBe("fenced")
+
+          const events = Database.use((db) => db.select().from(EventTable).all())
+          expect(events.map((row) => row.id)).toEqual(["evt_0"])
+        }),
+      ),
+    )
+
+    it.live(
+      "replayAll throws on a fenced replay",
+      provideTmpdirInstance(() =>
+        Effect.gen(function* () {
+          const { Created } = setup()
+          const id = MessageID.ascending()
+          const event = (seq: number, name: string) => ({
+            id: `evt_${seq}`,
+            type: SyncEvent.versionedType(Created.type, Created.version),
+            seq,
+            aggregateID: id,
+            data: { id, name },
+          })
+
+          yield* SyncEvent.use.replay(event(0, "first"), { publish: false, ownerID: "owner-1" })
+          SyncEvent.claim(id, "owner-1")
+          yield* expectDefect(
+            SyncEvent.use.replayAll([event(1, "fenced")], { publish: false, ownerID: "owner-2" }),
+            /fenced/,
+          )
 
           const events = Database.use((db) => db.select().from(EventTable).all())
           expect(events.map((row) => row.id)).toEqual(["evt_0"])

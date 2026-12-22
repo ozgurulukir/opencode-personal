@@ -1,4 +1,4 @@
-import { Context, Effect, Exit, FiberMap, Iterable, Layer, Schema, Stream } from "effect"
+import { Cause, Context, Effect, Exit, FiberMap, Iterable, Layer, Schema, Stream } from "effect"
 import { FetchHttpClient, HttpBody, HttpClient, HttpClientError, HttpClientRequest } from "effect/http"
 import { Database } from "@/storage/db"
 import { asc } from "drizzle-orm"
@@ -910,7 +910,10 @@ export const layer = Layer.effect(
                     // Name the source workspace as owner so the target's
                     // replay fencing accepts these events on warp-back
                     // (where the target row is claimed by this workspace).
-                    ownerID: current?.workspaceID ?? undefined,
+                    // A local (unattached) source has no workspaceID: its
+                    // canonical identity is the project, which is what the
+                    // target claimed the sequence with on detach.
+                    ownerID: current?.workspaceID ?? current?.projectID ?? undefined,
                   }),
                 }),
               )
@@ -946,6 +949,21 @@ export const layer = Layer.effect(
         ).pipe(
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
+              // A 400 means the target rejected the batch up front (e.g. a
+              // fenced replay): the target session pre-existed and nothing
+              // new was applied, so deleting it would destroy the target
+              // copy. Skip cleanup for 400s; transport/5xx failures may
+              // have partially applied and still clean up below.
+              const failure = Cause.squash(cause)
+              if (failure instanceof SessionWarpHttpError && failure.status === 400) {
+                log.warn("session warp batch rejected, skipping partial cleanup", {
+                  workspaceID: input.workspaceID,
+                  sessionID: input.sessionID,
+                  status: failure.status,
+                  body: failure.body,
+                })
+                return yield* Effect.failCause(cause)
+              }
               // A failed batch leaves the previously-posted batches on the
               // target as an ownerless partial session. Best-effort delete it
               // (the target's session remove also drops its recorded events)

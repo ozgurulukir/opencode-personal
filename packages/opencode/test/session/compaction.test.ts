@@ -292,7 +292,7 @@ function trackEnded(onEnded: (payload?: any) => void) {
           onEnded(payload)
         }
       }),
-    replay: () => Effect.void,
+    replay: () => Effect.succeed("applied" as const),
     replayAll: () => Effect.succeed(undefined),
     remove: () => Effect.void,
   })
