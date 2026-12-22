@@ -132,6 +132,30 @@ The double-compaction guard lives in `session/compaction-trigger.ts` (`isCurrent
 
 `@opencode-ai/sdk/v2/context-budget:summaryBudget` — unlike `preserveRecentBudget` (same module) which uses `usable * 0.25`, the summary budget is `cc.summaryMaxTokens ?? min(maxOutputTokens, maxSummaryTokens)`. No hardcoded ratio: the model's `maxOutputTokens` is the natural cap (the compaction agent can't output more than that anyway), and `maxSummaryTokens` (8000) is a practical ceiling.
 
+### Compaction summarizer reasoning off by default (`compaction.reasoning`)
+
+`compaction.reasoning` (default `false`) controls reasoning on the summarizer call. When off,
+`compaction.ts` passes `small: true` + `disableReasoning: true` to `SessionProcessor.process`;
+`LLM.run` applies `ProviderTransform.disableReasoningOptions` **last** (after `model.options`,
+`agent.options`, and `variant`) so configured high-effort options cannot re-enable thinking.
+`disableReasoningOptions` builds on `smallOptions` and uses the lowest tier the model exposes —
+`"none"` when supported, otherwise `"minimal"`/`"low"`, Anthropic `thinking: { type: "disabled" }`,
+Google `includeThoughts: false`, OpenRouter `reasoning: { enabled: false }`, and for
+`@ai-sdk/openai-compatible` the lowest tier from `capabilities.reasoningEfforts` (propagated from
+models.dev `reasoning_options`, e.g. `opencode-go/hy4-flash` → `"none"`) — avoiding 400s on
+unsupported effort tiers.
+
+Provider defaults in `ProviderTransform.options` (e.g. `gpt-5` `reasoningEffort: "medium"`,
+`gemini-3` `thinkingLevel: "high"`) otherwise spend the shared `maxOutputTokens` budget on
+thinking and finish with `finishReason: "length"` before emitting summary text — the
+`"Compaction summary hit output token limit before producing text"` failure. With reasoning off,
+the summarizer's output cap is `summaryBudget` (8K); with `compaction.reasoning: true`, reasoning
+models get their full output cap as before. If a summarizer still hits `finish: "length"` with no
+text, compaction removes the empty summary assistant and retries once with
+`provider.getSmallModel(model.providerID)` before reporting an error.
+`run-loop.characterization.test.ts` routes title vs compaction calls by `agent.name` because
+both now carry `small: true`.
+
 ### `SUMMARY_TEMPLATE` — tool call shorthand and file roles
 
 `compaction.ts:36-75` — the template guides the model to use `tool_name(key_arg)` shorthand (e.g., `read(src/auth.ts)`, `bash(npm test)`) and annotate file paths with roles (`read | written | created | deleted`). These patterns improve summary quality by preserving tool call history and file operation context that would otherwise be lost in natural-language rephrasing.

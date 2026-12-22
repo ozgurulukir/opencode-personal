@@ -335,18 +335,23 @@ function llm() {
 function reply(
   text: string,
   capture?: (input: LLM.StreamInput) => void,
+  finishReason: "stop" | "length" = "stop",
 ): (input: LLM.StreamInput) => Stream.Stream<LLM.Event, unknown> {
   return (input) => {
     capture?.(input)
     return Stream.make(
       { type: "start" } satisfies LLM.Event,
-      { type: "text-start", id: "txt-0" } satisfies LLM.Event,
-      { type: "text-delta", id: "txt-0", delta: text, text } as LLM.Event,
-      { type: "text-end", id: "txt-0" } satisfies LLM.Event,
+      ...(text
+        ? ([
+            { type: "text-start", id: "txt-0" } satisfies LLM.Event,
+            { type: "text-delta", id: "txt-0", delta: text, text } as LLM.Event,
+            { type: "text-end", id: "txt-0" } satisfies LLM.Event,
+          ] as LLM.Event[])
+        : []),
       {
         type: "finish-step",
-        finishReason: "stop",
-        rawFinishReason: "stop",
+        finishReason,
+        rawFinishReason: finishReason,
         response: { id: "res", modelId: "test-model", timestamp: new Date() },
         providerMetadata: undefined,
         usage: {
@@ -366,8 +371,8 @@ function reply(
       } satisfies LLM.Event,
       {
         type: "finish",
-        finishReason: "stop",
-        rawFinishReason: "stop",
+        finishReason,
+        rawFinishReason: finishReason,
         totalUsage: {
           inputTokens: 1,
           outputTokens: 1,
@@ -2365,15 +2370,19 @@ describe("session.compaction.process", () => {
   )
 
   itCompaction.instance(
-    "clears user reasoning variant on compaction summarizer and fails on empty summary",
+    "uses small side-channel options on compaction summarizer and fails on empty summary",
     () => {
       let capturedVariant: string | undefined = "not-called"
+      let capturedSmall: boolean | undefined
+      let capturedDisableReasoning: boolean | undefined
       let capturedMaxOutputTokens: number | undefined
       const ended: Array<Record<string, unknown>> = []
       const stub = llm()
       stub.push(
         reply("", (input) => {
           capturedVariant = input.user.model.variant
+          capturedSmall = input.small
+          capturedDisableReasoning = input.disableReasoning
           capturedMaxOutputTokens = input.maxOutputTokens
         }),
       )
@@ -2406,7 +2415,9 @@ describe("session.compaction.process", () => {
         })
 
         expect(capturedVariant).toBeUndefined()
-        expect(capturedMaxOutputTokens).toBe(32_000)
+        expect(capturedSmall).toBe(true)
+        expect(capturedDisableReasoning).toBe(true)
+        expect(capturedMaxOutputTokens).toBe(8_000)
         expect(outcome).toBe("stop")
         expect(ended).toHaveLength(1)
         expect(ended[0]?.status).toBe("failed")
@@ -2422,6 +2433,169 @@ describe("session.compaction.process", () => {
           }),
           sync: trackEnded((payload) => {
             if (payload) ended.push(payload)
+          }),
+        }),
+      )
+    },
+    { git: true },
+  )
+
+  itCompaction.instance(
+    "retries on a small model when the summarizer exhausts output before producing text",
+    () => {
+      const calls: Array<{
+        small?: boolean
+        disableReasoning?: boolean
+        modelID: string
+        maxOutputTokens?: number
+      }> = []
+      const ended: Array<Record<string, unknown>> = []
+      const stub = llm()
+      stub.push(
+        reply("", (input) => {
+          calls.push({
+            small: input.small,
+            disableReasoning: input.disableReasoning,
+            modelID: input.model.id,
+            maxOutputTokens: input.maxOutputTokens,
+          })
+        }, "length"),
+      )
+      stub.push(
+        reply("fallback summary", (input) => {
+          calls.push({
+            small: input.small,
+            disableReasoning: input.disableReasoning,
+            modelID: input.model.id,
+            maxOutputTokens: input.maxOutputTokens,
+          })
+        }),
+      )
+      stub.push(
+        reply("fallback summary", (input) => {
+          calls.push({ small: input.small, modelID: input.model.id, maxOutputTokens: input.maxOutputTokens })
+        }),
+      )
+
+      return Effect.gen(function* () {
+        const ssn = yield* SessionNs.Service
+        const session = yield* ssn.create({})
+        yield* createUserMessage(session.id, "turn 1")
+        const parentMsg = yield* ssn.updateMessage({
+          id: MessageID.ascending(),
+          role: "user",
+          model: { ...ref, variant: "high" },
+          sessionID: session.id,
+          agent: "build",
+          time: { created: Date.now() },
+        })
+        yield* ssn.updatePart({
+          id: PartID.ascending(),
+          messageID: parentMsg.id,
+          sessionID: session.id,
+          type: "compaction",
+          auto: false,
+        })
+        const msgs = yield* ssn.messages({ sessionID: session.id })
+        const outcome = yield* SessionCompaction.use.process({
+          parentID: parentMsg.id,
+          messages: msgs,
+          sessionID: session.id,
+          auto: false,
+        })
+
+        expect(outcome).toBe("continue")
+        expect(calls).toHaveLength(2)
+        expect(calls[0]).toEqual({
+          small: true,
+          disableReasoning: true,
+          modelID: "test-model",
+          maxOutputTokens: 8_000,
+        })
+        expect(calls[1]?.small).toBe(true)
+        expect(calls[1]?.disableReasoning).toBe(true)
+        expect(calls[1]?.modelID).toBe("test-small")
+        expect(ended).toHaveLength(1)
+        expect(ended[0]?.status).toBe("ok")
+        expect(ended[0]?.text).toBe("fallback summary")
+      }).pipe(
+        withCompaction({
+          llm: stub.layer,
+          provider: ProviderTest.fake({
+            model: (() => {
+              const base = createModel({ context: 100_000, output: 32_000 })
+              return { ...base, capabilities: { ...base.capabilities, reasoning: true } }
+            })(),
+            getSmallModel: () =>
+              Effect.succeed({
+                ...createModel({ context: 32_000, output: 8_000 }),
+                id: ModelID.make("test-small"),
+              }),
+          }),
+          sync: trackEnded((payload) => {
+            if (payload) ended.push(payload)
+          }),
+        }),
+      )
+    },
+    { git: true },
+  )
+
+  itCompaction.instance(
+    "keeps provider reasoning enabled when compaction.reasoning is true",
+    () => {
+      let capturedSmall: boolean | undefined
+      let capturedDisableReasoning: boolean | undefined
+      let capturedMaxOutputTokens: number | undefined
+      const stub = llm()
+      stub.push(
+        reply("summary", (input) => {
+          capturedSmall = input.small
+          capturedDisableReasoning = input.disableReasoning
+          capturedMaxOutputTokens = input.maxOutputTokens
+        }),
+      )
+
+      return Effect.gen(function* () {
+        const ssn = yield* SessionNs.Service
+        const session = yield* ssn.create({})
+        yield* createUserMessage(session.id, "turn 1")
+        const parentMsg = yield* ssn.updateMessage({
+          id: MessageID.ascending(),
+          role: "user",
+          model: ref,
+          sessionID: session.id,
+          agent: "build",
+          time: { created: Date.now() },
+        })
+        yield* ssn.updatePart({
+          id: PartID.ascending(),
+          messageID: parentMsg.id,
+          sessionID: session.id,
+          type: "compaction",
+          auto: false,
+        })
+        const msgs = yield* ssn.messages({ sessionID: session.id })
+        const outcome = yield* SessionCompaction.use.process({
+          parentID: parentMsg.id,
+          messages: msgs,
+          sessionID: session.id,
+          auto: false,
+        })
+
+        expect(outcome).toBe("continue")
+        expect(capturedSmall).toBe(false)
+        expect(capturedDisableReasoning).toBe(false)
+        expect(capturedMaxOutputTokens).toBe(32_000)
+      }).pipe(
+        withCompaction({
+          llm: stub.layer,
+          config: cfg({ reasoning: true }),
+          provider: ProviderTest.fake({
+            model: (() => {
+              const base = createModel({ context: 100_000, output: 32_000 })
+              return { ...base, capabilities: { ...base.capabilities, reasoning: true } }
+            })(),
           }),
         }),
       )
@@ -2798,7 +2972,8 @@ describe("SessionNs.getUsage", () => {
 // Characterization for the extracted pure builder: pins the exact auto-continue
 // text (overflow wording, media wording, pending-todo badges) against drift.
 describe("autoContinueText", () => {
-  const CONTINUE = "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed."
+  const CONTINUE =
+    "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed."
 
   test("plain continue with no overflow and no todos", () => {
     expect(SessionCompaction.autoContinueText({ overflow: false, hasMedia: false })).toBe(CONTINUE)
@@ -2806,7 +2981,9 @@ describe("autoContinueText", () => {
 
   test("overflow wording without media", () => {
     const text = SessionCompaction.autoContinueText({ overflow: true, hasMedia: false })
-    expect(text).toStartWith("The previous request exceeded the provider's size limit. The conversation was compacted to fit within context limits.\n\n")
+    expect(text).toStartWith(
+      "The previous request exceeded the provider's size limit. The conversation was compacted to fit within context limits.\n\n",
+    )
     expect(text.endsWith(CONTINUE)).toBe(true)
   })
 
@@ -2830,11 +3007,7 @@ describe("autoContinueText", () => {
     ] as Todo.Info[]
     const text = SessionCompaction.autoContinueText({ overflow: false, hasMedia: false, todos })
     expect(text).toBe(
-      CONTINUE +
-        "\n\nPending todos:\n" +
-        "- [H] fix bug\n" +
-        "- [L] [IN PROGRESS] write docs\n" +
-        "- [M] refactor",
+      CONTINUE + "\n\nPending todos:\n" + "- [H] fix bug\n" + "- [L] [IN PROGRESS] write docs\n" + "- [M] refactor",
     )
   })
 

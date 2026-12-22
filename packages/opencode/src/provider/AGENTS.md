@@ -1,5 +1,14 @@
 # Provider
 
+## `reasoning_options` capability propagation
+
+`ModelsDev.Model.reasoning_options` (e.g. `opencode-go/hy4-flash` → `[{type:"effort", values:["none","high"]}]`)
+is mapped to `Model.capabilities.reasoningEfforts` in `fromModelsDevModel`. `ProviderTransform.variants`
+uses it for `@ai-sdk/openai-compatible` so exposed variants match the catalog, and
+`ProviderTransform.disableReasoningOptions` picks the lowest tier (`"none"` when available) for
+compaction side-channel calls instead of sending no `reasoning_effort` and inheriting a provider
+default like `high`.
+
 ## `transform.ts` — orchestrator + per-provider modules in `transform/`
 
 `normalizeMessages` is a thin orchestrator (30 lines) that delegates to 7 sibling modules in `transform/`. The orchestrator is NOT exported — it's only called by the public `ProviderTransform.message()`. Tests for provider transforms go through `ProviderTransform.message()`, not the internal functions directly.

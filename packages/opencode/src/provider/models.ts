@@ -32,6 +32,14 @@ export const Model = Schema.Struct({
   release_date: Schema.String,
   attachment: Schema.Boolean,
   reasoning: Schema.Boolean,
+  reasoning_options: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        type: Schema.String,
+        values: Schema.optional(Schema.Array(Schema.String)),
+      }),
+    ),
+  ),
   // models.dev omits `temperature` for models that do not support it.
   temperature: Schema.optional(Schema.Boolean),
   tool_call: Schema.Boolean,

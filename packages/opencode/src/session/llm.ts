@@ -72,6 +72,8 @@ export type StreamInput = {
   system: SystemPrompt
   messages: ModelMessage[]
   small?: boolean
+  /** Override provider options to disable reasoning/thinking (compaction side-channel). */
+  disableReasoning?: boolean
   tools: Record<string, Tool>
   retries?: number
   toolChoice?: "auto" | "required" | "none"
@@ -162,7 +164,7 @@ const live: Layer.Layer<
             sessionID: input.sessionID,
             providerOptions: item.options,
           })
-      const options = MergeOptions.mergeOptions(
+      const merged = MergeOptions.mergeOptions(
         MergeOptions.mergeOptions(
           MergeOptions.mergeOptions(base, input.model.options, "model.options"),
           input.agent.options,
@@ -171,6 +173,9 @@ const live: Layer.Layer<
         variant,
         "variant",
       )
+      const options = input.disableReasoning
+        ? MergeOptions.mergeOptions(merged, ProviderTransform.disableReasoningOptions(input.model), "disableReasoning")
+        : merged
       // Known limitation: for instructions-mode providers the cacheable prefix
       // boundary is lost — prefix and suffix are joined into one string.
       if (delivery.type === "instructions") {

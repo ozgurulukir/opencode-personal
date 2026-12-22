@@ -447,13 +447,12 @@ export const layer: Layer.Layer<
         )
         const cc = ContextBudget.compactionConfig(cfg)
         const maxSummaryTokens = ContextBudget.summaryBudget(model, cc)
-        // Reasoning models share maxOutputTokens across thinking and text, so
-        // capping the API request at the 8K summary ceiling can exhaust the
-        // budget in reasoning with zero summary text. Keep the 8K target in the
-        // prompt while letting reasoning models use their model output limit
-        // unless the user explicitly configured compaction.summary_max_tokens.
+        // When reasoning is enabled, it shares maxOutputTokens with summary
+        // text, so cap the API request at the model's output limit instead of
+        // the 8K prompt target. With reasoning off (default), the 8K summary
+        // budget is the natural cap.
         const summarizerMaxOutputTokens =
-          cc.summaryMaxTokens === undefined && model.capabilities.reasoning
+          cc.reasoning && cc.summaryMaxTokens === undefined && model.capabilities.reasoning
             ? ContextBudget.maxOutputTokens(model)
             : maxSummaryTokens
         const nextPrompt =
@@ -505,58 +504,99 @@ export const layer: Layer.Layer<
               })
         )
 
-        const ctx = yield* InstanceState.context
-        const msg: MessageV2.Assistant = {
-          id: MessageID.ascending(),
-          role: "assistant",
-          parentID: input.parentID,
-          sessionID: input.sessionID,
-          mode: "compaction",
-          agent: "compaction",
-          // Respect explicit agent.compaction.variant if configured, but do not
-          // inherit the user's high-effort reasoning variant on compaction.
-          variant: agent.variant,
-          summary: true,
-          path: {
-            cwd: ctx.directory,
-            root: ctx.worktree,
-          },
-          cost: 0,
-          tokens: {
-            output: 0,
-            input: 0,
-            reasoning: 0,
-            cache: { read: 0, write: 0 },
-          },
-          modelID: model.id,
-          providerID: model.providerID,
-          time: {
-            created: Date.now(),
-          },
-        }
-        assistantMsg = msg
-        yield* session.updateMessage(msg)
-        const processor = yield* processors.create({
-          assistantMessage: msg,
-          sessionID: input.sessionID,
-          model,
-        })
-        const result = yield* processor.process({
-          user: { ...userMessage, model: { ...userMessage.model, variant: agent.variant } },
-          agent,
-          sessionID: input.sessionID,
-          tools: {},
-          system: { prefix: "", suffix: "" },
-          maxOutputTokens: summarizerMaxOutputTokens,
-          messages: [
-            ...modelMessages,
-            {
-              role: "user",
-              content: [{ type: "text", text: nextPrompt }],
+        const summarizerMessages: ModelMessage[] = [
+          ...modelMessages,
+          { role: "user", content: [{ type: "text", text: nextPrompt }] },
+        ]
+        // Compaction is a side-channel call: unless `compaction.reasoning` is
+        // enabled, `small` + `disableReasoning` skip the user's reasoning
+        // variant and apply ProviderTransform.disableReasoningOptions (lowest
+        // supported tier / off) so thinking cannot burn the output budget.
+        const runSummarizer = Effect.fn("SessionCompaction.runSummarizer")(function* (args: {
+          model: Provider.Model
+          maxOutputTokens: number
+        }) {
+          const ctx = yield* InstanceState.context
+          const msg: MessageV2.Assistant = {
+            id: MessageID.ascending(),
+            role: "assistant",
+            parentID: input.parentID,
+            sessionID: input.sessionID,
+            mode: "compaction",
+            agent: "compaction",
+            // Respect explicit agent.compaction.variant if configured, but do not
+            // inherit the user's high-effort reasoning variant on compaction.
+            variant: agent.variant,
+            summary: true,
+            path: {
+              cwd: ctx.directory,
+              root: ctx.worktree,
             },
-          ],
-          model,
+            cost: 0,
+            tokens: {
+              output: 0,
+              input: 0,
+              reasoning: 0,
+              cache: { read: 0, write: 0 },
+            },
+            modelID: args.model.id,
+            providerID: args.model.providerID,
+            time: {
+              created: Date.now(),
+            },
+          }
+          assistantMsg = msg
+          resolvedModel = args.model
+          yield* session.updateMessage(msg)
+          const processor = yield* processors.create({
+            assistantMessage: msg,
+            sessionID: input.sessionID,
+            model: args.model,
+          })
+          const result = yield* processor.process({
+            user: { ...userMessage, model: { ...userMessage.model, variant: agent.variant } },
+            agent,
+            sessionID: input.sessionID,
+            tools: {},
+            system: { prefix: "", suffix: "" },
+            small: !cc.reasoning,
+            disableReasoning: !cc.reasoning,
+            maxOutputTokens: args.maxOutputTokens,
+            messages: summarizerMessages,
+            model: args.model,
+          })
+          const summary =
+            result === "continue"
+              ? summaryText(
+                  (yield* session.messages({ sessionID: input.sessionID })).find((item) => item.info.id === msg.id) ?? {
+                    info: msg,
+                    parts: [],
+                  },
+                )
+              : undefined
+          return { result, summary, processor, msg }
         })
+
+        let attempt = yield* runSummarizer({ model, maxOutputTokens: summarizerMaxOutputTokens })
+        // Even with minimal reasoning, a configured model may force adaptive
+        // thinking and exhaust the output cap. Retry once on a small model so a
+        // summarizer reasoning overrun does not strand the session.
+        if (attempt.result === "continue" && !attempt.summary && attempt.processor.message.finish === "length") {
+          const fallback = yield* provider.getSmallModel(model.providerID).pipe(
+            Effect.catchDefect((defect) => {
+              log.warn("compaction small model lookup failed", { defect })
+              return Effect.succeed<Provider.Model | undefined>(undefined)
+            }),
+          )
+          if (fallback && (fallback.providerID !== model.providerID || fallback.id !== model.id)) {
+            yield* session.removeMessage({ sessionID: input.sessionID, messageID: attempt.msg.id })
+            attempt = yield* runSummarizer({
+              model: fallback,
+              maxOutputTokens: ContextBudget.maxOutputTokens(fallback),
+            })
+          }
+        }
+        const { result, summary, processor } = attempt
 
         if (result === "compact") {
           processor.message.error = new MessageV2.ContextOverflowError({
@@ -576,16 +616,6 @@ export const layer: Layer.Layer<
           yield* emitEnded("", undefined, "failed", processor.message.error.name ?? "CompactionFailed")
           return "stop" as const
         }
-
-        const summary =
-          result === "continue"
-            ? summaryText(
-                (yield* session.messages({ sessionID: input.sessionID })).find((item) => item.info.id === msg.id) ?? {
-                  info: msg,
-                  parts: [],
-                },
-              )
-            : undefined
 
         if (result === "continue" && !summary && processor.message.finish !== undefined) {
           const reason =

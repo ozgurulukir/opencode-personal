@@ -2460,6 +2460,87 @@ describe("ProviderTransform gpt-5 default effort invariant", () => {
       expect(Object.keys(ProviderTransform.variants(model))).toContain(effort)
     }
   })
+
+  test("disableReasoningOptions() effort is always an exposed variant", () => {
+    for (const apiId of gpt5Fixtures) {
+      const model = fixture(apiId)
+      const effort = ProviderTransform.disableReasoningOptions(model).reasoningEffort
+      if (effort === undefined) continue
+      expect(Object.keys(ProviderTransform.variants(model))).toContain(effort)
+    }
+  })
+
+  test("uses 'none' for gpt-5.2 and 'minimal' for gpt-5", () => {
+    expect(ProviderTransform.disableReasoningOptions(fixture("gpt-5.2")).reasoningEffort).toBe("none")
+    expect(ProviderTransform.disableReasoningOptions(fixture("gpt-5")).reasoningEffort).toBe("minimal")
+  })
+})
+
+describe("ProviderTransform.disableReasoningOptions - provider-native off", () => {
+  const base = {
+    id: "test/model",
+    providerID: "test",
+    api: { id: "model", url: "https://example.com", npm: "@ai-sdk/anthropic" },
+    name: "Test",
+    capabilities: {
+      temperature: true,
+      reasoning: true,
+      attachment: true,
+      toolcall: true,
+      input: { text: true, audio: false, image: true, video: false, pdf: true },
+      output: { text: true, audio: false, image: false, video: false, pdf: false },
+      interleaved: false,
+    },
+    cost: { input: 0, output: 0, cache: { read: 0, write: 0 } },
+    limit: { context: 200_000, output: 32_000 },
+    status: "active",
+    options: {},
+    headers: {},
+  } as any
+
+  const fixture = (npm: string, apiId: string) => ({
+    ...base,
+    api: { ...base.api, npm, id: apiId },
+  })
+
+  test("disables Anthropic thinking", () => {
+    expect(ProviderTransform.disableReasoningOptions(fixture("@ai-sdk/anthropic", "claude-opus-4-6"))).toEqual({
+      thinking: { type: "disabled", budgetTokens: undefined },
+    })
+  })
+
+  test("sets Google thinkingConfig off without dropping thinkingLevel", () => {
+    const model = { ...fixture("@ai-sdk/google", "gemini-3-pro"), providerID: ProviderID.make("google") }
+    const out = ProviderTransform.disableReasoningOptions(model)
+    expect(out.thinkingConfig.includeThoughts).toBe(false)
+    expect(out.thinkingConfig.thinkingLevel).toBe("low")
+  })
+
+  test("disables OpenRouter reasoning and clears effort", () => {
+    expect(
+      ProviderTransform.disableReasoningOptions(fixture("@openrouter/ai-sdk-provider", "google/gemini-3-pro")),
+    ).toEqual({ reasoning: { enabled: false, effort: undefined } })
+  })
+
+  test("uses lowest declared effort for OpenAI-compatible reasoning models", () => {
+    const model = {
+      ...fixture("@ai-sdk/openai-compatible", "hy4-flash"),
+      providerID: ProviderID.make("opencode-go"),
+      capabilities: { ...base.capabilities, reasoningEfforts: ["none", "high"] },
+    }
+    expect(ProviderTransform.disableReasoningOptions(model).reasoningEffort).toBe("none")
+    expect(Object.keys(ProviderTransform.variants(model))).toContain("none")
+  })
+
+  test("falls back to low when OpenAI-compatible model declares no effort tiers", () => {
+    expect(ProviderTransform.disableReasoningOptions(fixture("@ai-sdk/openai-compatible", "some-reasoning-model"))).toEqual({
+      reasoningEffort: "low",
+    })
+  })
+
+  test("returns empty options for models without reasoning capability", () => {
+    expect(ProviderTransform.disableReasoningOptions({ ...base, capabilities: { ...base.capabilities, reasoning: false } })).toEqual({})
+  })
 })
 
 describe("ProviderTransform.variants", () => {

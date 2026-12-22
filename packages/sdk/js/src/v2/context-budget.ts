@@ -18,6 +18,7 @@ export type CompactionSettingsInput = {
     max_preserve_recent_tokens?: number
     prune_protected_tools?: Array<string>
     summary_max_tokens?: number
+    reasoning?: boolean
     autocontinue?: boolean
     context_limit?: number
   }
@@ -80,6 +81,7 @@ export function compactionConfig(cfg: CompactionSettingsInput) {
     pruneProtectedTools: cfg.compaction?.prune_protected_tools ?? DEFAULTS.pruneProtectedTools,
     summaryMaxTokens: cfg.compaction?.summary_max_tokens,
     maxSummaryTokens: DEFAULTS.maxSummaryTokens,
+    reasoning: cfg.compaction?.reasoning === true,
     autocontinue: cfg.compaction?.autocontinue !== false,
     contextLimit: cfg.compaction?.context_limit,
   }

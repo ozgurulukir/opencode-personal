@@ -857,9 +857,9 @@ describe("runLoop characterization", () => {
   // compaction task and is the session's only real user message, which is
   // what title.ts's guards require. The stub is content-routed because the
   // title fork races the compaction summary call for the shared queue:
-  // title calls carry `small: true`; everything else gets the delayed empty
-  // reply that forces the stop (the delay lets the forked title fiber
-  // finish before the run scope closes on loop exit).
+  // title calls use the `title` agent (both it and compaction use `small: true`);
+  // everything else gets the delayed empty reply that forces the stop (the delay
+  // lets the forked title fiber finish before the run scope closes on loop exit).
   // ---------------------------------------------------------------------------
   it.live(
     "generates the session title even when compaction stops the loop",
@@ -898,7 +898,7 @@ describe("runLoop characterization", () => {
             })
 
             const routed = (input: LLM.StreamInput) =>
-              input.small
+              input.agent.name === "title"
                 ? replyText("Seeded compaction title")
                 : Stream.unwrap(Effect.sleep("250 millis").pipe(Effect.as(replyText(""))))
             llm.push(routed)

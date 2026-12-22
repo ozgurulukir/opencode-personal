@@ -498,6 +498,7 @@ Bağlam sıkıştırma davranışını `compaction` seçeneği aracılığıyla 
 - `preserve_recent_tokens` - Son turlardan aynen korunacak en fazla belirteç sayısı. Belirtilmezse bütçe otomatik hesaplanır.
 - `min_preserve_recent_tokens` / `max_preserve_recent_tokens` - Otomatik hesaplanan son tur belirteç bütçesinin alt ve üst sınırları (varsayılanlar: `2000` ve `8000`).
 - `summary_max_tokens` - Sıkıştırma özeti için maksimum belirteç bütçesi; hem sıkıştırma LLM çağrısına `maxOutputTokens` olarak hem de özet istemine hedef uzunluk ipucu olarak iletilir. Varsayılan: `min(model çıktı limiti, 8000)`.
+- `reasoning` - Sıkıştırma özetleyici çağrısında reasoning/thinking'e izin verir (varsayılan: `false`). Kapalıyken özetleyici, modelin desteklediği en düşük reasoning seviyesini kullanır (destekleniyorsa `none`, aksi halde `minimal`/`low` veya sağlayıcının kapatma seçeneği); böylece düşünme token'ları özet çıktı bütçesini tüketmez.
 - `prune_minimum_tokens` - Eski araç çıktıları budanmadan önce gereken en az belirteç tasarrufu (varsayılan: `20000`).
 - `prune_protect_tokens` - Budamadan korunan en son araç çıktısı belirteçlerinin sayısı (varsayılan: `40000`).
 - `tool_output_max_chars` - Sıkıştırma kuyruk boyutu tahmini ve özetleyici bağlam kırpma sırasında kullanılan her bir araç çıktısının maksimum karakter sayısı (varsayılan: `2000`).
