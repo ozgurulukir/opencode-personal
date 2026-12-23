@@ -2600,6 +2600,94 @@ describe("ProviderTransform.disableReasoningOptions - provider-native off", () =
     expect(ProviderTransform.disableReasoningOptions(gpt5).reasoningEffort).toBe("minimal")
   })
 
+  test("aligns Azure variants() with catalog reasoningEfforts overrides", () => {
+    const cases = [
+      { id: "gpt-5-pro", efforts: ["high"] },
+      { id: "gpt-5.4-pro", efforts: ["medium", "high", "xhigh"] },
+      { id: "mistral-medium-3-5", efforts: ["low", "high"] },
+      { id: "gpt-chat-latest", efforts: [] },
+    ]
+    for (const c of cases) {
+      const model = {
+        ...fixture("@ai-sdk/azure", c.id),
+        capabilities: { ...base.capabilities, reasoningEfforts: c.efforts },
+      }
+      const variants = ProviderTransform.variants(model)
+      expect(Object.keys(variants)).toEqual(c.efforts)
+      for (const effort of c.efforts) {
+        expect(variants[effort]).toEqual({
+          reasoningEffort: effort,
+          reasoningSummary: "auto",
+          include: ["reasoning.encrypted_content"],
+        })
+      }
+      const disabled = ProviderTransform.disableReasoningOptions(model)
+      if (c.efforts.length === 0) {
+        expect(disabled).toEqual({})
+      } else {
+        expect(Object.keys(variants)).toContain(disabled.reasoningEffort)
+      }
+    }
+  })
+
+  test("returns empty options when reasoningEfforts is explicitly empty on effort-based SDKs", () => {
+    const openai = {
+      ...fixture("@ai-sdk/openai", "gpt-5.4"),
+      capabilities: { ...base.capabilities, reasoningEfforts: [] },
+    }
+    const gateway = {
+      ...fixture("ai-gateway-provider", "openai/gpt-5.4"),
+      capabilities: { ...base.capabilities, reasoningEfforts: [] },
+    }
+    const azure = {
+      ...fixture("@ai-sdk/azure", "gpt-5.4"),
+      capabilities: { ...base.capabilities, reasoningEfforts: [] },
+    }
+    expect(ProviderTransform.disableReasoningOptions(openai)).toEqual({})
+    expect(ProviderTransform.disableReasoningOptions(gateway)).toEqual({})
+    expect(ProviderTransform.disableReasoningOptions(azure)).toEqual({})
+  })
+
+  test("uses verified native toggle-off options for OpenAI-compatible providers when reasoningToggle is true", () => {
+    const compat = (providerID: string, toggle: boolean | undefined, efforts?: string[]) => ({
+      ...fixture("@ai-sdk/openai-compatible", "test-model"),
+      providerID: ProviderID.make(providerID),
+      capabilities: { ...base.capabilities, reasoningToggle: toggle, reasoningEfforts: efforts },
+    })
+
+    expect(ProviderTransform.disableReasoningOptions(compat("alibaba", true, []))).toEqual({
+      enable_thinking: false,
+    })
+    expect(ProviderTransform.disableReasoningOptions(compat("alibaba-cn", true, ["low", "high"]))).toEqual({
+      enable_thinking: false,
+    })
+    expect(ProviderTransform.disableReasoningOptions(compat("zai", true, []))).toEqual({
+      thinking: { type: "disabled", clear_thinking: undefined },
+    })
+    expect(ProviderTransform.disableReasoningOptions(compat("zhipuai-coding-plan", true, []))).toEqual({
+      thinking: { type: "disabled", clear_thinking: undefined },
+    })
+    expect(ProviderTransform.disableReasoningOptions(compat("baseten", true, []))).toEqual({
+      chat_template_args: { enable_thinking: false },
+    })
+    expect(ProviderTransform.disableReasoningOptions(compat("unverified-host", true, ["none", "high"]))).toEqual({
+      reasoningEffort: "none",
+    })
+    expect(ProviderTransform.disableReasoningOptions(compat("unverified-host", true))).toEqual({
+      reasoningEffort: "low",
+    })
+
+    expect(ProviderTransform.disableReasoningOptions(compat("alibaba-cn", undefined))).toEqual({
+      reasoningEffort: "low",
+    })
+    expect(ProviderTransform.disableReasoningOptions(compat("zai", false))).toEqual({
+      reasoningEffort: "low",
+    })
+    expect(ProviderTransform.disableReasoningOptions(compat("baseten", undefined, ["low", "high"]))).toEqual({
+      reasoningEffort: "low",
+    })
+  })
+
   test("returns empty options for models without reasoning capability", () => {
     expect(
       ProviderTransform.disableReasoningOptions({ ...base, capabilities: { ...base.capabilities, reasoning: false } }),

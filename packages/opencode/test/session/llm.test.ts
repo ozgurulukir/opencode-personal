@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test"
 import path from "path"
 import { tool, type ModelMessage } from "ai"
 import { Cause, Effect, Exit, Layer, Stream } from "effect"
@@ -18,6 +18,7 @@ import { MessageV2 } from "../../src/session/message-v2"
 import { SessionID, MessageID } from "../../src/session/schema"
 import { AppRuntime } from "../../src/effect/app-runtime"
 import * as EffectLogger from "@opencode-ai/core/effect/logger"
+import * as Log from "@opencode-ai/core/util/log"
 import * as OtelTracer from "@effect/opentelemetry/OtelTracer"
 import { BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base"
 
@@ -1628,6 +1629,120 @@ describe("session.llm.stream", () => {
       expect(spans.some((span) => span.attributes["session.id"] === sessionID)).toBe(true)
     } finally {
       await tracerProvider.shutdown().catch(() => {})
+    }
+  })
+
+  test("warns and falls back to empty variant options when requested variant is absent from catalog", async () => {
+    const providerID = "test-missing-variant-provider"
+    const sessionID = SessionID.make("session-test-missing-variant")
+    let requestBody: Record<string, any> | undefined
+
+    await using server = Bun.serve({
+      port: 0,
+      async fetch(req) {
+        requestBody = (await req.json()) as Record<string, any>
+        return new Response(
+          'data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":null}]}\n\n' +
+            'data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}\n\n' +
+            "data: [DONE]\n\n",
+          { headers: { "content-type": "text/event-stream" } },
+        )
+      },
+    })
+
+    const model = {
+      id: ModelID.make("test-missing-variant-model"),
+      name: "Test Missing Variant Model",
+      family: "test",
+      release_date: "2026-01-01",
+      attachment: false,
+      reasoning: true,
+      temperature: true,
+      tool_call: true,
+      limit: { context: 128000, output: 4096 },
+      cost: { input: 0, output: 0, cache_read: 0, cache_write: 0 },
+      modalities: { input: ["text"], output: ["text"] },
+    } satisfies ModelsDev.Model
+
+    await using tmp = await tmpdir({
+      init: async (dir) => {
+        await Bun.write(
+          path.join(dir, "opencode.json"),
+          JSON.stringify({
+            provider: {
+              [providerID]: {
+                name: "Test Missing Variant Provider",
+                npm: "@ai-sdk/openai-compatible",
+                api: server.url.toString(),
+                env: [],
+                models: {
+                  [model.id]: model,
+                },
+              },
+            },
+          }),
+        )
+      },
+    })
+
+    const llmLogger = Log.create({ service: "llm" })
+    const warnings: Array<{ message: unknown; extra?: Record<string, any> }> = []
+    const origClone = llmLogger.clone.bind(llmLogger)
+    const cloneSpy = spyOn(llmLogger, "clone").mockImplementation(() => {
+      const cloned = origClone()
+      const origWarn = cloned.warn.bind(cloned)
+      cloned.warn = (message?: any, extra?: Record<string, any>) => {
+        warnings.push({ message, extra })
+        origWarn(message, extra)
+      }
+      return cloned
+    })
+
+    try {
+      await WithInstance.provide({
+        directory: tmp.path,
+        fn: async () => {
+          const resolved = await getModel(ProviderID.make(providerID), ModelID.make(model.id))
+          const agent = {
+            name: "test",
+            mode: "primary",
+            options: {},
+            permission: [{ permission: "*", pattern: "*", action: "allow" }],
+          } satisfies Agent.Info
+          const user = {
+            id: MessageID.make("msg_user-missing-variant"),
+            sessionID,
+            role: "user",
+            time: { created: Date.now() },
+            agent: agent.name,
+            model: { providerID: ProviderID.make(providerID), modelID: resolved.id, variant: "nonexistent" },
+          } satisfies MessageV2.User
+
+          await drain({
+            user,
+            sessionID,
+            model: { ...resolved, variants: { high: { reasoningEffort: "high" } } },
+            agent,
+            system: { prefix: "", suffix: "You are a helpful assistant." },
+            messages: [{ role: "user", content: "Hello" }],
+            tools: {},
+          })
+        },
+      })
+
+      expect(requestBody).toBeDefined()
+      expect(requestBody?.reasoning_effort).toBeUndefined()
+      expect(
+        warnings.some(
+          (w) =>
+            w.message === "model variant not exposed by catalog" &&
+            w.extra?.variant === "nonexistent" &&
+            Array.isArray(w.extra?.available) &&
+            w.extra.available.includes("high"),
+        ),
+      ).toBe(true)
+    } finally {
+      cloneSpy.mockRestore()
     }
   })
 })

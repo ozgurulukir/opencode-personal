@@ -1175,8 +1175,16 @@ function reasoningEfforts(options: unknown): string[] | undefined {
   return effort.values.filter((value): value is string => typeof value === "string")
 }
 
+function reasoningToggle(options: unknown): boolean | undefined {
+  if (!Array.isArray(options)) return undefined
+  return options.some((item) => typeof item === "object" && item !== null && "type" in item && item.type === "toggle")
+    ? true
+    : undefined
+}
+
 function fromModelsDevModel(provider: ModelsDev.Provider, model: ModelsDev.Model): Model {
   const effortValues = reasoningEfforts(model.reasoning_options)
+  const toggleSupported = reasoningToggle(model.reasoning_options)
   const base: Model = {
     id: ModelID.make(model.id),
     providerID: ProviderID.make(provider.id),
@@ -1206,6 +1214,7 @@ function fromModelsDevModel(provider: ModelsDev.Provider, model: ModelsDev.Model
       temperature: model.temperature ?? false,
       reasoning: model.reasoning ?? false,
       reasoningEfforts: effortValues,
+      reasoningToggle: toggleSupported,
       attachment: model.attachment ?? false,
       toolcall: model.tool_call ?? true,
       input: {
@@ -1423,6 +1432,7 @@ const layer: Layer.Layer<
                 temperature: model.temperature ?? existingModel?.capabilities.temperature ?? false,
                 reasoning: model.reasoning ?? existingModel?.capabilities.reasoning ?? false,
                 reasoningEfforts: existingModel?.capabilities.reasoningEfforts,
+                reasoningToggle: existingModel?.capabilities.reasoningToggle,
                 attachment: model.attachment ?? existingModel?.capabilities.attachment ?? false,
                 toolcall: model.tool_call ?? existingModel?.capabilities.toolcall ?? true,
                 input: {

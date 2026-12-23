@@ -32,6 +32,7 @@ const ProviderCapabilities = Schema.Struct({
   temperature: Schema.Boolean,
   reasoning: Schema.Boolean,
   reasoningEfforts: optionalOmitUndefined(Schema.Array(Schema.String)),
+  reasoningToggle: optionalOmitUndefined(Schema.Boolean),
   attachment: Schema.Boolean,
   toolcall: Schema.Boolean,
   input: ProviderModalities,

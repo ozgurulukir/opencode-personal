@@ -153,10 +153,18 @@ const live: Layer.Layer<
         l.warn("plugin mutated system prompt prefix")
       }
 
-      const variant =
-        !input.small && input.model.variants && input.user.model.variant
-          ? input.model.variants[input.user.model.variant]
-          : {}
+      const requestedVariant = !input.small ? input.user.model.variant : undefined
+      const variant = (() => {
+        if (!requestedVariant) return {}
+        if (!input.model.variants || !Object.hasOwn(input.model.variants, requestedVariant)) {
+          l.warn("model variant not exposed by catalog", {
+            variant: requestedVariant,
+            available: Object.keys(input.model.variants ?? {}),
+          })
+          return {}
+        }
+        return input.model.variants[requestedVariant]
+      })()
       const base = input.small
         ? ProviderTransform.smallOptions(input.model)
         : ProviderTransform.options({
