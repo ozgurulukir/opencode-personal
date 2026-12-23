@@ -313,6 +313,21 @@ function taskSessionID(part: ToolPart) {
   return text(metadata(part, "sessionId")) ?? text(metadata(part, "sessionID"))
 }
 
+function setTabStatus(
+  data: SubagentData,
+  sessionID: string,
+  status: FooterSubagentTab["status"],
+  from: FooterSubagentTab["status"][],
+) {
+  const tab = data.tabs.get(sessionID)
+  if (!tab || !from.includes(tab.status)) {
+    return false
+  }
+
+  data.tabs.set(sessionID, { ...tab, status, lastUpdatedAt: Date.now() })
+  return true
+}
+
 function syncTaskTab(data: SubagentData, part: ToolPart, children?: Set<string>) {
   if (part.tool !== "task") {
     return false
@@ -716,6 +731,18 @@ export function bootstrapSubagentCalls(input: {
   const detail = ensureDetail(input.data, input.sessionID)
   const before = queueSnapshot(detail.data)
   const beforeCallCount = detail.data.call.size
+  let discovered = false
+
+  for (const message of input.messages) {
+    for (const part of message.parts) {
+      if (part.type !== "tool" || part.tool !== "task" || part.sessionID !== input.sessionID) {
+        continue
+      }
+
+      discovered = syncTaskTab(input.data, part) || discovered
+    }
+  }
+
   bootstrapSessionData({
     data: detail.data,
     messages: input.messages,
@@ -729,7 +756,7 @@ export function bootstrapSubagentCalls(input: {
     limits: input.limits,
   })
 
-  return changed || beforeCallCount !== detail.data.call.size || queueChanged(detail.data, before)
+  return discovered || changed || beforeCallCount !== detail.data.call.size || queueChanged(detail.data, before)
 }
 
 export function clearFinishedSubagents(data: SubagentData) {
@@ -759,12 +786,28 @@ export function reduceSubagentData(input: {
 
   if (event.type === "message.part.updated") {
     const part = event.properties.part
-    if (part.sessionID === input.sessionID) {
-      if (part.type !== "tool") {
-        return false
+    if (
+      part.type === "tool" &&
+      part.tool === "task" &&
+      (part.sessionID === input.sessionID || knownSession(input.data, part.sessionID))
+    ) {
+      const synced = syncTaskTab(input.data, part)
+      if (part.sessionID === input.sessionID) {
+        return synced
       }
 
-      return syncTaskTab(input.data, part)
+      const detail = ensureDetail(input.data, part.sessionID)
+      const childChanged = applyChildEvent({
+        detail,
+        event,
+        thinking: input.thinking,
+        limits: input.limits,
+      })
+      return synced || childChanged
+    }
+
+    if (part.sessionID === input.sessionID) {
+      return false
     }
   }
 
@@ -789,23 +832,34 @@ export function reduceSubagentData(input: {
 
   const detail = ensureDetail(input.data, sessionID)
   if (event.type === "session.status") {
-    if (event.properties.status.type !== "retry") {
+    const status = event.properties.status
+    if (status.type === "idle") {
+      return setTabStatus(input.data, sessionID, "completed", ["running"])
+    }
+
+    if (status.type === "busy") {
+      return setTabStatus(input.data, sessionID, "running", ["completed"])
+    }
+
+    if (status.type !== "retry") {
       return false
     }
 
-    return appendCommits(detail, [
+    const resumed = setTabStatus(input.data, sessionID, "running", ["completed"])
+    const committed = appendCommits(detail, [
       {
         kind: "error",
-        text: event.properties.status.message,
+        text: status.message,
         phase: "start",
         source: "system",
-        messageID: `retry:${event.properties.status.attempt}`,
+        messageID: `retry:${status.attempt}`,
       },
     ])
+    return committed || resumed
   }
 
   if (event.type === "session.error" && event.properties.error) {
-    return appendCommits(detail, [
+    const committed = appendCommits(detail, [
       {
         kind: "error",
         text: formatError(event.properties.error),
@@ -814,6 +868,8 @@ export function reduceSubagentData(input: {
         messageID: `session.error:${event.properties.sessionID}:${formatError(event.properties.error)}`,
       },
     ])
+    const flipped = setTabStatus(input.data, sessionID, "error", ["running"])
+    return committed || flipped
   }
 
   return applyChildEvent({

@@ -584,47 +584,100 @@ function createLayer(input: StreamInput) {
         const bootstrapSubagentHistory = Effect.fn("RunStreamTransport.bootstrapSubagentHistory")(function* (
           sessions: string[],
         ) {
-          yield* Effect.forEach(
-            sessions,
-            (sessionID) =>
-              messages(sessionID, SUBAGENT_CALL_BOOTSTRAP_LIMIT).pipe(
-                Effect.tap((messagesList) =>
-                  Effect.sync(() => {
-                    if (
-                      !bootstrapSubagentCalls({
-                        data: state.subagent,
-                        sessionID,
-                        messages: messagesList,
-                        thinking: input.thinking,
-                        limits: input.limits(),
-                      })
-                    ) {
-                      return
-                    }
+          const seen = new Set<string>()
+          let pending = sessions.filter((sessionID) => {
+            if (seen.has(sessionID)) {
+              return false
+            }
 
-                    syncFooter([], undefined, currentSubagentState())
-                  }),
+            seen.add(sessionID)
+            return true
+          })
+
+          while (pending.length > 0) {
+            yield* Effect.forEach(
+              pending,
+              (sessionID) =>
+                messages(sessionID, SUBAGENT_CALL_BOOTSTRAP_LIMIT).pipe(
+                  Effect.tap((messagesList) =>
+                    Effect.sync(() => {
+                      if (
+                        !bootstrapSubagentCalls({
+                          data: state.subagent,
+                          sessionID,
+                          messages: messagesList,
+                          thinking: input.thinking,
+                          limits: input.limits(),
+                        })
+                      ) {
+                        return
+                      }
+
+                      syncFooter([], undefined, currentSubagentState())
+                    }),
+                  ),
                 ),
-              ),
-            {
-              concurrency: 4,
-              discard: true,
-            },
-          )
+              {
+                concurrency: 4,
+                discard: true,
+              },
+            )
+
+            pending = [...state.subagent.tabs.keys()].filter((sessionID) => {
+              if (seen.has(sessionID)) {
+                return false
+              }
+
+              seen.add(sessionID)
+              return true
+            })
+          }
+        })
+
+        const descendants = Effect.fn("RunStreamTransport.descendants")(function* (root: string) {
+          // Depth cap mirrors MAX_SUBAGENT_NESTING_LEVELS in agent/subagent-permissions
+          // without importing across layers; the seen set guards against cyclic
+          // children responses (a session listing itself or an ancestor).
+          const maxDepth = 3
+          const seen = new Set<string>([root])
+          const found: Array<{ id: string; title?: string }> = []
+          let frontier = [root]
+
+          for (let depth = 0; depth < maxDepth && frontier.length > 0; depth++) {
+            const next: string[] = []
+
+            for (const sessionID of frontier) {
+              const children = yield* Effect.promise(() =>
+                input.sdk.v2.session.children({
+                  sessionID,
+                }),
+              ).pipe(
+                Effect.map((item) => item.data ?? []),
+                Effect.orElseSucceed(() => []),
+              )
+
+              for (const child of children) {
+                if (seen.has(child.id)) {
+                  continue
+                }
+
+                seen.add(child.id)
+                found.push(child)
+                next.push(child.id)
+              }
+            }
+
+            frontier = next
+          }
+
+          return found
         })
 
         const bootstrap = Effect.fn("RunStreamTransport.bootstrap")(function* () {
           const [messagesList, children, permissions, questions] = yield* Effect.all(
             [
               messages(input.sessionID, SUBAGENT_BOOTSTRAP_LIMIT),
-              Effect.promise(() =>
-                input.sdk.v2.session.children({
-                  sessionID: input.sessionID,
-                }),
-              ).pipe(
-                Effect.map((item) => item.data ?? []),
-                Effect.orElseSucceed(() => []),
-              ),
+              descendants(input.sessionID),
               Effect.promise(() => input.sdk.permission.list()).pipe(
                 Effect.map((item) => item.data ?? []),
                 Effect.orElseSucceed(() => []),
@@ -699,18 +752,20 @@ function createLayer(input: StreamInput) {
             permissions: permissions.filter((item) => item.sessionID === input.sessionID),
             questions: questions.filter((item) => item.sessionID === input.sessionID),
           })
+          const discovered = yield* descendants(input.sessionID)
+          const tabChildren = [...state.subagent.tabs.keys()].map((id) => ({
+            id,
+            slug: id,
+            projectID: "",
+            directory: "",
+            title: id,
+            version: "1",
+            time: { created: 0, updated: 0 },
+          }))
           bootstrapSubagentData({
             data: state.subagent,
             messages: messagesList,
-            children: [...state.subagent.tabs.keys()].map((id) => ({
-              id,
-              slug: id,
-              projectID: "",
-              directory: "",
-              title: id,
-              version: "1",
-              time: { created: 0, updated: 0 },
-            })),
+            children: discovered.length > 0 ? discovered : tabChildren,
             permissions,
             questions,
           })
@@ -725,6 +780,14 @@ function createLayer(input: StreamInput) {
           }
 
           syncFooter([], undefined, currentSubagentState())
+
+          const sessions = [...state.subagent.tabs.keys()]
+          if (sessions.length > 0) {
+            yield* bootstrapSubagentHistory(sessions).pipe(
+              Effect.forkIn(scope, { startImmediately: true }),
+              Effect.asVoid,
+            )
+          }
         })
 
         const idle = Effect.fn("RunStreamTransport.idle")((fallback: boolean) =>

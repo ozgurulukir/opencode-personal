@@ -1961,6 +1961,27 @@ describe("applyDirectoryEvent", () => {
     expect(store.session_status[sessionID]).toEqual({ type: "busy" })
   })
 
+  test("retains the session_status key when a session goes idle", () => {
+    const sessionID = "ses_1"
+    const [store, setStore] = createStore(
+      baseState({
+        session_status: { [sessionID]: { type: "busy" } },
+      }),
+    )
+
+    applyDirectoryEvent({
+      event: { type: "session.next.status", properties: { sessionID, status: { type: "idle" } } },
+      store,
+      setStore,
+      push() {},
+      directory: "/tmp",
+      loadLsp() {},
+    })
+
+    expect(Object.keys(store.session_status)).toEqual([sessionID])
+    expect(store.session_status[sessionID]).toEqual({ type: "idle" })
+  })
+
   test("ignores text deltas when no assistant is active", () => {
     const [store, setStore] = createStore(baseState())
 

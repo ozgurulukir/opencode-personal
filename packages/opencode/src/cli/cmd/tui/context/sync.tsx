@@ -198,8 +198,18 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
       )
     }
 
+    function refreshSessionStatus() {
+      const workspace = project.workspace.current()
+      return sdk.client.v2.session.status({ workspace }).then((x) => {
+        setStore("session_status", reconcile(x.data ?? {}))
+      })
+    }
+
     event.subscribe((event) => {
       switch (event.type) {
+        case "server.connected":
+          void refreshSessionStatus()
+          break
         case "server.instance.disposed":
           void bootstrap()
           break
@@ -499,9 +509,7 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
               .list({ workspace })
               .then((x) => setStore("mcp_resource", reconcile(x.data ?? {}))),
             sdk.client.formatter.status({ workspace }).then((x) => setStore("formatter", reconcile(x.data ?? []))),
-            sdk.client.v2.session.status({ workspace }).then((x) => {
-              setStore("session_status", reconcile(x.data ?? {}))
-            }),
+            refreshSessionStatus(),
             sdk.client.provider.auth({ workspace }).then((x) => setStore("provider_auth", reconcile(x.data ?? {}))),
             sdk.client.vcs.get({ workspace }).then((x) => setStore("vcs", reconcile(x.data))),
             project.workspace.sync(),

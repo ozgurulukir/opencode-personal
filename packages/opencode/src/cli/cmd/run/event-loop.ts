@@ -111,8 +111,9 @@ async function handlePermissionAsked(
   ctx: LoopContext,
   permission: { id: string; sessionID: string; permission: string; patterns: string[] },
 ) {
-  if (permission.sessionID !== ctx.sessionID) return
-
+  // Nested subagent asks carry their own sessionID; reply routing is
+  // requestID-only server-side, so apply the same auto-reply policy to
+  // asks from descendant sessions instead of stranding them.
   if (ctx.args["dangerously-skip-permissions"]) {
     await ctx.client.permission.reply({
       requestID: permission.id,

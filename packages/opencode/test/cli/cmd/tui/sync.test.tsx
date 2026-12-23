@@ -88,6 +88,47 @@ describe("tui sync", () => {
     }
   })
 
+  test("server.connected refreshes session status and clears stale busy entries", async () => {
+    const previous = Global.Path.state
+    await using tmp = await tmpdir()
+    Global.Path.state = tmp.path
+    await Bun.write(`${tmp.path}/kv.json`, "{}")
+    const events = controllableEventSource()
+    const { app, sync } = await mount(undefined, events.source)
+
+    try {
+      events.dispatch({
+        payload: {
+          type: "session.next.status",
+          properties: {
+            sessionID: "ses_1",
+            status: { type: "busy" },
+          },
+        } as never,
+      })
+      await new Promise((r) => setTimeout(r, 50))
+      expect(sync.data.session_status["ses_1"]).toEqual({ type: "busy" })
+
+      // Reconnect: the status snapshot omits idle sessions, so the refresh
+      // must replace the map rather than merge into it.
+      events.dispatch({
+        payload: {
+          type: "server.connected",
+          properties: {},
+        } as never,
+      })
+
+      const start = Date.now()
+      while (sync.data.session_status["ses_1"] !== undefined && Date.now() - start < 2000) {
+        await Bun.sleep(10)
+      }
+      expect(sync.data.session_status["ses_1"]).toBeUndefined()
+    } finally {
+      app.renderer.destroy()
+      Global.Path.state = previous
+    }
+  })
+
   test("session.next.updated with partial info (no id) merges into the existing session entry", async () => {
     const previous = Global.Path.state
     await using tmp = await tmpdir()

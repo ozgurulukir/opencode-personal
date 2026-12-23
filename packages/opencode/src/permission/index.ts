@@ -155,6 +155,7 @@ export type RemoveApprovedInput = Schema.Schema.Type<typeof RemoveApprovedInput>
 export interface Interface {
   readonly ask: (input: AskInput) => Effect.Effect<void, Error>
   readonly reply: (input: ReplyInput) => Effect.Effect<void>
+  readonly rejectForSession: (sessionID: SessionID) => Effect.Effect<void>
   readonly list: () => Effect.Effect<ReadonlyArray<Request>>
   readonly listApproved: () => Effect.Effect<ReadonlyArray<Rule>>
   readonly removeApproved: (input: RemoveApprovedInput) => Effect.Effect<boolean>
@@ -386,6 +387,17 @@ export const layer = Layer.effect(
       }
     })
 
+    const rejectForSession = Effect.fn("Permission.rejectForSession")(function* (sessionID: SessionID) {
+      const { pending } = yield* InstanceState.get(state)
+      const first = [...pending.values()].find((item) => item.info.sessionID === sessionID)
+      if (!first) return
+
+      // A reject reply cascades to every other pending ask for the same
+      // session, publishing Replied and failing each Deferred — reuse it so
+      // cancel behaves exactly like a user reject.
+      yield* reply({ requestID: first.info.id, reply: "reject" })
+    })
+
     const list = Effect.fn("Permission.list")(function* () {
       const pending = (yield* InstanceState.get(state)).pending
       return Array.from(pending.values(), (item) => item.info)
@@ -434,7 +446,7 @@ export const layer = Layer.effect(
       return true
     })
 
-    return Service.of({ ask, reply, list, listApproved, removeApproved, clearApproved })
+    return Service.of({ ask, reply, rejectForSession, list, listApproved, removeApproved, clearApproved })
   }),
 )
 

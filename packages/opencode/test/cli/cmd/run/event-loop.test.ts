@@ -862,13 +862,15 @@ describe("handlePermissionAsked", () => {
     expect(replied).toBe(true)
   })
 
-  test("skips permission for different session", async () => {
+  test("auto-rejects permission asked by a nested subagent session", async () => {
     let replied = false
     const ctx = makeCtx({
       client: {
         permission: {
-          reply: async () => {
+          reply: async (req: any) => {
             replied = true
+            expect(req.requestID).toBe("perm_1")
+            expect(req.reply).toBe("reject")
           },
         },
       } as any,
@@ -877,7 +879,7 @@ describe("handlePermissionAsked", () => {
     const events = [
       makeEvent("permission.asked", {
         id: "perm_1",
-        sessionID: "ses_other",
+        sessionID: "ses_child",
         permission: "read",
         patterns: [],
         metadata: {},
@@ -887,7 +889,38 @@ describe("handlePermissionAsked", () => {
 
     await loop(ctx, { stream: asyncStream(events) })
 
-    expect(replied).toBe(false)
+    expect(replied).toBe(true)
+  })
+
+  test("auto-approves nested subagent permission with dangerously-skip-permissions", async () => {
+    let replied = false
+    const ctx = makeCtx({
+      args: { format: "default", thinking: false, "dangerously-skip-permissions": true },
+      client: {
+        permission: {
+          reply: async (req: any) => {
+            replied = true
+            expect(req.requestID).toBe("perm_1")
+            expect(req.reply).toBe("once")
+          },
+        },
+      } as any,
+    })
+
+    const events = [
+      makeEvent("permission.asked", {
+        id: "perm_1",
+        sessionID: "ses_grandchild",
+        permission: "write",
+        patterns: [],
+        metadata: {},
+        always: [],
+      }),
+    ]
+
+    await loop(ctx, { stream: asyncStream(events) })
+
+    expect(replied).toBe(true)
   })
 })
 

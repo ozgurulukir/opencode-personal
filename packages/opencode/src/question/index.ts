@@ -124,6 +124,7 @@ export interface Interface {
   }) => Effect.Effect<ReadonlyArray<Answer>, RejectedError>
   readonly reply: (input: { requestID: QuestionID; answers: ReadonlyArray<Answer> }) => Effect.Effect<void>
   readonly reject: (requestID: QuestionID) => Effect.Effect<void>
+  readonly rejectForSession: (sessionID: SessionID) => Effect.Effect<void>
   readonly list: () => Effect.Effect<ReadonlyArray<Request>>
 }
 
@@ -226,12 +227,21 @@ export const layer = Layer.effect(
       )
     })
 
+    const rejectForSession = Effect.fn("Question.rejectForSession")(function* (sessionID: SessionID) {
+      const pending = (yield* InstanceState.get(state)).pending
+      const ids = [...pending.values()].filter((item) => item.info.sessionID === sessionID).map((item) => item.info.id)
+
+      for (const id of ids) {
+        yield* reject(id)
+      }
+    })
+
     const list = Effect.fn("Question.list")(function* () {
       const pending = (yield* InstanceState.get(state)).pending
       return Array.from(pending.values(), (x) => x.info)
     })
 
-    return Service.of({ ask, reply, reject, list })
+    return Service.of({ ask, reply, reject, rejectForSession, list })
   }),
 )
 

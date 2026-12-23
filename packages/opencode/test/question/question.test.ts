@@ -61,6 +61,11 @@ const rejectEffect = Effect.fn("QuestionTest.reject")(function* (id: QuestionID)
   yield* question.reject(id)
 })
 
+const rejectForSessionEffect = Effect.fn("QuestionTest.rejectForSession")(function* (sessionID: SessionID) {
+  const question = yield* Question.Service
+  yield* question.rejectForSession(sessionID)
+})
+
 afterEach(async () => {
   await disposeAllInstances()
 })
@@ -405,6 +410,51 @@ it.instance(
 it.instance("reject - does nothing for unknown requestID", () => rejectEffect(QuestionID.make("que_unknown")), {
   git: true,
 })
+
+it.instance(
+  "rejectForSession - rejects all pending questions for the session and leaves other sessions untouched",
+  () =>
+    Effect.gen(function* () {
+      // No-op when nothing is pending for the session.
+      yield* rejectForSessionEffect(SessionID.make("ses_idle"))
+      expect(yield* listEffect).toHaveLength(0)
+
+      const question = (text: string) => [{ question: text, header: "H", options: [{ label: "A", description: "a" }] }]
+
+      const fiber1 = yield* askEffect({
+        sessionID: SessionID.make("ses_cancel"),
+        questions: question("First?"),
+      }).pipe(Effect.forkScoped)
+
+      const fiber2 = yield* askEffect({
+        sessionID: SessionID.make("ses_cancel"),
+        questions: question("Second?"),
+      }).pipe(Effect.forkScoped)
+
+      const other = yield* askEffect({
+        sessionID: SessionID.make("ses_other"),
+        questions: question("Other?"),
+      }).pipe(Effect.forkScoped)
+
+      expect(yield* waitForPending(3)).toHaveLength(3)
+
+      yield* rejectForSessionEffect(SessionID.make("ses_cancel"))
+
+      for (const fiber of [fiber1, fiber2]) {
+        const exit = yield* Fiber.await(fiber)
+        expect(exit._tag).toBe("Failure")
+        if (exit._tag === "Failure") expect(exit.cause.toString()).toContain("QuestionRejectedError")
+      }
+
+      const remaining = yield* listEffect
+      expect(remaining).toHaveLength(1)
+      expect(remaining[0].sessionID).toBe(SessionID.make("ses_other"))
+
+      yield* rejectAll
+      expect((yield* Fiber.await(other))._tag).toBe("Failure")
+    }),
+  { git: true },
+)
 
 // multiple questions tests
 
