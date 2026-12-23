@@ -1033,7 +1033,12 @@ export function smallOptions(model: Model) {
 // "low" — because older models 400 on unsupported effort tiers. Applied last
 // in llm.ts so a configured high-effort variant cannot re-enable thinking.
 export function disableReasoningOptions(model: Model): Record<string, any> {
-  if (!model.capabilities.reasoning) return {}
+  // Clear any configured effort explicitly: llm.ts merges this result last
+  // via mergeDeep, so returning {} would leave a configured reasoningEffort
+  // in place and re-enable thinking. `undefined` clears the key on merge
+  // (same pattern as Anthropic budgetTokens / OpenRouter effort below) and
+  // is dropped by JSON serialization downstream.
+  if (!model.capabilities.reasoning) return { reasoningEffort: undefined }
   const options: Record<string, any> = smallOptions(model)
   const id = model.api.id.toLowerCase()
 
@@ -1042,12 +1047,18 @@ export function disableReasoningOptions(model: Model): Record<string, any> {
   const catalogEfforts = model.capabilities.reasoningEfforts
 
   if (model.api.npm === "@ai-sdk/openai" || (model.api.npm === "ai-gateway-provider" && id.startsWith("openai/"))) {
-    if (catalogEfforts !== undefined && catalogEfforts.length === 0) return {}
+    if (catalogEfforts !== undefined && catalogEfforts.length === 0) {
+      options.reasoningEffort = undefined
+      return options
+    }
     const efforts = catalogEfforts ?? openaiReasoningEfforts(model.api.id, model.release_date)
     if (efforts[0]) options.reasoningEffort = efforts[0]
   }
   if (model.api.npm === "@ai-sdk/azure") {
-    if (catalogEfforts !== undefined && catalogEfforts.length === 0) return {}
+    if (catalogEfforts !== undefined && catalogEfforts.length === 0) {
+      options.reasoningEffort = undefined
+      return options
+    }
     const fallback = GPT5_FAMILY_RE.test(id) && gpt5Version(id) === undefined ? "minimal" : "low"
     options.reasoningEffort = catalogEfforts?.includes(fallback) ? fallback : (catalogEfforts?.[0] ?? fallback)
   }
@@ -1070,19 +1081,23 @@ export function disableReasoningOptions(model: Model): Record<string, any> {
   if (model.api.npm === "@ai-sdk/openai-compatible") {
     if (model.capabilities.reasoningToggle === true) {
       if (model.providerID === "alibaba" || model.providerID === "alibaba-cn") {
-        return { enable_thinking: false }
+        return { enable_thinking: false, reasoningEffort: undefined }
       }
       if (model.providerID.includes("zai") || model.providerID.includes("zhipuai")) {
-        return { thinking: { type: "disabled", clear_thinking: undefined } }
+        return { thinking: { type: "disabled", clear_thinking: undefined }, reasoningEffort: undefined }
       }
       if (model.providerID === "baseten") {
-        return { chat_template_args: { enable_thinking: false } }
+        return { chat_template_args: { enable_thinking: false }, reasoningEffort: undefined }
       }
     }
     if (model.capabilities.reasoningEfforts?.length) {
       options.reasoningEffort = model.capabilities.reasoningEfforts[0]
     } else if (!model.capabilities.reasoningEfforts) {
       options.reasoningEffort = "low"
+    } else {
+      // Explicit empty catalog list: send no effort and clear any configured
+      // effort merged underneath, so the merge cannot re-enable thinking.
+      options.reasoningEffort = undefined
     }
   }
   return options

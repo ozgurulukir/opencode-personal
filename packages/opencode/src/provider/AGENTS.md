@@ -5,14 +5,20 @@
 `ModelsDev.Model.reasoning_options` (e.g. `opencode-go/hy4-flash` → `[{type:"effort", values:["none","high"]}]`)
 is mapped to `Model.capabilities.reasoningEfforts` in `fromModelsDevModel` (tolerant decode:
 a malformed entry in remote catalog data must not reject the whole catalog). `ProviderTransform.variants`
-uses catalog efforts for 6 providers in its switch (`@ai-sdk/cerebras`, `@ai-sdk/togetherai`,
-`@ai-sdk/xai`, `@ai-sdk/deepinfra`, `venice-ai-sdk-provider`, `@ai-sdk/openai-compatible`) so
-exposed variants match the catalog. `ProviderTransform.disableReasoningOptions` turns reasoning
+uses catalog efforts for 7 providers in its switch (`@ai-sdk/cerebras`, `@ai-sdk/togetherai`,
+`@ai-sdk/xai`, `@ai-sdk/deepinfra`, `venice-ai-sdk-provider`, `@ai-sdk/openai-compatible`, and
+`@ai-sdk/azure` in its own case) so exposed variants match the catalog.
+`ProviderTransform.disableReasoningOptions` turns reasoning
 off where supported, otherwise selects the lowest supported effort tier from the catalog
 (`"none"` when available) for `@ai-sdk/openai`, `ai-gateway-provider` (`openai/` ids),
 `@ai-sdk/azure`, and `@ai-sdk/openai-compatible` — instead of sending no `reasoning_effort`
-and inheriting a provider default like `high`. An empty `reasoningEfforts: []` means no effort
-tiers are exposed: `variants()` returns `{}` and `disableReasoningOptions` sends no effort.
+and inheriting a provider default like `high`. For verified `reasoningToggle` providers it
+sends the native off payload instead (`alibaba`/`alibaba-cn` `enable_thinking: false`,
+`zai`/`zhipuai` `thinking: {type: "disabled"}`, `baseten` `chat_template_args.enable_thinking: false`).
+An empty `reasoningEfforts: []` means no effort tiers are exposed: `variants()` returns `{}`
+and `disableReasoningOptions` sends no effort —
+it sets `reasoningEffort: undefined` (dropped by JSON serialization) so the `mergeDeep` in
+`llm.ts` clears any configured effort instead of letting it leak through and re-enable thinking.
 
 ## `transform.ts` — orchestrator + per-provider modules in `transform/`
 

@@ -150,8 +150,11 @@ ids), `@ai-sdk/azure`, and `@ai-sdk/openai-compatible`, catalog
 `capabilities.reasoningEfforts` (from models.dev `reasoning_options`) takes precedence over the
 hardcoded effort defaults, avoiding 400s on unsupported tiers and ensuring a minimum tier is
 always sent (e.g. `"low"` for `gpt-6.3-astra`, `"medium"` for `gpt-5.4-pro`). An empty
-`reasoningEfforts: []` sends no effort; variants catalog efforts apply to 6 providers in
-`ProviderTransform.variants`' switch.
+`reasoningEfforts: []` sends no effort and clears `reasoningEffort` (`undefined`, dropped by
+JSON serialization) so the last `mergeDeep` cannot leak a configured effort back in; the
+verified `reasoningToggle` providers (`alibaba`/`alibaba-cn`, `zai`/`zhipuai`, `baseten`) get
+their native off payload plus the same clearing. Variants catalog efforts apply to 7 providers
+in `ProviderTransform.variants`' switch (the original 6 plus `@ai-sdk/azure`).
 
 Provider defaults in `ProviderTransform.options` (e.g. `gpt-5` `reasoningEffort: "medium"`,
 `gemini-3` `thinkingLevel: "high"`) otherwise spend the shared `maxOutputTokens` budget on
