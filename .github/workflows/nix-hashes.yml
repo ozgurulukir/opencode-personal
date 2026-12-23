@@ -1,7 +1,7 @@
 name: nix-hashes
 
 permissions:
-  contents: write
+  contents: read
 
 on:
   workflow_dispatch:
@@ -92,6 +92,8 @@ jobs:
     needs: compute-hash
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository

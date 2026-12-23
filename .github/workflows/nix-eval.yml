@@ -22,8 +22,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      # Pin nix_version to match nix-hashes.yml (2.35.6 is the newest
+      # v36-supported version with all four platform archives).
       - name: Setup Nix
         uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
+        with:
+          nix_version: "2.35.6"
 
       - name: Evaluate flake outputs (all systems)
         run: |
