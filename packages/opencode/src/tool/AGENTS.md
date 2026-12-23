@@ -114,7 +114,7 @@ The SSRF guard in `webfetch.ts` resolves DNS before the HTTP request, but the HT
 
 ## Tool registration is invisible to code-graph tools
 
-Tools wire into the registry via `yield* ToolName` in `tool/registry.ts` (~140-151) — a generator yield, not a CALLS edge — so GitNexus/codebase-memory impact analysis on tool symbols returns 0 callers / risk UNKNOWN. Confirm consumers via text search: `tool/registry.ts` (registration + `describeTask`/`describeSkill` definition at `tool/registry.ts:342-355`), `cli/cmd/run/tool.types.ts` (type map), `cli/cmd/run/tool.rules.ts` (TUI rendering).
+Tools wire into the registry via `yield* ToolName` in `tool/registry.ts` (~140-151) — a generator yield, not a direct call — so graph-based impact analysis on tool symbols can return 0 callers / risk UNKNOWN. Confirm consumers via text search: `tool/registry.ts` (registration + `describeTask`/`describeSkill` definition at `tool/registry.ts:342-355`), `cli/cmd/run/tool.types.ts` (type map), `cli/cmd/run/tool.rules.ts` (TUI rendering).
 
 ## Tool parameter changes need no SDK regen
 

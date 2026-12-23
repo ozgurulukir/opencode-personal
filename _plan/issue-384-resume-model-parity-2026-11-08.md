@@ -33,7 +33,7 @@ docs.
 | V1 resume tests: basic (`task.test.ts:211`) + refresh (`task.test.ts:931` — asserts agent+permission, **not model**); `seed()` assistant carries `ref` (`:83-84`) | |
 | V2 resume test: `session.test.ts:1496-1535` — asserts agent+permission via `kids[0]`, **not model**; layer includes `SyncEvent.defaultLayer` (`:266`) | |
 | `subagent()` has **zero production callers**: `rg "\.subagent\("` in `packages/opencode/src` → 0 matches; no server route | API-surface-only (matches `v2/AGENTS.md`) |
-| GitNexus `impact(TaskTool)` → 0 callers/UNKNOWN — documented caveat: tool registration is a generator yield, invisible to the graph (`tool/AGENTS.md`). Text-search fallback: `tool/registry.ts:140` (LLM tool calls), `session/loop/subtask.ts:18,159,241` (slash-command subtasks) | |
+| `TaskTool` consumers via text search (tool registration is a generator yield, invisible to code-graph tools — `tool/AGENTS.md`): `tool/registry.ts:140` (LLM tool calls), `session/loop/subtask.ts:18,159,241` (slash-command subtasks) | |
 | `setAgent` production callers: **only** `task.ts:128` (the resume branch) | `rg setAgent(` |
 | No test stubs `Session.Service` as a full object (`Layer.succeed(Session.Service` → 0 matches; the 3 hits were `SessionCompaction`/`SessionRevert`) → adding an interface method breaks no stubs. Partial mocks are safe too: `test/server/httpapi-mcp-oauth.test.ts:17` uses `Layer.mock(Session.Service)({})` — `setModel` is never called on that path, so it is unaffected | |
 
@@ -341,16 +341,15 @@ bun typecheck
   (`task.ts:128`); `setModel` will have exactly one — the new call inside the same
   resume block. `setPermission` callers (`task.ts:126`, `v2/session.ts:766,918`,
   `prompt.ts:223`, `handlers/session.ts:177`) are unaffected.
-- **TaskTool consumers (text search — GitNexus reports UNKNOWN because tool
-  registration is a generator yield, per `tool/AGENTS.md`):** LLM tool calls via
+- **TaskTool consumers (text search — tool registration is a generator yield,
+  invisible to code-graph tools, per `tool/AGENTS.md`):** LLM tool calls via
   `tool/registry.ts:140` and slash-command subtasks via `session/loop/subtask.ts`
   (both share the same `run`; the resume branch activates only with `task_id`).
 - **`subagent()` zero production callers:** re-verified this session —
   `rg "\.subagent\("` in `packages/opencode/src` → 0 matches; no server route.
   V2-side changes (comment only) have no production reach anyway.
 - **HIGH/CRITICAL risk?** No — blast radius is one resume branch + one new
-  service method; GitNexus `impact` could not answer (UNKNOWN, index 7 commits
-  behind) so callers were confirmed by text search as the tool guidance requires.
+  service method; callers were confirmed by text search.
 - **Interface addition breaks no stubs:** no test implements `Session.Service` as
   a full object (`Layer.succeed(Session.Service` → 0 matches).
 - **Event double-emission:** with the resume write, `createUserMessage`'s differs-check

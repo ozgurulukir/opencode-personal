@@ -98,7 +98,7 @@ Run from repo root (pwsh); `bun install` first if deps are stale.
 6. Grep gates (expect no hits outside intended prose): `rg -n "middleware|locales\.ts|headerLinks|app\.header|oc_locale|accept-language" packages/web`.
 7. Build-output spot check: `packages/web/dist/` contains `index.html` + `tr/index.html`, no `docs/` path, and `robots.txt` is the 2-line version.
 
-**Typecheck implications:** `packages/web` is outside turbo typecheck (no script) — `astro check` is manual and not in CI; `packages/app` is covered (`tsgo -b`); oxlint runs from root. GitNexus note for the Code stage: verify the index is fresh (`list_repos`) before running `impact`/`detect_changes` per repo rules — deleting `middleware.ts` should show zero upstream callers.
+**Typecheck implications:** `packages/web` is outside turbo typecheck (no script) — `astro check` is manual and not in CI; `packages/app` is covered (`tsgo -b`); oxlint runs from root.
 
 ## Out of scope (intentional)
 

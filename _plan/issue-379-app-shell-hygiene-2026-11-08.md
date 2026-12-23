@@ -66,10 +66,6 @@ Rationale: the inner provider is the one every consumer resolves today; keeping 
 
 ## Steps
 
-### 0. Pre-edit impact analysis (repo rule)
-
-Run GitNexus impact on `AppBaseProviders`, `AppInterface`, `ConnectionGate`, `ConnectionError`, `createGlobalSync` (MCP `impact` or `node .gitnexus/run.cjs impact ...`). Verify the index is fresh first (`list_repos`); per repo Notes the index may not cover this repo — if unavailable, the grep-based caller analysis in this plan is the fallback and is already complete (callers: `AppBaseProviders`/`AppInterface` → `entry.tsx` + `index.ts` only; `ConnectionGate`/`ConnectionError` → file-local; `setBootStore` → single internal use). Warn on HIGH/CRITICAL before proceeding.
-
 ### 1. Remove the outer `QueryProvider` — `packages/app/src/app.tsx`
 
 - **What:** Delete the `<QueryProvider>` / `</QueryProvider>` wrapper at `app.tsx:158` and `:164` so `ErrorBoundary` directly wraps `DialogProvider`.
