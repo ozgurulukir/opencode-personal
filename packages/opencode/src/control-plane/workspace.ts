@@ -461,8 +461,9 @@ export const layer = Layer.effect(
                 if (payload.type === "server.heartbeat") return
 
                 if (payload.type === "sync" && payload.syncEvent) {
-                  const failed = yield* sync.replay(payload.syncEvent, { publish: false, ownerID: space.id }).pipe(
-                    Effect.as(false),
+                  // Skip GlobalBus forwarding when replay fails or is fenced by another owner.
+                  const skip = yield* sync.replay(payload.syncEvent, { publish: false, ownerID: space.id }).pipe(
+                    Effect.map((status) => status === "fenced"),
                     Effect.catchCause((error) =>
                       Effect.sync(() => {
                         log.info("failed to replay global event", {
@@ -473,7 +474,7 @@ export const layer = Layer.effect(
                       }),
                     ),
                   )
-                  if (failed) return
+                  if (skip) return
                 }
 
                 try {
