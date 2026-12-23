@@ -620,14 +620,16 @@ export function variants(model: Model): Record<string, Record<string, any>> {
       }
       return Object.fromEntries(efforts.map((effort) => [effort, { reasoningEffort: effort }]))
 
-    case "@ai-sdk/azure":
+    case "@ai-sdk/azure": {
       // https://v5.ai-sdk.dev/providers/ai-sdk-providers/azure
       if (id === "o1-mini") return {}
-      return Object.fromEntries(
+      const efforts =
+        model.capabilities.reasoningEfforts ??
         (GPT5_FAMILY_RE.test(id) && gpt5Version(id) === undefined
           ? ["minimal", ...WIDELY_SUPPORTED_EFFORTS]
-          : WIDELY_SUPPORTED_EFFORTS
-        ).map((effort) => [
+          : WIDELY_SUPPORTED_EFFORTS)
+      return Object.fromEntries(
+        efforts.map((effort) => [
           effort,
           {
             reasoningEffort: effort,
@@ -636,6 +638,7 @@ export function variants(model: Model): Record<string, Record<string, any>> {
           },
         ]),
       )
+    }
     case "@ai-sdk/openai": {
       // https://v5.ai-sdk.dev/providers/ai-sdk-providers/openai
       const efforts = openaiReasoningEfforts(model.api.id, model.release_date)
@@ -1030,19 +1033,32 @@ export function smallOptions(model: Model) {
 // "low" — because older models 400 on unsupported effort tiers. Applied last
 // in llm.ts so a configured high-effort variant cannot re-enable thinking.
 export function disableReasoningOptions(model: Model): Record<string, any> {
-  if (!model.capabilities.reasoning) return {}
+  // Clear any configured effort explicitly: llm.ts merges this result last
+  // via mergeDeep, so returning {} would leave a configured reasoningEffort
+  // in place and re-enable thinking. `undefined` clears the key on merge
+  // (same pattern as Anthropic budgetTokens / OpenRouter effort below) and
+  // is dropped by JSON serialization downstream.
+  if (!model.capabilities.reasoning) return { reasoningEffort: undefined }
   const options: Record<string, any> = smallOptions(model)
   const id = model.api.id.toLowerCase()
 
-  // Catalog effort tiers are authoritative when present: an empty list means
-  // the model declares no effort tiers, so fall back to the ID/date heuristic.
-  const catalogEfforts = model.capabilities.reasoningEfforts?.length ? model.capabilities.reasoningEfforts : undefined
+  // Catalog effort tiers are authoritative when present; an explicit empty
+  // list means the model declares no effort tiers, so send no effort.
+  const catalogEfforts = model.capabilities.reasoningEfforts
 
   if (model.api.npm === "@ai-sdk/openai" || (model.api.npm === "ai-gateway-provider" && id.startsWith("openai/"))) {
+    if (catalogEfforts !== undefined && catalogEfforts.length === 0) {
+      options.reasoningEffort = undefined
+      return options
+    }
     const efforts = catalogEfforts ?? openaiReasoningEfforts(model.api.id, model.release_date)
     if (efforts[0]) options.reasoningEffort = efforts[0]
   }
   if (model.api.npm === "@ai-sdk/azure") {
+    if (catalogEfforts !== undefined && catalogEfforts.length === 0) {
+      options.reasoningEffort = undefined
+      return options
+    }
     const fallback = GPT5_FAMILY_RE.test(id) && gpt5Version(id) === undefined ? "minimal" : "low"
     options.reasoningEffort = catalogEfforts?.includes(fallback) ? fallback : (catalogEfforts?.[0] ?? fallback)
   }
@@ -1063,10 +1079,25 @@ export function disableReasoningOptions(model: Model): Record<string, any> {
   // the provider default cannot spend the output budget on thinking. Skip the
   // effort entirely when the catalog explicitly declares none (variants() is empty).
   if (model.api.npm === "@ai-sdk/openai-compatible") {
+    if (model.capabilities.reasoningToggle === true) {
+      if (model.providerID === "alibaba" || model.providerID === "alibaba-cn") {
+        return { enable_thinking: false, reasoningEffort: undefined }
+      }
+      if (model.providerID.includes("zai") || model.providerID.includes("zhipuai")) {
+        return { thinking: { type: "disabled", clear_thinking: undefined }, reasoningEffort: undefined }
+      }
+      if (model.providerID === "baseten") {
+        return { chat_template_args: { enable_thinking: false }, reasoningEffort: undefined }
+      }
+    }
     if (model.capabilities.reasoningEfforts?.length) {
       options.reasoningEffort = model.capabilities.reasoningEfforts[0]
     } else if (!model.capabilities.reasoningEfforts) {
       options.reasoningEffort = "low"
+    } else {
+      // Explicit empty catalog list: send no effort and clear any configured
+      // effort merged underneath, so the merge cannot re-enable thinking.
+      options.reasoningEffort = undefined
     }
   }
   return options

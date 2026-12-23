@@ -1333,6 +1333,7 @@ export type Model = {
     temperature: boolean
     reasoning: boolean
     reasoningEfforts?: Array<string>
+    reasoningToggle?: boolean
     attachment: boolean
     toolcall: boolean
     input: {

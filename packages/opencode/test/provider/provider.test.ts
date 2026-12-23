@@ -2223,12 +2223,46 @@ test("models.dev normalization tolerates malformed reasoning_options metadata", 
         tool_call: true,
         reasoning_options: "bad",
       },
+      toggle: {
+        id: "toggle",
+        name: "Toggle",
+        release_date: "2026-01-01",
+        attachment: false,
+        reasoning: true,
+        tool_call: true,
+        reasoning_options: ["malformed", null, { type: "toggle" }],
+      },
+      toggleAndEffort: {
+        id: "toggleAndEffort",
+        name: "Toggle and Effort",
+        release_date: "2026-01-01",
+        attachment: false,
+        reasoning: true,
+        tool_call: true,
+        reasoning_options: [{ type: "toggle" }, { type: "effort", values: ["low", "high"] }],
+      },
+      nonToggle: {
+        id: "nonToggle",
+        name: "Non-toggle",
+        release_date: "2026-01-01",
+        attachment: false,
+        reasoning: true,
+        tool_call: true,
+        reasoning_options: [{ type: "budget", min: 1024 }],
+      },
     },
   }
   const decoded = Schema.decodeUnknownSync(ModelsDev.Provider)(base)
   const models = Provider.fromModelsDevProvider(decoded).models
   expect(models["mixed"].capabilities.reasoningEfforts).toEqual(["none", "high"])
+  expect(models["mixed"].capabilities.reasoningToggle).toBeUndefined()
   expect(models["nonArray"].capabilities.reasoningEfforts).toBeUndefined()
+  expect(models["nonArray"].capabilities.reasoningToggle).toBeUndefined()
+  expect(models["toggle"].capabilities.reasoningToggle).toBe(true)
+  expect(models["toggle"].capabilities.reasoningEfforts).toBeUndefined()
+  expect(models["toggleAndEffort"].capabilities.reasoningToggle).toBe(true)
+  expect(models["toggleAndEffort"].capabilities.reasoningEfforts).toEqual(["low", "high"])
+  expect(models["nonToggle"].capabilities.reasoningToggle).toBeUndefined()
 })
 
 test("model variants are generated for reasoning models", async () => {

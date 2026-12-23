@@ -1,5 +1,6 @@
-import { describe, expect } from "bun:test"
+import { describe, expect, spyOn } from "bun:test"
 import { Cause, Effect, Exit } from "effect"
+import * as Log from "@opencode-ai/core/util/log"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { createUserMessage, type CreateUserMessageDeps } from "../../src/session/loop/create-user-message"
 import { MessageID, SessionID } from "../../src/session/schema"
@@ -309,6 +310,55 @@ describe("createUserMessage", () => {
         const parts = persisted.parts ?? []
         const texts = parts.filter((p) => p.type === "text").map((p) => p.text)
         expect(texts.some((t) => t?.includes("Failed to read MCP resource res.txt: not found"))).toBe(true)
+      }),
+    ),
+  )
+
+  it.live("warns and falls back to no variant when the agent variant is not exposed by the catalog", () =>
+    provideTmpdirInstance(() =>
+      Effect.gen(function* () {
+        // create-user-message logs through the cached "session.prompt" logger;
+        // Log.create returns that same instance, so spying on warn captures it
+        // (mirrors the llm.test.ts warn-spy pattern for the LLM-side check).
+        const promptLogger = Log.create({ service: "session.prompt" })
+        const warnings: Array<{ message: unknown; extra?: Record<string, any> }> = []
+        const warnSpy = spyOn(promptLogger, "warn").mockImplementation((message?: any, extra?: Record<string, any>) => {
+          warnings.push({ message, extra })
+        })
+        const run = (variants: Record<string, unknown>) =>
+          Effect.gen(function* () {
+            const { persisted, deps } = makeDeps({
+              agents: {
+                get: () => Effect.succeed({ ...agentFor("build"), variant: "xhigh" }),
+                list: () => Effect.succeed([agentFor("build")]),
+                defaultAgent: () => Effect.succeed("build"),
+              },
+              provider: { getModel: () => Effect.succeed({ variants }) },
+            })
+            const exit = yield* createUserMessage(deps, baseInput()).pipe(Effect.exit)
+            expect(Exit.isSuccess(exit)).toBe(true)
+            return persisted.message as { model: { variant?: string } }
+          })
+
+        // Stale variant: catalog exposes only "high", so xhigh falls back to
+        // no variant on the persisted user message and a warning is logged.
+        const stale = yield* run({ high: { reasoningEffort: "high" } })
+        warnSpy.mockRestore()
+        expect(stale.model.variant).toBeUndefined()
+        expect(
+          warnings.some(
+            (w) =>
+              w.message === "agent variant not exposed by catalog" &&
+              w.extra?.agent === "build" &&
+              w.extra?.variant === "xhigh" &&
+              Array.isArray(w.extra?.available) &&
+              w.extra.available.includes("high"),
+          ),
+        ).toBe(true)
+
+        // Control: an exposed variant is kept as-is.
+        const exposed = yield* run({ xhigh: { reasoningEffort: "xhigh" } })
+        expect(exposed.model.variant).toBe("xhigh")
       }),
     ),
   )

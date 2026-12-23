@@ -118,6 +118,15 @@ export const createUserMessage = Effect.fn("SessionPrompt.createUserMessage")(fu
       ? yield* deps.provider.getModel(model.providerID, model.modelID).pipe(Effect.catchDefect(() => Effect.void))
       : undefined
   const variant = input.variant ?? (ag.variant && full?.variants?.[ag.variant] ? ag.variant : undefined)
+  if (!input.variant && ag.variant && same && full && !Object.hasOwn(full.variants ?? {}, ag.variant)) {
+    log.warn("agent variant not exposed by catalog", {
+      agent: ag.name,
+      providerID: model.providerID,
+      modelID: model.modelID,
+      variant: ag.variant,
+      available: Object.keys(full.variants ?? {}),
+    })
+  }
 
   const info: MessageV2.User = {
     id: input.messageID ?? MessageID.ascending(),
