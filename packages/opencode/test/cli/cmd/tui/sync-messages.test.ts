@@ -959,4 +959,85 @@ describe("reduceMessageEvent", () => {
     if (messages[1].type !== "assistant") throw new Error("expected assistant")
     expect(messages[1].content).toEqual([])
   })
+
+  it("invalidates a negative active-assistant cache after in-place mutation with the same head", () => {
+    const messages: SessionMessage[] = []
+    reduceMessageEvent(
+      messages,
+      ev("evt_1", "session.next.step.started", {
+        sessionID: "ses_1",
+        timestamp: now,
+        agent: "build",
+        model: { id: "m", providerID: "p", variant: "default" },
+      }),
+    )
+    reduceMessageEvent(
+      messages,
+      ev("evt_2", "session.next.step.ended", {
+        sessionID: "ses_1",
+        timestamp: now + 1,
+        finish: "stop",
+        cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      }),
+    )
+    // Populate the negative cache (no active assistant).
+    reduceMessageEvent(
+      messages,
+      ev("evt_3", "session.next.text.delta", { sessionID: "ses_1", timestamp: now + 2, delta: "orphan" }),
+    )
+    expect(messages).toHaveLength(1)
+
+    // Simulate Solid's reconcile: same array identity and head, but an
+    // uncompleted assistant inserted at index >= 1.
+    const head = messages[0]
+    messages.splice(1, 0, {
+      id: "msg_synced",
+      type: "assistant",
+      agent: "build",
+      model: { id: "m", providerID: "p", variant: "default" },
+      content: [],
+      time: { created: now + 3 },
+    })
+    expect(messages[0]).toBe(head)
+
+    reduceMessageEvent(messages, ev("evt_4", "session.next.text.started", { sessionID: "ses_1", timestamp: now + 4 }))
+    reduceMessageEvent(
+      messages,
+      ev("evt_5", "session.next.text.delta", { sessionID: "ses_1", timestamp: now + 5, delta: "live" }),
+    )
+    reduceMessageEvent(
+      messages,
+      ev("evt_6", "session.next.tool.input.started", {
+        sessionID: "ses_1",
+        timestamp: now + 6,
+        callID: "call_1",
+        name: "bash",
+      }),
+    )
+    reduceMessageEvent(
+      messages,
+      ev("evt_7", "session.next.tool.input.delta", {
+        sessionID: "ses_1",
+        timestamp: now + 7,
+        callID: "call_1",
+        delta: '{"cmd',
+      }),
+    )
+
+    const assistant = messages[1]
+    if (assistant.type !== "assistant") throw new Error("expected assistant")
+    expect(assistant.content).toEqual([
+      { type: "text", text: "live" },
+      {
+        type: "tool",
+        id: "call_1",
+        name: "bash",
+        time: { created: now + 6 },
+        state: { status: "pending", input: '{"cmd' },
+      },
+    ])
+    if (head.type !== "assistant") throw new Error("expected assistant")
+    expect(head.content).toEqual([])
+  })
 })

@@ -28,6 +28,7 @@ import { Prompt, type PromptRef } from "@tui/component/prompt"
 import { fromUserMessage } from "@tui/component/prompt/part"
 import type {
   Provider,
+  SessionMessage,
   SessionMessageAssistant,
   SessionMessageAssistantTool,
   SessionMessageCompaction,
@@ -368,7 +369,10 @@ export function Session() {
   // Helper: Find next visible message boundary in direction
   const findNextVisibleMessage = (direction: "next" | "prev"): string | null => {
     const children = scroll.getChildren()
-    const byID = new Map(messages().map((m) => [m.id, m]))
+    const byID = new Map<string, SessionMessage>()
+    for (const m of messages()) {
+      if (!byID.has(m.id)) byID.set(m.id, m)
+    }
     const scrollTop = scroll.y
 
     // Get visible messages sorted by position, filtering for messages with visible text content

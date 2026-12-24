@@ -243,7 +243,6 @@ export function DialogModel(props: { providerID?: string }) {
         if (!model) return []
         return [
           {
-            key: item,
             value: { providerID: provider.id, modelID: model.id },
             title: model.name ?? item.modelID,
             description: provider.name,

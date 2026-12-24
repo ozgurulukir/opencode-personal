@@ -25,18 +25,25 @@ type ActiveAssistantCache = {
   assistant: SessionMessageAssistant | undefined
   index: number
   head: SessionMessage | undefined
+  length: number
+  tail: SessionMessage | undefined
 }
 
 // Message drafts are caller-owned arrays (plain arrays in tests, stable Solid
 // store proxies in the TUI) that persist for a session's lifetime. Caching the
 // direct assistant reference survives compaction/shell/prompt unshifts ahead of
-// it; the head + index checks invalidate the cache whenever the array is
-// mutated outside the reducer or replaced.
+// it; head + length + tail checks invalidate the cache whenever the array is
+// mutated outside the reducer (e.g. Solid's reconcile) or replaced.
 const activeAssistantCaches = new WeakMap<SessionMessage[], ActiveAssistantCache>()
 
 function activeAssistant(messages: SessionMessage[]): SessionMessageAssistant | undefined {
   const cache = activeAssistantCaches.get(messages)
-  if (cache && messages[0] === cache.head) {
+  if (
+    cache &&
+    messages[0] === cache.head &&
+    messages.length === cache.length &&
+    messages[messages.length - 1] === cache.tail
+  ) {
     if (cache.assistant) {
       if (!cache.assistant.time.completed && messages[cache.index] === cache.assistant) return cache.assistant
     } else {
@@ -54,7 +61,13 @@ function activeAssistant(messages: SessionMessage[]): SessionMessageAssistant | 
   }
   const candidate = index < 0 ? undefined : messages[index]
   const assistant = candidate?.type === "assistant" ? candidate : undefined
-  activeAssistantCaches.set(messages, { assistant, index, head: messages[0] })
+  activeAssistantCaches.set(messages, {
+    assistant,
+    index,
+    head: messages[0],
+    length: messages.length,
+    tail: messages[messages.length - 1],
+  })
   return assistant
 }
 

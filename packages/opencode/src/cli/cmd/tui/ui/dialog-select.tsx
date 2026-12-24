@@ -45,7 +45,7 @@ export interface DialogSelectProps<T> {
 export interface DialogSelectOption<T = any> {
   title: string
   value: T
-  key?: string
+  selectKey?: string
   description?: string
   footer?: JSX.Element | string
   category?: string
@@ -68,7 +68,7 @@ function valueKey(value: unknown): string | undefined {
 
 function optionKey<T>(option: DialogSelectOption<T> | undefined): string | undefined {
   if (!option) return undefined
-  return option.key ?? valueKey(option.value)
+  return typeof option.selectKey === "string" ? option.selectKey : valueKey(option.value)
 }
 
 const NO_MATCH = Symbol("dialog-select.no-match")
