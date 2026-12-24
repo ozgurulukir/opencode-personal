@@ -304,15 +304,14 @@ export function Autocomplete(props: {
 
       // Add file options
       if (!result.error && result.data) {
-        const sortedFiles = result.data.sort((a, b) => {
-          const aScore = frecency.getFrecency(a)
-          const bScore = frecency.getFrecency(b)
-          if (aScore !== bScore) return bScore - aScore
-          const aDepth = a.split("/").length
-          const bDepth = b.split("/").length
-          if (aDepth !== bDepth) return aDepth - bDepth
-          return a.localeCompare(b)
-        })
+        const sortedFiles = result.data
+          .map((file) => ({ file, score: frecency.getFrecency(file), depth: file.split("/").length }))
+          .sort((a, b) => {
+            if (a.score !== b.score) return b.score - a.score
+            if (a.depth !== b.depth) return a.depth - b.depth
+            return a.file.localeCompare(b.file)
+          })
+          .map((entry) => entry.file)
 
         const width = props.anchor().width - 4
         options.push(

@@ -21,11 +21,41 @@ import { eventTime } from "@opencode-ai/sdk/v2/event-time"
  */
 export type MessageSyncEvent = Extract<Event, { type: `session.next.${string}` }>
 
-function activeAssistant(messages: SessionMessage[]) {
-  const index = messages.findIndex((message) => message.type === "assistant" && !message.time.completed)
-  if (index < 0) return
-  const assistant = messages[index]
-  return assistant?.type === "assistant" ? assistant : undefined
+type ActiveAssistantCache = {
+  assistant: SessionMessageAssistant | undefined
+  index: number
+  head: SessionMessage | undefined
+}
+
+// Message drafts are caller-owned arrays (plain arrays in tests, stable Solid
+// store proxies in the TUI) that persist for a session's lifetime. Caching the
+// direct assistant reference survives compaction/shell/prompt unshifts ahead of
+// it; the head + index checks invalidate the cache whenever the array is
+// mutated outside the reducer or replaced.
+const activeAssistantCaches = new WeakMap<SessionMessage[], ActiveAssistantCache>()
+
+function activeAssistant(messages: SessionMessage[]): SessionMessageAssistant | undefined {
+  const cache = activeAssistantCaches.get(messages)
+  if (cache && messages[0] === cache.head) {
+    if (cache.assistant) {
+      if (!cache.assistant.time.completed && messages[cache.index] === cache.assistant) return cache.assistant
+    } else {
+      return undefined
+    }
+  }
+
+  let index = -1
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i]
+    if (message.type === "assistant" && !message.time.completed) {
+      index = i
+      break
+    }
+  }
+  const candidate = index < 0 ? undefined : messages[index]
+  const assistant = candidate?.type === "assistant" ? candidate : undefined
+  activeAssistantCaches.set(messages, { assistant, index, head: messages[0] })
+  return assistant
 }
 
 function activeCompaction(messages: SessionMessage[]) {

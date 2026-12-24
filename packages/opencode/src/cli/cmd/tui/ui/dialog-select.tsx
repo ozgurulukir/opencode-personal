@@ -45,6 +45,7 @@ export interface DialogSelectProps<T> {
 export interface DialogSelectOption<T = any> {
   title: string
   value: T
+  key?: string
   description?: string
   footer?: JSX.Element | string
   category?: string
@@ -61,6 +62,17 @@ export type DialogSelectRef<T> = {
   filtered: DialogSelectOption<T>[]
 }
 
+function valueKey(value: unknown): string | undefined {
+  return JSON.stringify(value)
+}
+
+function optionKey<T>(option: DialogSelectOption<T> | undefined): string | undefined {
+  if (!option) return undefined
+  return option.key ?? valueKey(option.value)
+}
+
+const NO_MATCH = Symbol("dialog-select.no-match")
+
 export function DialogSelect<T>(props: DialogSelectProps<T>) {
   const dialog = useDialog()
   const { theme } = useTheme()
@@ -73,13 +85,23 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     input: "keyboard" as "keyboard" | "mouse",
   })
 
+  // Resolve `current` once against the option list with deep equality, then
+  // compare options by their stable key. Keeps key-order-insensitive object
+  // matching without running isDeepEqual per option on every selection change.
+  const currentKey = createMemo<string | undefined | typeof NO_MATCH>(() => {
+    const current = props.current
+    if (current === undefined) return undefined
+    const match = flat().find((option) => isDeepEqual(option.value, current))
+    return match ? optionKey(match) : NO_MATCH
+  })
+
   createEffect(
     on(
       () => props.current,
       (current) => {
         if (current) {
-          const currentIndex = flat().findIndex((opt) => isDeepEqual(opt.value, current))
-          if (currentIndex >= 0) {
+          const currentIndex = indexByKey().get(currentKey())
+          if (currentIndex !== undefined) {
             setStore("selected", currentIndex)
           }
         }
@@ -157,6 +179,23 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     )
   })
 
+  const keyByOption = createMemo(() => {
+    const map = new Map<DialogSelectOption<T>, string | undefined>()
+    for (const option of flat()) map.set(option, optionKey(option))
+    return map
+  })
+
+  const indexByKey = createMemo(() => {
+    const map = new Map<string | undefined | typeof NO_MATCH, number>()
+    const options = flat()
+    for (let i = 0; i < options.length; i++) {
+      const key = keyByOption().get(options[i])
+      // Preserve findIndex semantics for duplicate values: first match wins.
+      if (!map.has(key)) map.set(key, i)
+    }
+    return map
+  })
+
   const rows = createMemo(() => {
     const headers = grouped().reduce((acc, [category], i) => {
       if (!category) return acc
@@ -169,6 +208,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   const height = createMemo(() => Math.min(rows(), Math.floor(dimensions().height / 2) - 6))
 
   const selected = createMemo(() => flat()[store.selected])
+  const selectedKey = createMemo(() => keyByOption().get(selected()!))
 
   createEffect(
     on([() => store.filter, () => props.current], ([filter, current]) => {
@@ -176,8 +216,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
         if (filter.length > 0) {
           moveTo(0, true)
         } else if (current) {
-          const currentIndex = flat().findIndex((opt) => isDeepEqual(opt.value, current))
-          if (currentIndex >= 0) {
+          const currentIndex = indexByKey().get(currentKey())
+          if (currentIndex !== undefined) {
             moveTo(currentIndex, true)
           }
         }
@@ -198,9 +238,13 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     const option = selected()
     if (option) props.onMove?.(option)
     if (!scroll) return
-    const target = scroll.getChildren().find((child: { id?: string }) => {
-      return child.id === JSON.stringify(selected()?.value)
-    })
+    const key = selectedKey()
+    const children = scroll.getChildren()
+    const byID = new Map<string | undefined, (typeof children)[number]>()
+    for (const child of children) {
+      if (!byID.has(child.id)) byID.set(child.id, child)
+    }
+    const target = byID.get(key)
     if (!target) return
     const y = target.y - scroll.y
     if (center) {
@@ -212,7 +256,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       }
       if (y < 0) {
         scroll.scrollBy(y)
-        if (isDeepEqual(flat()[0].value, selected()?.value)) {
+        if (keyByOption().get(flat()[0]) === key) {
           scroll.scrollTo(0)
         }
       }
@@ -435,11 +479,11 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                 </Show>
                 <For each={options}>
                   {(option) => {
-                    const active = createMemo(() => isDeepEqual(option.value, selected()?.value))
-                    const current = createMemo(() => isDeepEqual(option.value, props.current))
+                    const active = createMemo(() => keyByOption().get(option) === selectedKey())
+                    const current = createMemo(() => keyByOption().get(option) === currentKey())
                     return (
                       <box
-                        id={JSON.stringify(option.value)}
+                        id={keyByOption().get(option)}
                         flexDirection="row"
                         position="relative"
                         onMouseMove={() => {
@@ -451,13 +495,13 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
                         }}
                         onMouseOver={() => {
                           if (store.input !== "mouse") return
-                          const index = flat().findIndex((x) => isDeepEqual(x.value, option.value))
-                          if (index === -1) return
+                          const index = indexByKey().get(keyByOption().get(option))
+                          if (index === undefined) return
                           moveTo(index)
                         }}
                         onMouseDown={() => {
-                          const index = flat().findIndex((x) => isDeepEqual(x.value, option.value))
-                          if (index === -1) return
+                          const index = indexByKey().get(keyByOption().get(option))
+                          if (index === undefined) return
                           moveTo(index)
                         }}
                         backgroundColor={active() ? (option.bg ?? theme.primary) : RGBA.fromInts(0, 0, 0, 0)}

@@ -368,14 +368,14 @@ export function Session() {
   // Helper: Find next visible message boundary in direction
   const findNextVisibleMessage = (direction: "next" | "prev"): string | null => {
     const children = scroll.getChildren()
-    const messagesList = messages()
+    const byID = new Map(messages().map((m) => [m.id, m]))
     const scrollTop = scroll.y
 
     // Get visible messages sorted by position, filtering for messages with visible text content
     const visibleMessages = children
       .filter((c) => {
         if (!c.id) return false
-        const message = messagesList.find((m) => m.id === c.id)
+        const message = byID.get(c.id)
         if (!message) return false
 
         if (message.type === "user") return !!message.text
