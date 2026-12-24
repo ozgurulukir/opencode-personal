@@ -170,10 +170,13 @@ function warmSessions(input: {
   const known = new Set(input.store.session.map((item) => item.id))
   const ids = [...new Set(input.ids)].filter((id) => !!id && !known.has(id))
   if (ids.length === 0) return Promise.resolve()
-  return Promise.all(
+  return Promise.allSettled(
     ids.map((sessionID) => retry(() => input.sdk.v2.session.get({ sessionID })).then((x) => x.data)),
   ).then((results) => {
-    const sessions = results.filter((session): session is NonNullable<typeof session> => !!session?.id)
+    const sessions: Session[] = []
+    for (const result of results) {
+      if (result.status === "fulfilled" && result.value?.id) sessions.push(result.value)
+    }
     if (sessions.length === 0) return
     batch(() => mergeSessions(input.setStore, sessions))
   })

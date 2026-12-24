@@ -11,6 +11,8 @@ type PreparedCacheEntry<T> =
 
 // ⚡ Bolt Optimization: cache prepared targets per items array identity so each keystroke only runs fuzzysort.go.
 // fuzzysort mutates _score/_indexes on prepared targets in place; results are consumed synchronously below.
+// Callers must pass a fresh `all` array when item contents change: cache entries are keyed by array identity
+// plus shallow `filterKeys`, so mutating an array in place reuses stale prepared targets.
 const preparedCache = new WeakMap<object, { keys: string[] | undefined; entry: PreparedCacheEntry<unknown> }>()
 
 function sameKeys(a: string[] | undefined, b: string[] | undefined) {

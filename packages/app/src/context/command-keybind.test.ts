@@ -7,19 +7,34 @@ let initCommand!: () => any
 let catalogSeed: Record<string, any> = {}
 const [settingsStore, setSettingsStore] = createStore({ keybinds: {} as Record<string, string> })
 
+// Load the real modules under distinct specifiers so the mocks below preserve
+// their other exports (Bun's mock.module leaks across test files).
+const uiContextSpecifier = "@opencode-ai/ui/context?keybind-test-real"
+const actualUiContext = await import(uiContextSpecifier)
+const languageSpecifier = "@/context/language?keybind-test-real"
+const actualLanguage = await import(languageSpecifier)
+const settingsSpecifier = "@/context/settings?keybind-test-real"
+const actualSettings = await import(settingsSpecifier)
+const persistSpecifier = "@/utils/persist?keybind-test-real"
+const actualPersist = await import(persistSpecifier)
+
 void mock.module("@opencode-ai/ui/context", () => ({
+  ...actualUiContext,
   createSimpleContext: (input: any) => {
     initCommand = input.init
     return { use: () => undefined, provider: () => undefined }
   },
 }))
 void mock.module("@opencode-ai/ui/context/dialog", () => ({
+  ...actualUiContext,
   useDialog: () => ({ active: false }),
 }))
 void mock.module("@/context/language", () => ({
+  ...actualLanguage,
   useLanguage: () => ({ t: (key: string) => en[key as keyof typeof en] ?? key }),
 }))
 void mock.module("@/context/settings", () => ({
+  ...actualSettings,
   useSettings: () => ({
     keybinds: {
       get: (action: string) => settingsStore.keybinds[action],
@@ -28,10 +43,6 @@ void mock.module("@/context/settings", () => ({
     },
   }),
 }))
-// Load the real module under a distinct specifier so the mock preserves its
-// other exports (Bun's mock.module leaks across test files).
-const persistSpecifier = "@/utils/persist?keybind-test-real"
-const actualPersist = await import(persistSpecifier)
 void mock.module("@/utils/persist", () => ({
   ...actualPersist,
   persisted: (_target: unknown, store: [any, any]) => {
