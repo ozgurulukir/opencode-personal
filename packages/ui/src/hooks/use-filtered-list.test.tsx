@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
+import fuzzysort from "fuzzysort"
 import { createRoot } from "solid-js"
 import { useFilteredList } from "./use-filtered-list"
 
@@ -191,5 +192,61 @@ describe("useFilteredList", () => {
 
       dispose()
     })
+  })
+
+  test("prepares string targets once per items identity across filter changes", async () => {
+    const prepare = spyOn(fuzzysort, "prepare")
+    await createRoot(async (dispose) => {
+      const strings = ["Apple", "Banana", "Cherry"]
+      const hook = useFilteredList<string>({ items: strings, key: (x) => x })
+
+      await tick()
+      expect(prepare).toHaveBeenCalledTimes(0)
+
+      hook.onInput("app")
+      await tick()
+      expect(hook.flat()).toEqual(["Apple"])
+      expect(prepare).toHaveBeenCalledTimes(strings.length)
+
+      hook.onInput("ban")
+      await tick()
+      expect(hook.flat()).toEqual(["Banana"])
+      expect(prepare).toHaveBeenCalledTimes(strings.length)
+
+      dispose()
+    })
+    prepare.mockRestore()
+  })
+
+  test("filters nested filterKeys using cached prepared targets", async () => {
+    const prepare = spyOn(fuzzysort, "prepare")
+    await createRoot(async (dispose) => {
+      const nested = [
+        { id: "1", provider: { name: "Anthropic" } },
+        { id: "2", provider: { name: "OpenAI" } },
+      ]
+      const hook = useFilteredList<(typeof nested)[number]>({
+        items: nested,
+        key: (x) => x.id,
+        filterKeys: ["provider.name"],
+      })
+
+      await tick()
+      expect(hook.flat()).toHaveLength(2)
+      expect(prepare).toHaveBeenCalledTimes(0)
+
+      hook.onInput("anth")
+      await tick()
+      expect(hook.flat().map((x) => x.id)).toEqual(["1"])
+      expect(prepare).toHaveBeenCalledTimes(2)
+
+      hook.onInput("open")
+      await tick()
+      expect(hook.flat().map((x) => x.id)).toEqual(["2"])
+      expect(prepare).toHaveBeenCalledTimes(2)
+
+      dispose()
+    })
+    prepare.mockRestore()
   })
 })

@@ -159,27 +159,67 @@ function groupedFor(list: Map<string, KeybindMeta>) {
   return out
 }
 
-function filteredFor(
-  query: string,
+type PreparedKeybindItem = {
+  id: string
+  group: KeybindGroup
+  titlePrepared: ReturnType<typeof fuzzysort.prepare>
+  keybindPrepared: ReturnType<typeof fuzzysort.prepare>
+}
+
+function keybindsFor(
+  command: CommandContext,
   list: Map<string, KeybindMeta>,
-  grouped: Map<KeybindGroup, string[]>,
-  keybind: (id: string) => string,
+  overrides: KeybindMap,
+  t: ReturnType<typeof useLanguage>["t"],
 ) {
+  const live = new Map<string, string>()
+  for (const opt of command.options) {
+    if (!opt.keybind) continue
+    const base = opt.id.startsWith("suggested.") ? opt.id.slice("suggested.".length) : opt.id
+    if (!live.has(base)) live.set(base, opt.keybind)
+  }
+
+  const catalog = new Map<string, string | undefined>()
+  for (const meta of command.catalog) catalog.set(meta.id, meta.keybind)
+
+  // ⚡ Bolt Optimization: resolve every displayed keybind once via Map lookups instead of O(n) scans per item.
+  const out = new Map<string, string>()
+  for (const id of list.keys()) {
+    if (id === PALETTE_ID) {
+      out.set(id, formatKeybind(overrides[PALETTE_ID] ?? DEFAULT_PALETTE_KEYBIND, t))
+      continue
+    }
+    const base = id.startsWith("suggested.") ? id.slice("suggested.".length) : id
+    const config = live.get(base) ?? overrides[base] ?? catalog.get(base)
+    out.set(id, config ? formatKeybind(config, t) : "")
+  }
+  return out
+}
+
+function prepareItems(list: Map<string, KeybindMeta>, keybindsById: Map<string, string>): PreparedKeybindItem[] {
+  // ⚡ Bolt Optimization: prepare targets once per list/keybinds change so each keystroke only runs fuzzysort.go.
+  // fuzzysort mutates _score/_indexes on prepared targets in place; results are consumed synchronously below.
+  const items: PreparedKeybindItem[] = []
+  for (const [id, meta] of list) {
+    items.push({
+      id,
+      group: meta.group,
+      titlePrepared: fuzzysort.prepare(meta.title),
+      keybindPrepared: fuzzysort.prepare(keybindsById.get(id) ?? ""),
+    })
+  }
+  return items
+}
+
+function filteredFor(query: string, grouped: Map<KeybindGroup, string[]>, prepared: PreparedKeybindItem[]) {
   const value = query.toLowerCase().trim()
   if (!value) return grouped
 
   const out = new Map<KeybindGroup, string[]>()
   for (const group of GROUPS) out.set(group, [])
 
-  const items = Array.from(list.entries()).map(([id, meta]) => ({
-    id,
-    title: meta.title,
-    group: meta.group,
-    keybind: keybind(id),
-  }))
-
-  const results = fuzzysort.go(value, items, {
-    keys: ["title", "keybind"],
+  const results = fuzzysort.go(value, prepared, {
+    keys: ["titlePrepared", "keybindPrepared"],
     threshold: -10000,
   })
 
@@ -305,8 +345,10 @@ export const SettingsKeybinds: Component = () => {
 
   const grouped = createMemo(() => groupedFor(list()))
 
+  const prepared = createMemo(() => prepareItems(list(), keybindsFor(command, list(), map(), language.t)))
+
   const filtered = createMemo(() => {
-    return filteredFor(store.filter, list(), grouped(), (id) => command.keybind(id) || "")
+    return filteredFor(store.filter, grouped(), prepared())
   })
 
   const hasResults = createMemo(() => {
@@ -334,15 +376,18 @@ export const SettingsKeybinds: Component = () => {
       add(sig, { id: PALETTE_ID, title: title(PALETTE_ID) })
     }
 
+    // ⚡ Bolt Optimization: index live options and catalog once instead of O(n) scans per id.
+    const live = new Map<string, string | undefined>()
+    for (const opt of command.options) {
+      if (!live.has(opt.id)) live.set(opt.id, opt.keybind)
+    }
+    const catalog = new Map<string, string | undefined>()
+    for (const meta of command.catalog) catalog.set(meta.id, meta.keybind)
+
     const valueFor = (id: string) => {
       const custom = settings.keybinds.get(id)
       if (typeof custom === "string") return custom
-
-      const live = command.options.find((x) => x.id === id)
-      if (live?.keybind) return live.keybind
-
-      const meta = command.catalog.find((x) => x.id === id)
-      return meta?.keybind
+      return live.get(id) ?? catalog.get(id)
     }
 
     for (const id of list().keys()) {

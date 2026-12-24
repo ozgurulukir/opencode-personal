@@ -14,7 +14,7 @@ import { showToast } from "@opencode-ai/ui/toast"
 import { getFilename } from "@opencode-ai/core/util/path"
 import { retry } from "@opencode-ai/core/util/retry"
 import { batch } from "solid-js"
-import { reconcile, type SetStoreFunction, type Store } from "solid-js/store"
+import { produce, reconcile, type SetStoreFunction, type Store } from "solid-js/store"
 import type { State, VcsCache } from "./types"
 import { cmp, normalizeAgentList, normalizeProviderList } from "./utils"
 import { formatServerError } from "@/utils/server-errors"
@@ -137,18 +137,28 @@ export function applySessionStatusSnapshot(
   setStore("session_status", reconcile(data ?? {}, { merge: false }))
 }
 
-function mergeSession(setStore: SetStoreFunction<State>, session: Session) {
-  setStore("session", (list) => {
-    const next = list.slice()
-    const idx = next.findIndex((item) => item.id >= session.id)
-    if (idx === -1) return [...next, session]
-    if (next[idx]?.id === session.id) {
-      next[idx] = session
-      return next
-    }
-    next.splice(idx, 0, session)
-    return next
-  })
+function mergeSessions(setStore: SetStoreFunction<State>, sessions: Session[]) {
+  if (sessions.length === 0) return
+  const byId = new Map<string, Session>()
+  for (const session of sessions) {
+    if (session?.id) byId.set(session.id, session)
+  }
+  const sorted = [...byId.values()].sort((a, b) => cmp(a.id, b.id))
+  setStore(
+    "session",
+    produce((list) => {
+      let cursor = 0
+      for (let i = 0; i < sorted.length; i++) {
+        const session = sorted[i]
+        while (cursor < list.length && cmp(list[cursor].id, session.id) < 0) cursor++
+        if (cursor < list.length && list[cursor].id === session.id) {
+          list[cursor] = session
+        } else {
+          list.splice(cursor, 0, session)
+        }
+      }
+    }),
+  )
 }
 
 function warmSessions(input: {
@@ -160,15 +170,16 @@ function warmSessions(input: {
   const known = new Set(input.store.session.map((item) => item.id))
   const ids = [...new Set(input.ids)].filter((id) => !!id && !known.has(id))
   if (ids.length === 0) return Promise.resolve()
-  return Promise.all(
-    ids.map((sessionID) =>
-      retry(() => input.sdk.v2.session.get({ sessionID })).then((x) => {
-        const session = x.data
-        if (!session?.id) return
-        mergeSession(input.setStore, session)
-      }),
-    ),
-  ).then(() => undefined)
+  return Promise.allSettled(
+    ids.map((sessionID) => retry(() => input.sdk.v2.session.get({ sessionID })).then((x) => x.data)),
+  ).then((results) => {
+    const sessions: Session[] = []
+    for (const result of results) {
+      if (result.status === "fulfilled" && result.value?.id) sessions.push(result.value)
+    }
+    if (sessions.length === 0) return
+    batch(() => mergeSessions(input.setStore, sessions))
+  })
 }
 
 export const loadProvidersQuery = (directory: string | null, sdk: OpencodeClient) =>
