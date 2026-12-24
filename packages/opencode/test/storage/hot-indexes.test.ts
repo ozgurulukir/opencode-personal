@@ -1,0 +1,108 @@
+import { describe, expect, test } from "bun:test"
+import { Database } from "bun:sqlite"
+import { drizzle } from "drizzle-orm/bun-sqlite"
+import { migrate } from "drizzle-orm/bun-sqlite/migrator"
+import { getTableConfig, type SQLiteTable } from "drizzle-orm/sqlite-core"
+import { readFileSync, readdirSync } from "fs"
+import path from "path"
+import { EventTable } from "../../src/sync/event.sql"
+import { SessionTable } from "../../src/session/session.sql"
+import { WorkspaceTable } from "../../src/control-plane/workspace.sql"
+
+const migrationDir = path.join(import.meta.dirname, "../../migration")
+const target = "20261224140206_add_hot_query_indexes"
+
+const expectedIndexes = [
+  { name: "event_aggregate_seq_idx", table: "event", columns: ["aggregate_id", "seq"] },
+  { name: "session_time_updated_idx", table: "session", columns: ["time_updated", "id"] },
+  { name: "workspace_project_idx", table: "workspace", columns: ["project_id"] },
+] as const
+
+const hotQueries = [
+  {
+    name: "SyncHttpApi.history",
+    sql: "SELECT * FROM event WHERE aggregate_id IN (SELECT id FROM session WHERE project_id = ?) ORDER BY seq ASC LIMIT 1000",
+    index: "event_aggregate_seq_idx",
+  },
+  {
+    name: "Session.listGlobal",
+    sql: "SELECT * FROM session ORDER BY time_updated DESC, id DESC LIMIT 100",
+    index: "session_time_updated_idx",
+  },
+  {
+    name: "Workspace.listByProject",
+    sql: "SELECT * FROM workspace WHERE project_id = ?",
+    index: "workspace_project_idx",
+  },
+] as const
+
+function migrations() {
+  return readdirSync(migrationDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => ({
+      name: entry.name,
+      timestamp: Number(entry.name.split("_")[0]),
+      sql: readFileSync(path.join(migrationDir, entry.name, "migration.sql"), "utf-8"),
+    }))
+    .sort((a, b) => a.timestamp - b.timestamp)
+}
+
+function explain(sqlite: Database, sql: string) {
+  return sqlite
+    .query(`EXPLAIN QUERY PLAN ${sql}`)
+    .all("proj_1")
+    .map((row) => (row as { detail: string }).detail)
+    .join(" | ")
+}
+
+function schemaIndexColumns(table: SQLiteTable, name: string) {
+  return getTableConfig(table)
+    .indexes.find((index) => index.config.name === name)
+    ?.config.columns.map((column) => ("name" in column ? column.name : undefined))
+}
+
+describe("hot query indexes", () => {
+  test("migration creates the three indexes", () => {
+    const entries = migrations()
+    const index = entries.findIndex((entry) => entry.name === target)
+    expect(index).toBeGreaterThan(0)
+
+    const sql = entries[index].sql
+    for (const { name, table, columns } of expectedIndexes) {
+      expect(sql).toMatch(
+        new RegExp(`CREATE INDEX \`${name}\` ON \`${table}\` \\(${columns.map((c) => `\`${c}\``).join(",")}\\)`),
+      )
+    }
+  })
+
+  test("Drizzle schema declares the same indexes", () => {
+    const tables: Record<string, SQLiteTable> = {
+      event: EventTable,
+      session: SessionTable,
+      workspace: WorkspaceTable,
+    }
+    for (const { name, table, columns } of expectedIndexes) {
+      expect(schemaIndexColumns(tables[table], name)).toEqual([...columns])
+    }
+  })
+
+  test("EXPLAIN QUERY PLAN uses the indexes for the hot queries", () => {
+    const entries = migrations()
+    const split = entries.findIndex((entry) => entry.name === target)
+    expect(split).toBeGreaterThan(0)
+
+    const before = new Database(":memory:")
+    migrate(drizzle({ client: before }), entries.slice(0, split))
+    for (const { name, sql, index } of hotQueries) {
+      expect(explain(before, sql), `${name} before migration`).not.toContain(`USING INDEX ${index}`)
+    }
+    before.close()
+
+    const after = new Database(":memory:")
+    migrate(drizzle({ client: after }), entries)
+    for (const { name, sql, index } of hotQueries) {
+      expect(explain(after, sql), `${name} after migration`).toContain(`USING INDEX ${index}`)
+    }
+    after.close()
+  })
+})
