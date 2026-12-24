@@ -1339,6 +1339,48 @@ it.live("rejectForSession - does nothing when no asks are pending for the sessio
   ),
 )
 
+it.live("rejectForSession - rejects remaining asks when another ask is concurrently answered", () =>
+  withDir({ git: true }, () =>
+    Effect.gen(function* () {
+      const permission = yield* Permission.Service
+      const a = yield* ask({
+        id: PermissionID.make("per_race_a"),
+        sessionID: SessionID.make("session_race"),
+        permission: "bash",
+        patterns: ["unique-pattern-race-a"],
+        metadata: {},
+        always: [],
+        ruleset: [],
+      }).pipe(Effect.forkScoped)
+      const b = yield* ask({
+        id: PermissionID.make("per_race_b"),
+        sessionID: SessionID.make("session_race"),
+        permission: "edit",
+        patterns: ["unique-pattern-race-b"],
+        metadata: {},
+        always: [],
+        ruleset: [],
+      }).pipe(Effect.forkScoped)
+
+      yield* Effect.yieldNow
+      yield* waitForPending(2)
+
+      yield* Effect.all(
+        [
+          reply({ requestID: PermissionID.make("per_race_a"), reply: "once" }),
+          permission.rejectForSession(SessionID.make("session_race")),
+        ],
+        { concurrency: "unbounded" },
+      )
+
+      const [, eb] = yield* Effect.all([Fiber.await(a), Fiber.await(b)])
+      expect(Exit.isFailure(eb)).toBe(true)
+      if (Exit.isFailure(eb)) expect(Cause.squash(eb.cause)).toBeInstanceOf(Permission.RejectedError)
+      expect(yield* list()).toHaveLength(0)
+    }),
+  ),
+)
+
 it.live("ask - checks all patterns and stops on first deny", () =>
   withDir({ git: true }, () =>
     Effect.gen(function* () {

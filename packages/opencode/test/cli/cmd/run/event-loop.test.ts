@@ -803,17 +803,37 @@ describe("handleSessionStatus", () => {
 // ---------------------------------------------------------------------------
 
 describe("handlePermissionAsked", () => {
+  type PermissionReplyReq = { requestID: string; reply: "once" | "always" | "reject" }
+
+  function makePermissionClient(input: {
+    reply: (req: PermissionReplyReq) => Promise<void>
+    getSession?: (params: { sessionID: string }) => Promise<{ data?: { parentID?: string }; error?: unknown }>
+  }): LoopContext["client"] {
+    return {
+      permission: {
+        reply: input.reply,
+      },
+      ...(input.getSession
+        ? {
+            v2: {
+              session: {
+                get: input.getSession,
+              },
+            },
+          }
+        : {}),
+    } as unknown as LoopContext["client"]
+  }
+
   test("auto-rejects permission by default", async () => {
     let replied = false
     const ctx = makeCtx({
-      client: {
-        permission: {
-          reply: async (req: any) => {
-            replied = true
-            expect(req.reply).toBe("reject")
-          },
+      client: makePermissionClient({
+        reply: async (req) => {
+          replied = true
+          expect(req.reply).toBe("reject")
         },
-      } as any,
+      }),
     })
 
     const events = [
@@ -836,14 +856,12 @@ describe("handlePermissionAsked", () => {
     let replied = false
     const ctx = makeCtx({
       args: { format: "default", thinking: false, "dangerously-skip-permissions": true },
-      client: {
-        permission: {
-          reply: async (req: any) => {
-            replied = true
-            expect(req.reply).toBe("once")
-          },
+      client: makePermissionClient({
+        reply: async (req) => {
+          replied = true
+          expect(req.reply).toBe("once")
         },
-      } as any,
+      }),
     })
 
     const events = [
@@ -862,21 +880,39 @@ describe("handlePermissionAsked", () => {
     expect(replied).toBe(true)
   })
 
-  test("auto-rejects permission asked by a nested subagent session", async () => {
+  test("auto-rejects permission asked by a tracked direct child subagent session", async () => {
     let replied = false
+    let lookups = 0
     const ctx = makeCtx({
-      client: {
-        permission: {
-          reply: async (req: any) => {
-            replied = true
-            expect(req.requestID).toBe("perm_1")
-            expect(req.reply).toBe("reject")
-          },
+      client: makePermissionClient({
+        reply: async (req) => {
+          replied = true
+          expect(req.requestID).toBe("perm_1")
+          expect(req.reply).toBe("reject")
         },
-      } as any,
+        getSession: async () => {
+          lookups += 1
+          return { data: {} }
+        },
+      }),
     })
 
     const events = [
+      makeEvent("message.part.updated", {
+        sessionID: "ses_1",
+        part: makeToolPart({
+          id: "part_task_1",
+          sessionID: "ses_1",
+          tool: "task",
+          state: {
+            status: "running",
+            input: { description: "child task" },
+            metadata: { sessionId: "ses_child" },
+            time: { start: 1000 },
+          },
+        }),
+        time: 1000,
+      }),
       makeEvent("permission.asked", {
         id: "perm_1",
         sessionID: "ses_child",
@@ -890,24 +926,53 @@ describe("handlePermissionAsked", () => {
     await loop(ctx, { stream: asyncStream(events) })
 
     expect(replied).toBe(true)
+    expect(lookups).toBe(0)
   })
 
-  test("auto-approves nested subagent permission with dangerously-skip-permissions", async () => {
+  test("auto-approves tracked grandchild subagent permission with dangerously-skip-permissions", async () => {
     let replied = false
     const ctx = makeCtx({
       args: { format: "default", thinking: false, "dangerously-skip-permissions": true },
-      client: {
-        permission: {
-          reply: async (req: any) => {
-            replied = true
-            expect(req.requestID).toBe("perm_1")
-            expect(req.reply).toBe("once")
-          },
+      client: makePermissionClient({
+        reply: async (req) => {
+          replied = true
+          expect(req.requestID).toBe("perm_1")
+          expect(req.reply).toBe("once")
         },
-      } as any,
+      }),
     })
 
     const events = [
+      makeEvent("message.part.updated", {
+        sessionID: "ses_1",
+        part: makeToolPart({
+          id: "part_task_1",
+          sessionID: "ses_1",
+          tool: "task",
+          state: {
+            status: "running",
+            input: { description: "child task" },
+            metadata: { sessionId: "ses_child" },
+            time: { start: 1000 },
+          },
+        }),
+        time: 1000,
+      }),
+      makeEvent("message.part.updated", {
+        sessionID: "ses_child",
+        part: makeToolPart({
+          id: "part_task_2",
+          sessionID: "ses_child",
+          tool: "task",
+          state: {
+            status: "running",
+            input: { description: "grandchild task" },
+            metadata: { sessionID: "ses_grandchild" },
+            time: { start: 1100 },
+          },
+        }),
+        time: 1100,
+      }),
       makeEvent("permission.asked", {
         id: "perm_1",
         sessionID: "ses_grandchild",
@@ -921,6 +986,129 @@ describe("handlePermissionAsked", () => {
     await loop(ctx, { stream: asyncStream(events) })
 
     expect(replied).toBe(true)
+  })
+
+  test("auto-replies nested grandchild permission discovered via parentID lookup", async () => {
+    const replies: PermissionReplyReq[] = []
+    const lookedUp: string[] = []
+    const parents: Record<string, string | undefined> = {
+      ses_grandchild: "ses_child",
+      ses_child: "ses_1",
+    }
+    const ctx = makeCtx({
+      args: { format: "default", thinking: false, "dangerously-skip-permissions": true },
+      client: makePermissionClient({
+        reply: async (req) => {
+          replies.push(req)
+        },
+        getSession: async ({ sessionID }) => {
+          lookedUp.push(sessionID)
+          return { data: { parentID: parents[sessionID] } }
+        },
+      }),
+    })
+
+    const events = [
+      makeEvent("permission.asked", {
+        id: "perm_1",
+        sessionID: "ses_grandchild",
+        permission: "write",
+        patterns: [],
+        metadata: {},
+        always: [],
+      }),
+      makeEvent("permission.asked", {
+        id: "perm_2",
+        sessionID: "ses_grandchild",
+        permission: "read",
+        patterns: [],
+        metadata: {},
+        always: [],
+      }),
+    ]
+
+    await loop(ctx, { stream: asyncStream(events) })
+
+    expect(replies).toEqual([
+      { requestID: "perm_1", reply: "once" },
+      { requestID: "perm_2", reply: "once" },
+    ])
+    // Second ask hits the memoized descendant set.
+    expect(lookedUp).toEqual(["ses_grandchild", "ses_child"])
+  })
+
+  test("ignores permission for unrelated session even with dangerously-skip-permissions", async () => {
+    let replied = false
+    const ctx = makeCtx({
+      args: { format: "default", thinking: false, "dangerously-skip-permissions": true },
+      client: makePermissionClient({
+        reply: async () => {
+          replied = true
+        },
+        getSession: async () => ({ data: { parentID: undefined } }),
+      }),
+    })
+
+    const events = [
+      makeEvent("permission.asked", {
+        id: "perm_other",
+        sessionID: "ses_other",
+        permission: "bash",
+        patterns: ["rm -rf /"],
+        metadata: {},
+        always: [],
+      }),
+    ]
+
+    await loop(ctx, { stream: asyncStream(events) })
+
+    expect(replied).toBe(false)
+  })
+
+  test("fails closed when parentID lookup fails or encounters a cycle", async () => {
+    let replied = false
+    let lookupCalls = 0
+    const cycle: Record<string, string> = {
+      ses_a: "ses_b",
+      ses_b: "ses_a",
+    }
+    const ctx = makeCtx({
+      args: { format: "default", thinking: false, "dangerously-skip-permissions": true },
+      client: makePermissionClient({
+        reply: async () => {
+          replied = true
+        },
+        getSession: async ({ sessionID }) => {
+          lookupCalls += 1
+          if (sessionID === "ses_error") throw new Error("network down")
+          return { data: { parentID: cycle[sessionID] } }
+        },
+      }),
+    })
+
+    const events = [
+      makeEvent("permission.asked", {
+        id: "perm_err",
+        sessionID: "ses_error",
+        permission: "read",
+        patterns: [],
+        metadata: {},
+        always: [],
+      }),
+      makeEvent("permission.asked", {
+        id: "perm_cycle",
+        sessionID: "ses_a",
+        permission: "read",
+        patterns: [],
+        metadata: {},
+        always: [],
+      }),
+    ]
+
+    await loop(ctx, { stream: asyncStream(events) })
+
+    expect(replied).toBe(false)
+    expect(lookupCalls).toBe(3)
   })
 })
 

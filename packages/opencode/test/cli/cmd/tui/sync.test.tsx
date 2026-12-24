@@ -129,6 +129,113 @@ describe("tui sync", () => {
     }
   })
 
+  test("server.connected keeps busy status when status refresh returns an HTTP error", async () => {
+    const previous = Global.Path.state
+    await using tmp = await tmpdir()
+    Global.Path.state = tmp.path
+    await Bun.write(`${tmp.path}/kv.json`, "{}")
+    const events = controllableEventSource()
+    let failStatus = false
+    let statusCalls = 0
+    const { app, sync } = await mount((url) => {
+      if (failStatus && (url.pathname === "/session/status" || url.pathname === "/api/session/status")) {
+        statusCalls += 1
+        return json({ error: "boom" }, { status: 500 })
+      }
+      return undefined
+    }, events.source)
+
+    try {
+      events.dispatch({
+        payload: {
+          type: "session.next.status",
+          properties: {
+            sessionID: "ses_1",
+            status: { type: "busy" },
+          },
+        } as never,
+      })
+      await new Promise((r) => setTimeout(r, 50))
+      expect(sync.data.session_status["ses_1"]).toEqual({ type: "busy" })
+
+      failStatus = true
+      events.dispatch({
+        payload: {
+          type: "server.connected",
+          properties: {},
+        } as never,
+      })
+
+      const start = Date.now()
+      while (statusCalls === 0 && Date.now() - start < 2000) {
+        await Bun.sleep(10)
+      }
+      await Bun.sleep(30)
+      expect(statusCalls).toBe(1)
+      expect(sync.data.session_status["ses_1"]).toEqual({ type: "busy" })
+    } finally {
+      app.renderer.destroy()
+      Global.Path.state = previous
+    }
+  })
+
+  test("server.connected keeps busy status and avoids unhandled rejection when status refresh throws", async () => {
+    const previous = Global.Path.state
+    await using tmp = await tmpdir()
+    Global.Path.state = tmp.path
+    await Bun.write(`${tmp.path}/kv.json`, "{}")
+    const events = controllableEventSource()
+    let failStatus = false
+    let statusCalls = 0
+    let unhandled: unknown
+    const onUnhandled = (reason: unknown) => {
+      unhandled = reason
+    }
+    process.on("unhandledRejection", onUnhandled)
+    const { app, sync } = await mount((url) => {
+      if (failStatus && (url.pathname === "/session/status" || url.pathname === "/api/session/status")) {
+        statusCalls += 1
+        return Promise.reject(new Error("network down"))
+      }
+      return undefined
+    }, events.source)
+
+    try {
+      events.dispatch({
+        payload: {
+          type: "session.next.status",
+          properties: {
+            sessionID: "ses_1",
+            status: { type: "busy" },
+          },
+        } as never,
+      })
+      await new Promise((r) => setTimeout(r, 50))
+      expect(sync.data.session_status["ses_1"]).toEqual({ type: "busy" })
+
+      failStatus = true
+      events.dispatch({
+        payload: {
+          type: "server.connected",
+          properties: {},
+        } as never,
+      })
+
+      const start = Date.now()
+      while (statusCalls === 0 && Date.now() - start < 2000) {
+        await Bun.sleep(10)
+      }
+      await Bun.sleep(30)
+      expect(statusCalls).toBe(1)
+      expect(unhandled).toBeUndefined()
+      expect(sync.data.session_status["ses_1"]).toEqual({ type: "busy" })
+    } finally {
+      process.off("unhandledRejection", onUnhandled)
+      app.renderer.destroy()
+      Global.Path.state = previous
+    }
+  })
+
   test("session.next.updated with partial info (no id) merges into the existing session entry", async () => {
     const previous = Global.Path.state
     await using tmp = await tmpdir()

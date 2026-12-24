@@ -679,6 +679,93 @@ describe("run subagent data", () => {
     expect(tab?.callID).toBe("call-child-1-resume")
   })
 
+  test("delayed running task update for the same part and call does not downgrade completed or error", () => {
+    const data = createSubagentData()
+
+    bootstrapSubagentData({
+      data,
+      messages: [taskMessage("child-1", "running")],
+      children: [{ id: "child-1" }],
+      permissions: [],
+      questions: [],
+    })
+
+    reduce(data, {
+      type: "session.status",
+      properties: { sessionID: "child-1", status: { type: "idle" } },
+    })
+    expect(snapshotSubagentData(data).tabs[0]?.status).toBe("completed")
+
+    expect(
+      reduce(data, {
+        type: "message.part.updated",
+        properties: {
+          part: {
+            id: "part-child-1",
+            sessionID: "parent-1",
+            messageID: "msg-1",
+            type: "tool",
+            callID: "call-child-1",
+            tool: "task",
+            state: {
+              status: "running",
+              input: {
+                description: "Scan reducer paths",
+                subagent_type: "explore",
+              },
+              metadata: {
+                sessionId: "child-1",
+              },
+              time: { start: 1 },
+            },
+          },
+        },
+      }),
+    ).toBe(false)
+    expect(snapshotSubagentData(data).tabs[0]?.status).toBe("completed")
+
+    reduce(data, {
+      type: "session.status",
+      properties: { sessionID: "child-1", status: { type: "busy" } },
+    })
+    reduce(data, {
+      type: "session.error",
+      properties: {
+        sessionID: "child-1",
+        error: { name: "UnknownError", data: { message: "boom" } },
+      },
+    })
+    expect(snapshotSubagentData(data).tabs[0]?.status).toBe("error")
+
+    expect(
+      reduce(data, {
+        type: "message.part.updated",
+        properties: {
+          part: {
+            id: "part-child-1",
+            sessionID: "parent-1",
+            messageID: "msg-1",
+            type: "tool",
+            callID: "call-child-1",
+            tool: "task",
+            state: {
+              status: "running",
+              input: {
+                description: "Scan reducer paths",
+                subagent_type: "explore",
+              },
+              metadata: {
+                sessionId: "child-1",
+              },
+              time: { start: 1 },
+            },
+          },
+        },
+      }),
+    ).toBe(false)
+    expect(snapshotSubagentData(data).tabs[0]?.status).toBe("error")
+  })
+
   test("bootstrapSubagentCalls discovers a grandchild tab from child history", () => {
     const data = createSubagentData()
 

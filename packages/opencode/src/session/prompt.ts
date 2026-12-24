@@ -152,17 +152,15 @@ export const engineLayer = Layer.effect(
       // permission/question prompt unblock promptly instead of lingering
       // until their safety timeout; state.cancel then stops the owner fiber.
       yield* permission.rejectForSession(sessionID).pipe(
-        Effect.tapError((error) =>
-          elog.warn("reject pending permissions on cancel failed", { sessionID, error: String(error) }),
+        Effect.catchCause((cause) =>
+          elog.warn("reject pending permissions on cancel failed", { sessionID, error: Cause.pretty(cause) }),
         ),
-        Effect.ignore,
       )
       if (Option.isSome(question)) {
         yield* question.value.rejectForSession(sessionID).pipe(
-          Effect.tapError((error) =>
-            elog.warn("reject pending questions on cancel failed", { sessionID, error: String(error) }),
+          Effect.catchCause((cause) =>
+            elog.warn("reject pending questions on cancel failed", { sessionID, error: Cause.pretty(cause) }),
           ),
-          Effect.ignore,
         )
       }
       yield* state.cancel(sessionID)
@@ -306,6 +304,7 @@ export const defaultLayer = Layer.suspend(() =>
     Layer.provide(SessionProcessor.defaultLayer),
     Layer.provide(Command.defaultLayer),
     Layer.provide(Permission.defaultLayer),
+    Layer.provide(Question.defaultLayer),
     Layer.provide(MCP.defaultLayer),
     Layer.provide(LSP.defaultLayer),
     Layer.provide(ToolRegistry.defaultLayer),

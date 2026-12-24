@@ -389,13 +389,21 @@ export const layer = Layer.effect(
 
     const rejectForSession = Effect.fn("Permission.rejectForSession")(function* (sessionID: SessionID) {
       const { pending } = yield* InstanceState.get(state)
-      const first = [...pending.values()].find((item) => item.info.sessionID === sessionID)
-      if (!first) return
+      const attempted = new Set<PermissionID>()
 
       // A reject reply cascades to every other pending ask for the same
-      // session, publishing Replied and failing each Deferred — reuse it so
-      // cancel behaves exactly like a user reject.
-      yield* reply({ requestID: first.info.id, reply: "reject" })
+      // session, publishing Replied and failing each Deferred — loop in case
+      // the chosen ask is concurrently answered between lookup and reply,
+      // while tracking attempted IDs so a reply that fails to remove an ask
+      // cannot spin forever.
+      while (true) {
+        const next = [...pending.values()].find(
+          (item) => item.info.sessionID === sessionID && !attempted.has(item.info.id),
+        )
+        if (!next) return
+        attempted.add(next.info.id)
+        yield* reply({ requestID: next.info.id, reply: "reject" })
+      }
     })
 
     const list = Effect.fn("Permission.list")(function* () {

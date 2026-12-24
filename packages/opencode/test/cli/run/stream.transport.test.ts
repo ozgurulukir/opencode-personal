@@ -1903,7 +1903,98 @@ describe("run stream transport", () => {
           : undefined
       })
 
-      expect(calls).toBeLessThanOrEqual(3)
+      expect(calls).toBe(2)
+    } finally {
+      await transport.close()
+    }
+  })
+
+  test("reconnect recover discovers descendants and bootstraps subagent history", async () => {
+    const ui = footer()
+    let streamCount = 0
+    let recovered = false
+    let childCallsAfterReconnect = 0
+    let childMessagesAfterReconnect = 0
+    const reconnectStreamReady = defer()
+
+    const transport = await createSessionTransport({
+      sdk: sdk({
+        globalEvent: () => {
+          streamCount += 1
+          if (streamCount === 1) {
+            return globalSse(
+              (async function* (): AsyncGenerator<GlobalEvent> {
+                yield globalEvent(busy())
+                throw new Error("stream dropped")
+              })(),
+            )
+          }
+
+          return globalSse(
+            (async function* (): AsyncGenerator<GlobalEvent> {
+              reconnectStreamReady.resolve()
+              await new Promise(() => {})
+            })(),
+          )
+        },
+        messages: async ({ sessionID }) => {
+          if (recovered && sessionID === "child-after") {
+            childMessagesAfterReconnect += 1
+          }
+          if (sessionID === "session-1") {
+            return ok([
+              assistantMessage({
+                sessionID: "session-1",
+                id: "msg-1",
+                parts: [
+                  runningTool({
+                    sessionID: "session-1",
+                    messageID: "msg-1",
+                    id: "task-after",
+                    callID: "call-after",
+                    tool: "task",
+                    body: {
+                      description: "Reconnect child",
+                      subagent_type: "explore",
+                    },
+                    metadata: {
+                      sessionId: "child-after",
+                    },
+                  }),
+                ],
+              }),
+            ])
+          }
+          return ok([])
+        },
+        children: async ({ sessionID }) => {
+          if (streamCount >= 1 && sessionID === "session-1") {
+            if (!recovered) {
+              recovered = true
+              return ok([])
+            }
+            childCallsAfterReconnect += 1
+            return ok([child("child-after")])
+          }
+          return ok([])
+        },
+      }),
+      sessionID: "session-1",
+      thinking: true,
+      limits: () => ({}),
+      footer: ui.api,
+    })
+
+    try {
+      await reconnectStreamReady.promise
+      await waitFor(() => (childCallsAfterReconnect > 0 && childMessagesAfterReconnect > 0 ? true : undefined))
+      expect(childCallsAfterReconnect).toBeGreaterThan(0)
+      expect(childMessagesAfterReconnect).toBeGreaterThan(0)
+      const latest = ui.events.findLast((event) => event.type === "stream.subagent")
+      expect(latest?.type).toBe("stream.subagent")
+      if (latest?.type === "stream.subagent") {
+        expect(latest.state.tabs.some((tab) => tab.sessionID === "child-after")).toBe(true)
+      }
     } finally {
       await transport.close()
     }

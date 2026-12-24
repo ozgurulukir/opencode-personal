@@ -342,8 +342,19 @@ function syncTaskTab(data: SubagentData, part: ToolPart, children?: Set<string>)
     return false
   }
 
+  const current = data.tabs.get(sessionID)
   const next = taskTab(part, sessionID)
-  if (sameSubagentTab(data.tabs.get(sessionID), next)) {
+  if (
+    current &&
+    (current.status === "completed" || current.status === "error") &&
+    next.status === "running" &&
+    current.partID === next.partID &&
+    current.callID === next.callID
+  ) {
+    ensureDetail(data, sessionID)
+    return false
+  }
+  if (sameSubagentTab(current, next)) {
     ensureDetail(data, sessionID)
     return false
   }
@@ -859,13 +870,14 @@ export function reduceSubagentData(input: {
   }
 
   if (event.type === "session.error" && event.properties.error) {
+    const message = formatError(event.properties.error)
     const committed = appendCommits(detail, [
       {
         kind: "error",
-        text: formatError(event.properties.error),
+        text: message,
         phase: "start",
         source: "system",
-        messageID: `session.error:${event.properties.sessionID}:${formatError(event.properties.error)}`,
+        messageID: `session.error:${event.properties.sessionID}:${message}`,
       },
     ])
     const flipped = setTabStatus(input.data, sessionID, "error", ["running"])

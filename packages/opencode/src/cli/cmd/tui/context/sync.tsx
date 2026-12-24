@@ -201,14 +201,20 @@ export const { use: useSync, provider: SyncProvider } = createSimpleContext({
     function refreshSessionStatus() {
       const workspace = project.workspace.current()
       return sdk.client.v2.session.status({ workspace }).then((x) => {
-        setStore("session_status", reconcile(x.data ?? {}))
+        if (x.error || !x.data) {
+          Log.Default.warn("session status refresh failed", { error: String(x.error ?? "missing data") })
+          return
+        }
+        setStore("session_status", reconcile(x.data))
       })
     }
 
     event.subscribe((event) => {
       switch (event.type) {
         case "server.connected":
-          void refreshSessionStatus()
+          void refreshSessionStatus().catch((error) => {
+            Log.Default.warn("session status refresh failed", { error: String(error) })
+          })
           break
         case "server.instance.disposed":
           void bootstrap()
