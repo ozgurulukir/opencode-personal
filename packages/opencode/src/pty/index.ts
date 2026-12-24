@@ -9,7 +9,7 @@ import { Shell } from "@/shell/shell"
 import type { Proc } from "#pty"
 import * as Log from "@opencode-ai/core/util/log"
 import { PtyID } from "./schema"
-import { replayChunkEnd, trimBuffer } from "./ring.shared"
+import { Scrollback, replayChunkEnd } from "./ring.shared"
 import { applyUpdate } from "./update.shared"
 import { Effect, Layer, Context, Schema, Types } from "effect"
 import { zod } from "@opencode-ai/core/effect-zod"
@@ -33,8 +33,7 @@ const sock = (ws: Socket) => (ws.data && typeof ws.data === "object" ? ws.data :
 type Active = {
   info: Info
   process: Proc
-  buffer: string
-  bufferCursor: number
+  scrollback: Scrollback
   cursor: number
   subscribers: Map<unknown, Socket>
 }
@@ -224,8 +223,7 @@ export const layer = Layer.effect(
       const session: Active = {
         info,
         process: proc,
-        buffer: "",
-        bufferCursor: 0,
+        scrollback: new Scrollback(BUFFER_LIMIT),
         cursor: 0,
         subscribers: new Map(),
       }
@@ -249,11 +247,7 @@ export const layer = Layer.effect(
           }
         }
 
-        session.buffer += chunk
-        const trim = trimBuffer(session.buffer, BUFFER_LIMIT)
-        if (!trim.dropped) return
-        session.buffer = trim.buffer
-        session.bufferCursor += trim.dropped
+        session.scrollback.append(chunk)
       })
       proc.onExit(({ exitCode }) => {
         if (session.info.status === "exited") return
@@ -308,18 +302,11 @@ export const layer = Layer.effect(
         session.subscribers.delete(sub)
       }
 
-      const start = session.bufferCursor
       const end = session.cursor
       const from =
         cursor === -1 ? end : typeof cursor === "number" && Number.isSafeInteger(cursor) ? Math.max(0, cursor) : 0
 
-      const data = (() => {
-        if (!session.buffer) return ""
-        if (from >= end) return ""
-        const offset = Math.max(0, from - start)
-        if (offset >= session.buffer.length) return ""
-        return session.buffer.slice(offset)
-      })()
+      const data = from >= end ? "" : session.scrollback.slice(from)
 
       if (data) {
         try {
