@@ -25,7 +25,7 @@ updates:
       # own client). The workspace version is bumped by regenerating the SDK.
       - dependency-name: "@opencode-ai/sdk"
       # effect/@effect/* move atomically via the `effect-stack` group below.
-      # web-tree-sitter is pinned to 0.25.10: @opentui/core 0.9.17 bundles its
+      # web-tree-sitter is pinned to 0.25.10: @opentui/core 0.9.19 bundles its
       # tree-sitter worker JS glue from 0.25.10, and a newer wasm (0.26+ renamed
       # the file and changed the ABI) makes Parser.init fail so highlighting
       # silently falls back to plain text. Bump only together with an

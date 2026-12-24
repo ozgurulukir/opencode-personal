@@ -78,6 +78,20 @@ if (out.length === 0) {
   process.exit(0)
 }
 
+// The compiled binary's embedded tree-sitter worker is versioned by the
+// @opentui/core release it was bundled from (see packages/opencode/src/util/ts-worker.ts).
+const workerFile = path.join(root, "packages/opencode/src/util/ts-worker.ts")
+const workerTxt = await Bun.file(workerFile).text()
+const workerVersion = /^\d+\.\d+\.\d+-\d+$/.test(ver) ? ver : `${ver}-1`
+const nextWorkerTxt = workerTxt.replace(
+  /(export const WORKER_BUNDLE_VERSION = )"[^"]+"/,
+  (_, prefix: string) => `${prefix}"${workerVersion}"`,
+)
+if (nextWorkerTxt !== workerTxt) {
+  await Bun.write(workerFile, nextWorkerTxt)
+  out.push(path.relative(root, workerFile).replaceAll("\\", "/"))
+}
+
 console.log(`Updated opentui to ${ver} in:`)
 for (const file of out) {
   console.log(`- ${file}`)
