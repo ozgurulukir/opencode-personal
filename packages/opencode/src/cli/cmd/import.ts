@@ -13,6 +13,7 @@ import { Effect, Schema } from "effect"
 
 const decodeMessageInfo = Schema.decodeUnknownSync(MessageV2.Info)
 const decodePart = Schema.decodeUnknownSync(MessageV2.Part)
+const BATCH_SIZE = 400
 
 /** Discriminated union returned by the ShareNext API (GET /api/shares/:id/data) */
 export type ShareData =
@@ -94,7 +95,7 @@ export const ImportCommand = effectCmd({
   }),
 })
 
-const runImport = Effect.fn("Cli.import.body")(function* (file: string, projectID: string) {
+export const runImport = Effect.fn("Cli.import.body")(function* (file: string, projectID: string) {
   const share = yield* ShareNext.Service
 
   let exportData: ExportData | undefined
@@ -184,47 +185,50 @@ const runImport = Effect.fn("Cli.import.body")(function* (file: string, projectI
     projectID,
   }) as Session.Info
   const row = Session.toRow(info)
-  Database.use((db) =>
-    db
-      .insert(SessionTable)
-      .values(row)
-      .onConflictDoUpdate({ target: SessionTable.id, set: { project_id: row.project_id } })
-      .run(),
-  )
+  const messages: Array<typeof MessageTable.$inferInsert> = []
+  const parts: Array<typeof PartTable.$inferInsert> = []
 
   for (const msg of exportData.messages) {
     const msgInfo = decodeMessageInfo(msg.info) as MessageV2.Info
     const { id, sessionID: _, ...msgData } = msgInfo
-    Database.use((db) =>
-      db
-        .insert(MessageTable)
-        .values({
-          id,
-          session_id: row.id,
-          time_created: msgInfo.time?.created ?? Date.now(),
-          data: msgData,
-        })
-        .onConflictDoNothing()
-        .run(),
-    )
+    messages.push({
+      id,
+      session_id: row.id,
+      time_created: msgInfo.time?.created ?? Date.now(),
+      data: msgData,
+    })
 
     for (const part of msg.parts) {
       const partInfo = decodePart(part) as MessageV2.Part
       const { id: partId, sessionID: _s, messageID, ...partData } = partInfo
-      Database.use((db) =>
-        db
-          .insert(PartTable)
-          .values({
-            id: partId,
-            message_id: messageID,
-            session_id: row.id,
-            data: partData,
-          })
-          .onConflictDoNothing()
-          .run(),
-      )
+      parts.push({
+        id: partId,
+        message_id: messageID,
+        session_id: row.id,
+        data: partData,
+      })
     }
   }
+
+  Database.transaction((tx) => {
+    tx.insert(SessionTable)
+      .values(row)
+      .onConflictDoUpdate({ target: SessionTable.id, set: { project_id: row.project_id } })
+      .run()
+
+    for (let i = 0; i < messages.length; i += BATCH_SIZE) {
+      tx.insert(MessageTable)
+        .values(messages.slice(i, i + BATCH_SIZE))
+        .onConflictDoNothing()
+        .run()
+    }
+    for (let i = 0; i < parts.length; i += BATCH_SIZE) {
+      tx.insert(PartTable)
+        .values(parts.slice(i, i + BATCH_SIZE))
+        .onConflictDoNothing()
+        .run()
+    }
+  })
 
   process.stdout.write(`Imported session: ${exportData.info.id}`)
   process.stdout.write(EOL)

@@ -422,11 +422,12 @@ async function findUnsafeZipEntry(zipPath: string, destDir: string): Promise<Uns
     // (an entry exactly at that path overwrites the link itself, which is
     // safe and allowed).
     const existingLinks = new Map(existing.map((link) => [normalizeEntryName(link.name), link]))
+    const symlinkNames = new Set(symlinks.map((link) => normalizeEntryName(link.name)))
     for (const entryName of entryNames) {
       const parts = normalizeEntryName(entryName).split("/").filter((part) => part.length > 0)
       for (let i = 1; i < parts.length; i++) {
         const prefix = parts.slice(0, i).join("/")
-        if (existingLinks.has(prefix) && !symlinks.some((link) => normalizeEntryName(link.name) === prefix))
+        if (existingLinks.has(prefix) && !symlinkNames.has(prefix))
           return { entry: entryName, kind: "symlink", target: existingLinks.get(prefix)?.target ?? "" }
       }
     }
