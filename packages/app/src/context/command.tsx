@@ -415,7 +415,7 @@ export const { use: useCommand, provider: CommandProvider } = createSimpleContex
         }
 
         const base = actionId(id)
-        const option = options().find((x) => actionId(x.id) === base)
+        const option = optionMap().get(base)
         if (option?.keybind) return formatKeybind(option.keybind, language.t)
 
         const meta = catalog[base]

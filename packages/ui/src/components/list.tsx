@@ -1,5 +1,5 @@
 import { type FilteredListProps, useFilteredList } from "@opencode-ai/ui/hooks"
-import { createEffect, For, type JSX, on, Show } from "solid-js"
+import { createEffect, createMemo, createSelector, For, type JSX, on, Show } from "solid-js"
 import { createStore } from "solid-js/store"
 import { makeEventListener } from "@solid-primitives/event-listener"
 import { useI18n } from "../context/i18n"
@@ -96,6 +96,20 @@ export function List<T>(props: ListProps<T> & { ref?: (ref: ListRef) => void }) 
 
   const { filter, grouped, flat, active, setActive, onKeyDown, onInput, refetch } = useFilteredList<T>(props)
 
+  // ⚡ Bolt Optimization: createSelector only notifies the previously and newly active items instead of all items.
+  const isActive = createSelector(active)
+
+  // ⚡ Bolt Optimization: index items by key once per flat() change so onMove is O(1) per arrow key.
+  const byKey = createMemo(() => {
+    const all = flat()
+    const map = new Map<string, T>()
+    for (let i = 0; i < all.length; i++) {
+      const key = props.key(all[i])
+      if (!map.has(key)) map.set(key, all[i])
+    }
+    return map
+  })
+
   const searchProps = () => (typeof props.search === "object" ? props.search : {})
   const searchAction = () => searchProps().action
   const addProps = () => props.add
@@ -166,10 +180,9 @@ export function List<T>(props: ListProps<T> & { ref?: (ref: ListRef) => void }) 
   })
 
   createEffect(() => {
-    const all = flat()
+    const map = byKey()
     const current = active()
-    const item = all.find((x) => props.key(x) === current)
-    props.onMove?.(item)
+    props.onMove?.(current ? map.get(current) : undefined)
   })
 
   const handleSelect = (item: T | undefined, index: number) => {
@@ -336,7 +349,7 @@ export function List<T>(props: ListProps<T> & { ref?: (ref: ListRef) => void }) 
                           <button
                             data-slot="list-item"
                             data-key={props.key(item)}
-                            data-active={props.key(item) === active()}
+                            data-active={isActive(props.key(item))}
                             data-selected={item === props.current}
                             onClick={() => handleSelect(item, i())}
                             onKeyDown={handleKey}

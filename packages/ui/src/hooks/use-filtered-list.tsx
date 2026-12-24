@@ -4,6 +4,64 @@ import { createEffect, createMemo, createResource, on } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createList } from "solid-list"
 
+type Prepared = ReturnType<typeof fuzzysort.prepare>
+type PreparedObject<T> = { obj: T; fields: Record<string, Prepared> }
+type PreparedCacheEntry<T> =
+  { mode: "strings"; targets: Prepared[] } | { mode: "objects"; keys: string[]; targets: PreparedObject<T>[] }
+
+// ⚡ Bolt Optimization: cache prepared targets per items array identity so each keystroke only runs fuzzysort.go.
+// fuzzysort mutates _score/_indexes on prepared targets in place; results are consumed synchronously below.
+const preparedCache = new WeakMap<object, { keys: string[] | undefined; entry: PreparedCacheEntry<unknown> }>()
+
+function sameKeys(a: string[] | undefined, b: string[] | undefined) {
+  if (a === b) return true
+  if (!a || !b || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+function readKey(obj: unknown, key: string): unknown {
+  if (obj === null || (typeof obj !== "object" && typeof obj !== "function")) return undefined
+  if (!key.includes(".")) return Reflect.get(obj, key)
+  const direct = Reflect.get(obj, key)
+  if (direct !== undefined) return direct
+  let current: unknown = obj
+  for (const part of key.split(".")) {
+    if (current === null || (typeof current !== "object" && typeof current !== "function")) return undefined
+    current = Reflect.get(current, part)
+  }
+  return current
+}
+
+function preparedFor<T>(all: T[], filterKeys: string[] | undefined): PreparedCacheEntry<T> {
+  const cached = preparedCache.get(all)
+  const cachedKeys = cached?.entry.mode === "objects" ? cached.entry.keys : undefined
+  if (cached && sameKeys(cachedKeys, filterKeys)) return cached.entry as PreparedCacheEntry<T>
+
+  const entry: PreparedCacheEntry<T> =
+    !filterKeys && Array.isArray(all) && all.every((e) => typeof e === "string")
+      ? { mode: "strings", targets: (all as string[]).map((x) => fuzzysort.prepare(x)) }
+      : {
+          mode: "objects",
+          keys: filterKeys ?? [],
+          targets: all.map((obj) => {
+            const fields: Record<string, Prepared> = {}
+            for (const key of filterKeys ?? []) {
+              const raw = readKey(obj, key)
+              fields[key] = fuzzysort.prepare(
+                typeof raw === "string" ? raw : typeof raw === "number" ? String(raw) : "",
+              )
+            }
+            return { obj, fields }
+          }),
+        }
+
+  preparedCache.set(all, { keys: filterKeys, entry })
+  return entry
+}
+
 export interface FilteredListProps<T> {
   items: T[] | ((filter: string) => T[] | Promise<T[]>)
   key: (item: T) => string
@@ -35,10 +93,12 @@ export function useFilteredList<T>(props: FilteredListProps<T>) {
         all,
         (x) => {
           if (!needle) return x
-          if (!props.filterKeys && Array.isArray(x) && x.every((e) => typeof e === "string")) {
-            return fuzzysort.go(needle, x).map((x) => x.target) as T[]
+          const prepared = preparedFor(x, props.filterKeys)
+          if (prepared.mode === "strings") {
+            return fuzzysort.go(needle, prepared.targets).map((r) => r.target) as T[]
           }
-          return fuzzysort.go(needle, x, { keys: props.filterKeys! }).map((x) => x.obj)
+          const keys = prepared.keys.map((key) => (target: PreparedObject<T>) => target.fields[key])
+          return fuzzysort.go(needle, prepared.targets, { keys }).map((r) => r.obj.obj)
         },
         groupBy((x) => (props.groupBy ? props.groupBy(x) : "")),
         entries(),
