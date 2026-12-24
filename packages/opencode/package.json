@@ -99,7 +99,7 @@
     "@ai-sdk/togetherai": "2.0.103",
     "@ai-sdk/vercel": "2.0.98",
     "@ai-sdk/xai": "3.0.156",
-    "@aws-sdk/credential-providers": "3.1194.0",
+    "@aws-sdk/credential-providers": "3.1195.0",
     "@clack/prompts": "1.9.0",
     "@effect/opentelemetry": "catalog:",
     "@effect/platform-node": "catalog:",
