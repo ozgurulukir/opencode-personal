@@ -188,33 +188,33 @@ export const runImport = Effect.fn("Cli.import.body")(function* (file: string, p
   const messages: Array<typeof MessageTable.$inferInsert> = []
   const parts: Array<typeof PartTable.$inferInsert> = []
 
+  for (const msg of exportData.messages) {
+    const msgInfo = decodeMessageInfo(msg.info) as MessageV2.Info
+    const { id, sessionID: _, ...msgData } = msgInfo
+    messages.push({
+      id,
+      session_id: row.id,
+      time_created: msgInfo.time?.created ?? Date.now(),
+      data: msgData,
+    })
+
+    for (const part of msg.parts) {
+      const partInfo = decodePart(part) as MessageV2.Part
+      const { id: partId, sessionID: _s, messageID, ...partData } = partInfo
+      parts.push({
+        id: partId,
+        message_id: messageID,
+        session_id: row.id,
+        data: partData,
+      })
+    }
+  }
+
   Database.transaction((tx) => {
     tx.insert(SessionTable)
       .values(row)
       .onConflictDoUpdate({ target: SessionTable.id, set: { project_id: row.project_id } })
       .run()
-
-    for (const msg of exportData.messages) {
-      const msgInfo = decodeMessageInfo(msg.info) as MessageV2.Info
-      const { id, sessionID: _, ...msgData } = msgInfo
-      messages.push({
-        id,
-        session_id: row.id,
-        time_created: msgInfo.time?.created ?? Date.now(),
-        data: msgData,
-      })
-
-      for (const part of msg.parts) {
-        const partInfo = decodePart(part) as MessageV2.Part
-        const { id: partId, sessionID: _s, messageID, ...partData } = partInfo
-        parts.push({
-          id: partId,
-          message_id: messageID,
-          session_id: row.id,
-          data: partData,
-        })
-      }
-    }
 
     for (let i = 0; i < messages.length; i += BATCH_SIZE) {
       tx.insert(MessageTable)
