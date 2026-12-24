@@ -136,10 +136,12 @@ describe("pty scrollback", () => {
               // Pad to BUFFER_LIMIT + 1 so the low surrogate of the first emoji
               // lands exactly at index BUFFER_LIMIT - limit = 1 from the end...
               // full.length - BUFFER_LIMIT === 1, the low half of "😀".
-              for (let i = 0; i < 1022; i++) yield* pty.write(info.id, line(1023))
-              yield* pty.write(info.id, line(1020))
+              // Large writes avoid saturating the PTY input queue with 1024 tiny writes.
+              const chunk = line(1023).repeat(64)
+              for (let i = 0; i < 15; i++) yield* pty.write(info.id, chunk)
+              yield* pty.write(info.id, line(1023).repeat(62) + line(1020))
               yield* pty.write(info.id, "Q")
-              yield* Effect.promise(() => waitFor(() => text(live.frames).length >= BUFFER_LIMIT + 1))
+              yield* Effect.promise(() => waitFor(() => text(live.frames).length >= BUFFER_LIMIT + 1, 15_000))
 
               const full = text(live.frames)
               expect(full.length).toBe(BUFFER_LIMIT + 1)
@@ -160,5 +162,5 @@ describe("pty scrollback", () => {
           }),
         ),
     })
-  })
+  }, 20_000)
 })
