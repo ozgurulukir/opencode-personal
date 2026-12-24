@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { replayChunkEnd, trimBuffer } from "../../src/pty/ring.shared"
+import { Scrollback, replayChunkEnd, trimBuffer } from "../../src/pty/ring.shared"
 
 describe("trimBuffer", () => {
   test("keeps the buffer unchanged under the limit", () => {
@@ -77,5 +77,123 @@ describe("replayChunkEnd", () => {
     // A chunk that would consist solely of a high surrogate cannot shrink to
     // zero; it is sent alone rather than looping forever.
     expect(replayChunkEnd("\ud83db", 0, 1)).toBe(1)
+  })
+})
+
+// Characterization of the existing incremental trim loop in pty/index.ts:
+// trimming on every chunk is equivalent to a single trim of the full stream.
+// The chunk deque must reproduce this exact result (including bufferCursor).
+const oldLoop = (chunks: string[], limit: number) => {
+  let buffer = ""
+  let cursor = 0
+  for (const chunk of chunks) {
+    buffer += chunk
+    const trim = trimBuffer(buffer, limit)
+    if (trim.dropped) {
+      buffer = trim.buffer
+      cursor += trim.dropped
+    }
+  }
+  return { buffer, cursor }
+}
+
+describe("incremental trim characterization", () => {
+  const cases: Array<{ name: string; chunks: string[]; limit: number }> = [
+    { name: "BMP chunks over limit", chunks: ["abcd", "efgh", "ijkl"], limit: 6 },
+    { name: "empty chunks", chunks: ["", "abcd", "", "efgh", ""], limit: 4 },
+    { name: "single chunk over limit", chunks: ["abcdefghij"], limit: 3 },
+    { name: "surrogate pair split across chunks", chunks: ["ab\ud83d", "\ude00cd", "efgh"], limit: 5 },
+    { name: "surrogate pair at trim boundary", chunks: ["\ud83d\ude00", "abcde"], limit: 5 },
+    { name: "unpaired high surrogate dropped", chunks: ["\ud83d", "abcdef"], limit: 4 },
+  ]
+
+  for (const { name, chunks, limit } of cases) {
+    test(name, () => {
+      const incremental = oldLoop(chunks, limit)
+      const single = trimBuffer(chunks.join(""), limit)
+      expect(incremental.buffer).toBe(single.buffer)
+      expect(incremental.cursor).toBe(single.dropped)
+      expect(incremental.buffer.length).toBeLessThanOrEqual(limit)
+    })
+  }
+})
+
+describe("Scrollback", () => {
+  const cases: Array<{ name: string; chunks: string[]; limit: number }> = [
+    { name: "under limit", chunks: ["ab", "cd"], limit: 10 },
+    { name: "BMP chunks over limit", chunks: ["abcd", "efgh", "ijkl"], limit: 6 },
+    { name: "empty chunks", chunks: ["", "abcd", "", "efgh", ""], limit: 4 },
+    { name: "single chunk over limit", chunks: ["abcdefghij"], limit: 3 },
+    { name: "surrogate pair split across chunks", chunks: ["ab\ud83d", "\ude00cd", "efgh"], limit: 5 },
+    { name: "surrogate pair at trim boundary", chunks: ["\ud83d\ude00", "abcde"], limit: 5 },
+    { name: "unpaired high surrogate dropped", chunks: ["\ud83d", "abcdef"], limit: 4 },
+    {
+      name: "tiny chunks trigger compaction",
+      chunks: Array.from({ length: 4000 }, (_, i) => String(i % 10)),
+      limit: 20,
+    },
+  ]
+
+  for (const { name, chunks, limit } of cases) {
+    test(`matches trimBuffer loop for ${name}`, () => {
+      const expected = oldLoop(chunks, limit)
+      const scrollback = new Scrollback(limit)
+      for (const chunk of chunks) scrollback.append(chunk)
+      expect(scrollback.text).toBe(expected.buffer)
+      expect(scrollback.dropped).toBe(expected.cursor)
+      expect(scrollback.size).toBe(expected.buffer.length)
+      expect(scrollback.size).toBeLessThanOrEqual(limit)
+    })
+  }
+
+  test("slice uses absolute cursor coordinates", () => {
+    const chunks = ["abcd", "efgh", "ijkl"]
+    const limit = 8
+    const expected = oldLoop(chunks, limit)
+    const scrollback = new Scrollback(limit)
+    for (const chunk of chunks) scrollback.append(chunk)
+    expect(expected.cursor).toBe(4)
+    expect(scrollback.slice(0)).toBe(expected.buffer)
+    expect(scrollback.slice(expected.cursor - 1)).toBe(expected.buffer)
+    expect(scrollback.slice(expected.cursor + 2)).toBe(expected.buffer.slice(2))
+    expect(scrollback.slice(expected.cursor + expected.buffer.length)).toBe("")
+  })
+
+  test("interleaved replay reads do not change append semantics", () => {
+    const chunks = ["abcd", "efgh", "ijkl", "mnop", "qrst"]
+    const limit = 10
+    const scrollback = new Scrollback(limit)
+    for (const chunk of chunks) {
+      scrollback.append(chunk)
+      const expected = oldLoop(chunks.slice(0, chunks.indexOf(chunk) + 1), limit)
+      expect(scrollback.text).toBe(expected.buffer)
+      expect(scrollback.slice(0)).toBe(expected.buffer)
+      expect(scrollback.dropped).toBe(expected.cursor)
+    }
+  })
+
+  test("matches trimBuffer loop on randomized chunk streams", () => {
+    const alphabet = ["a", "b", "\ud83d\ude00", "\ud83d", "\ude00", "\n", "\r"]
+    let seed = 0x12345678
+    const next = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0
+      return seed
+    }
+    for (let trial = 0; trial < 200; trial++) {
+      const limit = 1 + (next() % 40)
+      const chunks: string[] = []
+      for (let i = 0; i < 40; i++) {
+        let chunk = ""
+        const count = next() % 6
+        for (let j = 0; j < count; j++) chunk += alphabet[next() % alphabet.length]
+        chunks.push(chunk)
+      }
+      const expected = oldLoop(chunks, limit)
+      const scrollback = new Scrollback(limit)
+      for (const chunk of chunks) scrollback.append(chunk)
+      expect(scrollback.text).toBe(expected.buffer)
+      expect(scrollback.dropped).toBe(expected.cursor)
+      expect(scrollback.size).toBeLessThanOrEqual(limit)
+    }
   })
 })
