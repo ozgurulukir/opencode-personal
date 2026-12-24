@@ -26,7 +26,7 @@ void mock.module("@opencode-ai/ui/context", () => ({
   },
 }))
 void mock.module("@opencode-ai/ui/context/dialog", () => ({
-  ...actualUiContext,
+  DialogProvider: () => undefined,
   useDialog: () => ({ active: false }),
 }))
 void mock.module("@/context/language", () => ({
