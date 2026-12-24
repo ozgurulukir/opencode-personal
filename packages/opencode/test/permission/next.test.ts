@@ -1248,6 +1248,139 @@ it.live("reply - does nothing for unknown requestID", () =>
   ),
 )
 
+it.live(
+  "rejectForSession - rejects all pending asks for the session, publishes replied, and leaves other sessions untouched",
+  () =>
+    withDir({ git: true }, () =>
+      Effect.gen(function* () {
+        const permission = yield* Permission.Service
+        const bus = yield* Bus.Service
+        const replied: Array<{ sessionID: SessionID; requestID: PermissionID; reply: Permission.Reply }> = []
+        const unsub = yield* bus.subscribeCallback(Permission.Event.Replied, (event) => {
+          replied.push(event.properties)
+        })
+
+        try {
+          const a = yield* ask({
+            id: PermissionID.make("per_cancel_a"),
+            sessionID: SessionID.make("session_cancel"),
+            permission: "bash",
+            patterns: ["unique-pattern-cancel-a"],
+            metadata: {},
+            always: [],
+            ruleset: [],
+          }).pipe(Effect.forkScoped)
+
+          const b = yield* ask({
+            id: PermissionID.make("per_cancel_b"),
+            sessionID: SessionID.make("session_cancel"),
+            permission: "edit",
+            patterns: ["unique-pattern-cancel-b"],
+            metadata: {},
+            always: [],
+            ruleset: [],
+          }).pipe(Effect.forkScoped)
+
+          const other = yield* ask({
+            id: PermissionID.make("per_cancel_other"),
+            sessionID: SessionID.make("session_other"),
+            permission: "bash",
+            patterns: ["unique-pattern-cancel-other"],
+            metadata: {},
+            always: [],
+            ruleset: [],
+          }).pipe(Effect.forkScoped)
+
+          yield* Effect.yieldNow
+          yield* waitForPending(3)
+
+          yield* permission.rejectForSession(SessionID.make("session_cancel"))
+
+          const [ea, eb] = yield* Effect.all([Fiber.await(a), Fiber.await(b)])
+          expect(Exit.isFailure(ea)).toBe(true)
+          expect(Exit.isFailure(eb)).toBe(true)
+          if (Exit.isFailure(ea)) expect(Cause.squash(ea.cause)).toBeInstanceOf(Permission.RejectedError)
+          if (Exit.isFailure(eb)) expect(Cause.squash(eb.cause)).toBeInstanceOf(Permission.RejectedError)
+
+          expect((yield* list()).map((item) => item.id)).toEqual([PermissionID.make("per_cancel_other")])
+
+          for (let i = 0; i < 100 && replied.length < 2; i++) {
+            yield* Effect.sleep("10 millis")
+          }
+          expect(replied).toEqual([
+            {
+              sessionID: SessionID.make("session_cancel"),
+              requestID: PermissionID.make("per_cancel_a"),
+              reply: "reject",
+            },
+            {
+              sessionID: SessionID.make("session_cancel"),
+              requestID: PermissionID.make("per_cancel_b"),
+              reply: "reject",
+            },
+          ])
+
+          yield* rejectAll()
+          yield* Fiber.await(other)
+        } finally {
+          unsub()
+        }
+      }),
+    ),
+)
+
+it.live("rejectForSession - does nothing when no asks are pending for the session", () =>
+  withDir({ git: true }, () =>
+    Effect.gen(function* () {
+      const permission = yield* Permission.Service
+      yield* permission.rejectForSession(SessionID.make("session_idle"))
+      expect(yield* list()).toHaveLength(0)
+    }),
+  ),
+)
+
+it.live("rejectForSession - rejects remaining asks when another ask is concurrently answered", () =>
+  withDir({ git: true }, () =>
+    Effect.gen(function* () {
+      const permission = yield* Permission.Service
+      const a = yield* ask({
+        id: PermissionID.make("per_race_a"),
+        sessionID: SessionID.make("session_race"),
+        permission: "bash",
+        patterns: ["unique-pattern-race-a"],
+        metadata: {},
+        always: [],
+        ruleset: [],
+      }).pipe(Effect.forkScoped)
+      const b = yield* ask({
+        id: PermissionID.make("per_race_b"),
+        sessionID: SessionID.make("session_race"),
+        permission: "edit",
+        patterns: ["unique-pattern-race-b"],
+        metadata: {},
+        always: [],
+        ruleset: [],
+      }).pipe(Effect.forkScoped)
+
+      yield* Effect.yieldNow
+      yield* waitForPending(2)
+
+      yield* Effect.all(
+        [
+          reply({ requestID: PermissionID.make("per_race_a"), reply: "once" }),
+          permission.rejectForSession(SessionID.make("session_race")),
+        ],
+        { concurrency: "unbounded" },
+      )
+
+      const [, eb] = yield* Effect.all([Fiber.await(a), Fiber.await(b)])
+      expect(Exit.isFailure(eb)).toBe(true)
+      if (Exit.isFailure(eb)) expect(Cause.squash(eb.cause)).toBeInstanceOf(Permission.RejectedError)
+      expect(yield* list()).toHaveLength(0)
+    }),
+  ),
+)
+
 it.live("ask - checks all patterns and stops on first deny", () =>
   withDir({ git: true }, () =>
     Effect.gen(function* () {

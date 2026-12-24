@@ -128,6 +128,15 @@ function projectID(directory: string, projects: Project[]) {
   return projects.find((project) => project.worktree === directory || project.sandboxes?.includes(directory))?.id
 }
 
+export function applySessionStatusSnapshot(
+  setStore: SetStoreFunction<State>,
+  data: State["session_status"] | undefined,
+) {
+  // The server omits idle sessions from the status map, so a snapshot must
+  // replace the stored map — merging would keep a stale busy entry forever.
+  setStore("session_status", reconcile(data ?? {}, { merge: false }))
+}
+
 function mergeSession(setStore: SetStoreFunction<State>, session: Session) {
   setStore("session", (list) => {
     const next = list.slice()
@@ -215,7 +224,7 @@ export async function bootstrapDirectory(input: {
           .then((data) => input.setStore("agent", data)),
       () =>
         retry(() => input.sdk.config.get().then((x) => input.setStore("config", reconcile(x.data!, { merge: false })))),
-      () => retry(() => input.sdk.v2.session.status().then((x) => input.setStore("session_status", x.data!))),
+      () => retry(() => input.sdk.v2.session.status().then((x) => applySessionStatusSnapshot(input.setStore, x.data))),
       !seededProject &&
         (() => retry(() => input.sdk.project.current()).then((x) => input.setStore("project", x.data!.id))),
       !seededPath &&

@@ -30,6 +30,7 @@ import { SessionProcessor } from "./processor"
 import { Tool } from "@/tool/tool"
 import { Permission } from "@/permission"
 import { toolsToPermissions } from "@/permission/tools"
+import { Question } from "@/question"
 import { SessionStatus } from "./status"
 import { LLM } from "./llm"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
@@ -94,6 +95,7 @@ export const engineLayer = Layer.effect(
     const commands = yield* Command.Service
     const config = yield* Config.Service
     const permission = yield* Permission.Service
+    const question = yield* Effect.serviceOption(Question.Service)
     const fsys = yield* AppFileSystem.Service
     const mcp = yield* MCP.Service
     const lsp = yield* LSP.Service
@@ -146,6 +148,21 @@ export const engineLayer = Layer.effect(
 
     const cancel = Effect.fn("SessionPrompt.cancel")(function* (sessionID: SessionID) {
       yield* elog.info("cancel", { sessionID })
+      // Reject pending asks first so detached tool fibers waiting on a
+      // permission/question prompt unblock promptly instead of lingering
+      // until their safety timeout; state.cancel then stops the owner fiber.
+      yield* permission.rejectForSession(sessionID).pipe(
+        Effect.catchCause((cause) =>
+          elog.warn("reject pending permissions on cancel failed", { sessionID, error: Cause.pretty(cause) }),
+        ),
+      )
+      if (Option.isSome(question)) {
+        yield* question.value.rejectForSession(sessionID).pipe(
+          Effect.catchCause((cause) =>
+            elog.warn("reject pending questions on cancel failed", { sessionID, error: Cause.pretty(cause) }),
+          ),
+        )
+      }
       yield* state.cancel(sessionID)
     })
 
@@ -287,6 +304,7 @@ export const defaultLayer = Layer.suspend(() =>
     Layer.provide(SessionProcessor.defaultLayer),
     Layer.provide(Command.defaultLayer),
     Layer.provide(Permission.defaultLayer),
+    Layer.provide(Question.defaultLayer),
     Layer.provide(MCP.defaultLayer),
     Layer.provide(LSP.defaultLayer),
     Layer.provide(ToolRegistry.defaultLayer),

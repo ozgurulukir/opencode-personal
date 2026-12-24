@@ -1501,4 +1501,502 @@ describe("run stream transport", () => {
       await transport.close()
     }
   })
+
+  test("surfaces depth-2 subagent tabs, commits, and permission from live global events", async () => {
+    const global = globalFeed()
+    const ui = footer()
+    const transport = await createSessionTransport({
+      sdk: sdk({
+        globalStream: global.stream,
+      }),
+      sessionID: "session-1",
+      thinking: true,
+      limits: () => ({}),
+      footer: ui.api,
+    })
+
+    try {
+      global.push(globalEvent(assistant("msg-1")))
+      global.push(
+        globalEvent(
+          toolUpdated(
+            runningTool({
+              sessionID: "session-1",
+              messageID: "msg-1",
+              id: "task-1",
+              callID: "call-1",
+              tool: "task",
+              body: {
+                description: "Explore run.ts",
+                subagent_type: "explore",
+              },
+              metadata: {
+                sessionId: "child-1",
+              },
+            }),
+          ),
+        ),
+      )
+
+      await waitFor(() => {
+        const item = ui.events.findLast((event) => event.type === "stream.subagent")
+        return item?.type === "stream.subagent" && item.state.tabs.some((tab) => tab.sessionID === "child-1")
+          ? item
+          : undefined
+      })
+
+      global.push(globalEvent(assistant("msg-child-1", "child-1")))
+      global.push(
+        globalEvent(
+          toolUpdated(
+            runningTool({
+              sessionID: "child-1",
+              messageID: "msg-child-1",
+              id: "task-2",
+              callID: "call-2",
+              tool: "task",
+              body: {
+                description: "Scan nested paths",
+                subagent_type: "explore",
+              },
+              metadata: {
+                sessionId: "grandchild-1",
+              },
+            }),
+          ),
+        ),
+      )
+
+      await waitFor(() => {
+        const item = ui.events.findLast((event) => event.type === "stream.subagent")
+        return item?.type === "stream.subagent" && item.state.tabs.some((tab) => tab.sessionID === "grandchild-1")
+          ? item
+          : undefined
+      })
+
+      global.push(globalEvent(assistant("msg-grandchild-1", "grandchild-1")))
+      global.push(globalEvent(textUpdated(textPart("txt-gc-1", "msg-grandchild-1", "", "grandchild-1"))))
+      global.push(
+        globalEvent({
+          id: "evt-txt-gc-1-delta",
+          type: "session.next.text.delta",
+          properties: {
+            sessionID: "grandchild-1",
+            timestamp: 1,
+            delta: "nested hello",
+          },
+        } as unknown as SdkEvent),
+      )
+      global.push(globalEvent(textUpdated(textPart("txt-gc-1", "msg-grandchild-1", "nested hello", "grandchild-1"))))
+
+      transport.selectSubagent("grandchild-1")
+
+      await waitFor(() => {
+        const item = ui.events.findLast((event) => event.type === "stream.subagent")
+        const detail = item?.type === "stream.subagent" ? item.state.details["grandchild-1"] : undefined
+        return detail?.commits.some((commit) => commit.kind === "assistant" && commit.text === "nested hello")
+          ? detail
+          : undefined
+      })
+
+      global.push(
+        globalEvent({
+          id: "evt-perm-gc-1",
+          type: "session.next.permission.asked",
+          properties: {
+            sessionID: "grandchild-1",
+            timestamp: 3,
+            request: {
+              id: "perm-gc-1",
+              sessionID: "grandchild-1",
+              permission: "bash",
+              patterns: ["git status"],
+              metadata: {},
+              always: [],
+            },
+          },
+        } as unknown as SdkEvent),
+      )
+
+      expect(
+        await waitFor(() => {
+          const item = ui.events.findLast((event) => event.type === "stream.view")
+          return item?.type === "stream.view" && item.view.type === "permission" && item.view.request.id === "perm-gc-1"
+            ? item
+            : undefined
+        }),
+      ).toEqual({
+        type: "stream.view",
+        view: {
+          type: "permission",
+          request: expect.objectContaining({
+            id: "perm-gc-1",
+            sessionID: "grandchild-1",
+          }),
+        },
+      })
+    } finally {
+      global.close()
+      await transport.close()
+    }
+  })
+
+  test("flips a child tab to completed on child idle and clears it on the next prompt turn", async () => {
+    const global = globalFeed()
+    const ui = footer()
+    const transport = await createSessionTransport({
+      sdk: sdk({
+        globalStream: global.stream,
+        promptAsync: async () => {
+          queueMicrotask(() => {
+            global.push(globalEvent(busy()))
+            global.push(globalEvent(idle()))
+          })
+          return ok(undefined)
+        },
+      }),
+      sessionID: "session-1",
+      thinking: true,
+      limits: () => ({}),
+      footer: ui.api,
+    })
+
+    try {
+      global.push(globalEvent(assistant("msg-1")))
+      global.push(
+        globalEvent(
+          toolUpdated(
+            runningTool({
+              sessionID: "session-1",
+              messageID: "msg-1",
+              id: "task-1",
+              callID: "call-1",
+              tool: "task",
+              body: {
+                description: "Explore run.ts",
+                subagent_type: "explore",
+              },
+              metadata: {
+                sessionId: "child-1",
+              },
+            }),
+          ),
+        ),
+      )
+
+      await waitFor(() => {
+        const item = ui.events.findLast((event) => event.type === "stream.subagent")
+        return item?.type === "stream.subagent" &&
+          item.state.tabs.some((tab) => tab.sessionID === "child-1" && tab.status === "running")
+          ? item
+          : undefined
+      })
+
+      global.push(
+        globalEvent({
+          id: "evt-child-1-idle",
+          type: "session.next.status",
+          properties: {
+            sessionID: "child-1",
+            timestamp: 2,
+            status: {
+              type: "idle",
+            },
+          },
+        } as unknown as SdkEvent),
+      )
+
+      await waitFor(() => {
+        const item = ui.events.findLast((event) => event.type === "stream.subagent")
+        return item?.type === "stream.subagent" &&
+          item.state.tabs.some((tab) => tab.sessionID === "child-1" && tab.status === "completed")
+          ? item
+          : undefined
+      })
+
+      await transport.runPromptTurn({
+        agent: undefined,
+        model: undefined,
+        variant: undefined,
+        prompt: { text: "hello", parts: [] },
+        files: [],
+        includeFiles: false,
+      })
+
+      await waitFor(() => {
+        const item = ui.events.findLast((event) => event.type === "stream.subagent")
+        return item?.type === "stream.subagent" && !item.state.tabs.some((tab) => tab.sessionID === "child-1")
+          ? item
+          : undefined
+      })
+    } finally {
+      global.close()
+      await transport.close()
+    }
+  })
+
+  test("discovers grandchild tab and history at bootstrap from recursive children", async () => {
+    const ui = footer()
+    const transport = await createSessionTransport({
+      sdk: sdk({
+        messages: async ({ sessionID }) => {
+          if (sessionID === "session-1") {
+            return ok([
+              assistantMessage({
+                sessionID: "session-1",
+                id: "msg-1",
+                parts: [
+                  runningTool({
+                    sessionID: "session-1",
+                    messageID: "msg-1",
+                    id: "task-1",
+                    callID: "call-1",
+                    tool: "task",
+                    body: {
+                      description: "Explore run.ts",
+                      subagent_type: "explore",
+                    },
+                    metadata: {
+                      sessionId: "child-1",
+                    },
+                  }),
+                ],
+              }),
+            ])
+          }
+
+          if (sessionID === "child-1") {
+            return ok([
+              assistantMessage({
+                sessionID: "child-1",
+                id: "msg-child-1",
+                parts: [
+                  runningTool({
+                    sessionID: "child-1",
+                    messageID: "msg-child-1",
+                    id: "task-2",
+                    callID: "call-2",
+                    tool: "task",
+                    body: {
+                      description: "Scan nested paths",
+                      subagent_type: "explore",
+                    },
+                    metadata: {
+                      sessionId: "grandchild-1",
+                    },
+                  }),
+                ],
+              }),
+            ])
+          }
+
+          if (sessionID === "grandchild-1") {
+            return ok([
+              assistantMessage({
+                sessionID: "grandchild-1",
+                id: "msg-grandchild-1",
+                parts: [textPart("txt-gc-1", "msg-grandchild-1", "nested summary", "grandchild-1")],
+              }),
+            ])
+          }
+
+          return ok([])
+        },
+        children: async ({ sessionID }) => {
+          if (sessionID === "session-1") {
+            return ok([child("child-1")])
+          }
+
+          if (sessionID === "child-1") {
+            return ok([child("grandchild-1")])
+          }
+
+          return ok([])
+        },
+      }),
+      sessionID: "session-1",
+      thinking: true,
+      limits: () => ({}),
+      footer: ui.api,
+    })
+
+    try {
+      await waitFor(() => {
+        const item = ui.events.findLast((event) => event.type === "stream.subagent")
+        const tabs = item?.type === "stream.subagent" ? item.state.tabs.map((tab) => tab.sessionID) : []
+        return tabs.includes("child-1") && tabs.includes("grandchild-1") ? item : undefined
+      })
+
+      transport.selectSubagent("grandchild-1")
+
+      expect(
+        await waitFor(() => {
+          const item = ui.events.findLast((event) => event.type === "stream.subagent")
+          const detail = item?.type === "stream.subagent" ? item.state.details["grandchild-1"] : undefined
+          return detail?.commits.some((commit) => commit.kind === "assistant" && commit.text === "nested summary")
+            ? detail
+            : undefined
+        }),
+      ).toEqual({
+        sessionID: "grandchild-1",
+        commits: [
+          expect.objectContaining({
+            kind: "assistant",
+            text: "nested summary",
+          }),
+        ],
+      })
+    } finally {
+      await transport.close()
+    }
+  })
+
+  test("terminates bootstrap when children returns the same child for every session", async () => {
+    const ui = footer()
+    let calls = 0
+    const transport = await createSessionTransport({
+      sdk: sdk({
+        messages: async ({ sessionID }) => {
+          if (sessionID === "session-1") {
+            return ok([
+              assistantMessage({
+                sessionID: "session-1",
+                id: "msg-1",
+                parts: [
+                  runningTool({
+                    sessionID: "session-1",
+                    messageID: "msg-1",
+                    id: "task-1",
+                    callID: "call-1",
+                    tool: "task",
+                    body: {
+                      description: "Explore run.ts",
+                      subagent_type: "explore",
+                    },
+                    metadata: {
+                      sessionId: "child-1",
+                    },
+                  }),
+                ],
+              }),
+            ])
+          }
+
+          return ok([])
+        },
+        children: async () => {
+          calls += 1
+          return ok([child("child-1")])
+        },
+      }),
+      sessionID: "session-1",
+      thinking: true,
+      limits: () => ({}),
+      footer: ui.api,
+    })
+
+    try {
+      await waitFor(() => {
+        const item = ui.events.findLast((event) => event.type === "stream.subagent")
+        return item?.type === "stream.subagent" && item.state.tabs.some((tab) => tab.sessionID === "child-1")
+          ? item
+          : undefined
+      })
+
+      expect(calls).toBe(2)
+    } finally {
+      await transport.close()
+    }
+  })
+
+  test("reconnect recover discovers descendants and bootstraps subagent history", async () => {
+    const ui = footer()
+    let streamCount = 0
+    let recovered = false
+    let childCallsAfterReconnect = 0
+    let childMessagesAfterReconnect = 0
+    const reconnectStreamReady = defer()
+
+    const transport = await createSessionTransport({
+      sdk: sdk({
+        globalEvent: () => {
+          streamCount += 1
+          if (streamCount === 1) {
+            return globalSse(
+              (async function* (): AsyncGenerator<GlobalEvent> {
+                yield globalEvent(busy())
+                throw new Error("stream dropped")
+              })(),
+            )
+          }
+
+          return globalSse(
+            (async function* (): AsyncGenerator<GlobalEvent> {
+              reconnectStreamReady.resolve()
+              await new Promise(() => {})
+            })(),
+          )
+        },
+        messages: async ({ sessionID }) => {
+          if (recovered && sessionID === "child-after") {
+            childMessagesAfterReconnect += 1
+          }
+          if (sessionID === "session-1") {
+            return ok([
+              assistantMessage({
+                sessionID: "session-1",
+                id: "msg-1",
+                parts: [
+                  runningTool({
+                    sessionID: "session-1",
+                    messageID: "msg-1",
+                    id: "task-after",
+                    callID: "call-after",
+                    tool: "task",
+                    body: {
+                      description: "Reconnect child",
+                      subagent_type: "explore",
+                    },
+                    metadata: {
+                      sessionId: "child-after",
+                    },
+                  }),
+                ],
+              }),
+            ])
+          }
+          return ok([])
+        },
+        children: async ({ sessionID }) => {
+          if (streamCount >= 1 && sessionID === "session-1") {
+            if (!recovered) {
+              recovered = true
+              return ok([])
+            }
+            childCallsAfterReconnect += 1
+            return ok([child("child-after")])
+          }
+          return ok([])
+        },
+      }),
+      sessionID: "session-1",
+      thinking: true,
+      limits: () => ({}),
+      footer: ui.api,
+    })
+
+    try {
+      await reconnectStreamReady.promise
+      await waitFor(() => (childCallsAfterReconnect > 0 && childMessagesAfterReconnect > 0 ? true : undefined))
+      expect(childCallsAfterReconnect).toBeGreaterThan(0)
+      expect(childMessagesAfterReconnect).toBeGreaterThan(0)
+      const latest = ui.events.findLast((event) => event.type === "stream.subagent")
+      expect(latest?.type).toBe("stream.subagent")
+      if (latest?.type === "stream.subagent") {
+        expect(latest.state.tabs.some((tab) => tab.sessionID === "child-after")).toBe(true)
+      }
+    } finally {
+      await transport.close()
+    }
+  })
 })

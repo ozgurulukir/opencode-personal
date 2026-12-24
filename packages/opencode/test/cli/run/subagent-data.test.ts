@@ -453,4 +453,411 @@ describe("run subagent data", () => {
       expect.objectContaining({ sessionID: "child-2", status: "running" }),
     ])
   })
+
+  test("child-owned task part creates a grandchild tab and surfaces grandchild blockers", () => {
+    const data = createSubagentData()
+
+    bootstrapSubagentData({
+      data,
+      messages: [taskMessage("child-1", "running")],
+      children: [{ id: "child-1" }],
+      permissions: [],
+      questions: [],
+    })
+
+    expect(
+      reduce(data, {
+        type: "message.part.updated",
+        properties: {
+          part: {
+            id: "part-grandchild-1",
+            sessionID: "child-1",
+            messageID: "msg-child-1",
+            type: "tool",
+            callID: "call-grandchild-1",
+            tool: "task",
+            state: {
+              status: "running",
+              input: {
+                description: "Scan nested paths",
+                subagent_type: "explore",
+              },
+              metadata: {
+                sessionId: "grandchild-1",
+              },
+              time: { start: 5 },
+            },
+          },
+        },
+      }),
+    ).toBe(true)
+
+    let snapshot = snapshotSubagentData(data)
+    expect(snapshot.tabs).toEqual([
+      expect.objectContaining({
+        sessionID: "grandchild-1",
+        label: "Explore",
+        description: "Scan nested paths",
+        status: "running",
+      }),
+      expect.objectContaining({ sessionID: "child-1", status: "running" }),
+    ])
+    expect(snapshot.details["grandchild-1"]).toEqual({ sessionID: "grandchild-1", commits: [] })
+
+    reduce(data, {
+      type: "permission.asked",
+      properties: {
+        id: "perm-grandchild-1",
+        sessionID: "grandchild-1",
+        permission: "bash",
+        patterns: ["git status"],
+        metadata: {},
+        always: [],
+      },
+    })
+
+    snapshot = snapshotSubagentData(data)
+    expect(snapshot.permissions.map((item) => item.id)).toEqual(["perm-grandchild-1"])
+  })
+
+  test("session status reconciles tab status without overwriting error", () => {
+    const data = createSubagentData()
+
+    bootstrapSubagentData({
+      data,
+      messages: [taskMessage("child-1", "running")],
+      children: [{ id: "child-1" }],
+      permissions: [],
+      questions: [],
+    })
+
+    const status = (type: string) =>
+      reduce(data, {
+        type: "session.status",
+        properties: {
+          sessionID: "child-1",
+          status: type === "retry" ? { type, attempt: 1, message: "provider busy", next: 10 } : { type },
+        },
+      })
+    const tabStatus = () => snapshotSubagentData(data).tabs.find((tab) => tab.sessionID === "child-1")?.status
+
+    expect(status("idle")).toBe(true)
+    expect(tabStatus()).toBe("completed")
+    expect(status("idle")).toBe(false)
+    expect(tabStatus()).toBe("completed")
+
+    expect(status("busy")).toBe(true)
+    expect(tabStatus()).toBe("running")
+
+    expect(status("retry")).toBe(true)
+    expect(tabStatus()).toBe("running")
+
+    expect(
+      reduce(data, {
+        type: "session.error",
+        properties: {
+          sessionID: "child-1",
+          error: { name: "UnknownError", data: { message: "boom" } },
+        },
+      }),
+    ).toBe(true)
+    expect(tabStatus()).toBe("error")
+
+    expect(status("idle")).toBe(false)
+    expect(tabStatus()).toBe("error")
+    expect(status("busy")).toBe(false)
+    expect(tabStatus()).toBe("error")
+  })
+
+  test("session.error flips a running tab to error even when the commit dedups", () => {
+    const data = createSubagentData()
+
+    bootstrapSubagentData({
+      data,
+      messages: [taskMessage("child-1", "completed")],
+      children: [{ id: "child-1" }],
+      permissions: [],
+      questions: [],
+    })
+
+    const errorEvent = {
+      type: "session.error",
+      properties: {
+        sessionID: "child-1",
+        error: { name: "UnknownError", data: { message: "boom" } },
+      },
+    }
+
+    // First error lands while completed: commit appended, status untouched.
+    expect(reduce(data, errorEvent)).toBe(true)
+    expect(snapshotSubagentData(data).tabs[0]?.status).toBe("completed")
+
+    // Resume flips the tab back to running under a new part/call.
+    expect(
+      reduce(data, {
+        type: "message.part.updated",
+        properties: {
+          part: {
+            id: "part-child-1-resume",
+            sessionID: "parent-1",
+            messageID: "msg-child-1-resume",
+            type: "tool",
+            callID: "call-child-1-resume",
+            tool: "task",
+            state: {
+              status: "running",
+              input: {
+                description: "Scan reducer paths",
+                subagent_type: "explore",
+              },
+              metadata: {
+                sessionId: "child-1",
+              },
+              time: { start: 10 },
+            },
+          },
+        },
+      }),
+    ).toBe(true)
+    expect(snapshotSubagentData(data).tabs[0]?.status).toBe("running")
+
+    // Same error again: commit dedups, but the flip still reports a change.
+    expect(reduce(data, errorEvent)).toBe(true)
+    expect(snapshotSubagentData(data).tabs[0]?.status).toBe("error")
+  })
+
+  test("resumed task part flips a completed or error tab back to running", () => {
+    const data = createSubagentData()
+
+    bootstrapSubagentData({
+      data,
+      messages: [taskMessage("child-1", "running")],
+      children: [{ id: "child-1" }],
+      permissions: [],
+      questions: [],
+    })
+
+    reduce(data, {
+      type: "session.error",
+      properties: {
+        sessionID: "child-1",
+        error: { name: "UnknownError", data: { message: "boom" } },
+      },
+    })
+    expect(snapshotSubagentData(data).tabs[0]?.status).toBe("error")
+
+    expect(
+      reduce(data, {
+        type: "message.part.updated",
+        properties: {
+          part: {
+            id: "part-child-1-resume",
+            sessionID: "parent-1",
+            messageID: "msg-child-1-resume",
+            type: "tool",
+            callID: "call-child-1-resume",
+            tool: "task",
+            state: {
+              status: "running",
+              input: {
+                description: "Scan reducer paths",
+                subagent_type: "explore",
+              },
+              metadata: {
+                sessionId: "child-1",
+              },
+              time: { start: 10 },
+            },
+          },
+        },
+      }),
+    ).toBe(true)
+
+    const tab = snapshotSubagentData(data).tabs[0]
+    expect(tab?.status).toBe("running")
+    expect(tab?.partID).toBe("part-child-1-resume")
+    expect(tab?.callID).toBe("call-child-1-resume")
+  })
+
+  test("delayed running task update for the same part and call does not downgrade completed or error", () => {
+    const data = createSubagentData()
+
+    bootstrapSubagentData({
+      data,
+      messages: [taskMessage("child-1", "running")],
+      children: [{ id: "child-1" }],
+      permissions: [],
+      questions: [],
+    })
+
+    reduce(data, {
+      type: "session.status",
+      properties: { sessionID: "child-1", status: { type: "idle" } },
+    })
+    expect(snapshotSubagentData(data).tabs[0]?.status).toBe("completed")
+
+    expect(
+      reduce(data, {
+        type: "message.part.updated",
+        properties: {
+          part: {
+            id: "part-child-1",
+            sessionID: "parent-1",
+            messageID: "msg-1",
+            type: "tool",
+            callID: "call-child-1",
+            tool: "task",
+            state: {
+              status: "running",
+              input: {
+                description: "Scan reducer paths",
+                subagent_type: "explore",
+              },
+              metadata: {
+                sessionId: "child-1",
+              },
+              time: { start: 1 },
+            },
+          },
+        },
+      }),
+    ).toBe(false)
+    expect(snapshotSubagentData(data).tabs[0]?.status).toBe("completed")
+
+    reduce(data, {
+      type: "session.status",
+      properties: { sessionID: "child-1", status: { type: "busy" } },
+    })
+    reduce(data, {
+      type: "session.error",
+      properties: {
+        sessionID: "child-1",
+        error: { name: "UnknownError", data: { message: "boom" } },
+      },
+    })
+    expect(snapshotSubagentData(data).tabs[0]?.status).toBe("error")
+
+    expect(
+      reduce(data, {
+        type: "message.part.updated",
+        properties: {
+          part: {
+            id: "part-child-1",
+            sessionID: "parent-1",
+            messageID: "msg-1",
+            type: "tool",
+            callID: "call-child-1",
+            tool: "task",
+            state: {
+              status: "running",
+              input: {
+                description: "Scan reducer paths",
+                subagent_type: "explore",
+              },
+              metadata: {
+                sessionId: "child-1",
+              },
+              time: { start: 1 },
+            },
+          },
+        },
+      }),
+    ).toBe(false)
+    expect(snapshotSubagentData(data).tabs[0]?.status).toBe("error")
+  })
+
+  test("bootstrapSubagentCalls discovers a grandchild tab from child history", () => {
+    const data = createSubagentData()
+
+    bootstrapSubagentData({
+      data,
+      messages: [taskMessage("child-1", "running")],
+      children: [{ id: "child-1" }],
+      permissions: [],
+      questions: [],
+    })
+
+    expect(
+      bootstrapSubagentCalls({
+        data,
+        sessionID: "child-1",
+        messages: [
+          childMessage({
+            messageID: "msg-child-1",
+            sessionID: "child-1",
+            role: "assistant",
+            parts: [
+              {
+                id: "part-grandchild-1",
+                sessionID: "child-1",
+                messageID: "msg-child-1",
+                type: "tool",
+                callID: "call-grandchild-1",
+                tool: "task",
+                state: {
+                  status: "running",
+                  input: {
+                    description: "Scan nested paths",
+                    subagent_type: "explore",
+                  },
+                  metadata: {
+                    sessionId: "grandchild-1",
+                  },
+                  time: { start: 5 },
+                },
+              },
+            ],
+          }),
+        ],
+        thinking: true,
+        limits: {},
+      }),
+    ).toBe(true)
+
+    expect(snapshotSubagentData(data).tabs).toEqual([
+      expect.objectContaining({
+        sessionID: "grandchild-1",
+        description: "Scan nested paths",
+        status: "running",
+      }),
+      expect.objectContaining({ sessionID: "child-1", status: "running" }),
+    ])
+  })
+
+  test("bootstrap admits grandchild blockers from flattened recursive children and drops unrelated sessions", () => {
+    const data = createSubagentData()
+
+    expect(
+      bootstrapSubagentData({
+        data,
+        messages: [taskMessage("child-1", "running")],
+        children: [{ id: "child-1" }, { id: "grandchild-1" }],
+        permissions: [
+          {
+            id: "perm-grandchild-1",
+            sessionID: "grandchild-1",
+            permission: "read",
+            patterns: ["src/**/*.ts"],
+            metadata: {},
+            always: [],
+          },
+          {
+            id: "perm-other-1",
+            sessionID: "other-1",
+            permission: "read",
+            patterns: ["src/**/*.ts"],
+            metadata: {},
+            always: [],
+          },
+        ],
+        questions: [question("question-grandchild-1", "grandchild-1"), question("question-other-1", "other-1")],
+      }),
+    ).toBe(true)
+
+    const snapshot = snapshotSubagentData(data)
+
+    expect(snapshot.tabs.map((tab) => tab.sessionID).sort()).toEqual(["child-1", "grandchild-1"])
+    expect(snapshot.permissions.map((item) => item.id)).toEqual(["perm-grandchild-1"])
+    expect(snapshot.questions.map((item) => item.id)).toEqual(["question-grandchild-1"])
+  })
 })
