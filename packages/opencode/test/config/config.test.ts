@@ -1224,6 +1224,58 @@ test("installs dependencies in writable OPENCODE_CONFIG_DIR", async () => {
   }
 })
 
+test("installs @opencode-ai/plugin without pinning InstallationVersion", async () => {
+  await using tmp = await tmpdir<string>({
+    init: async (dir) => {
+      const cfg = path.join(dir, "configdir")
+      await fs.mkdir(cfg, { recursive: true })
+      return cfg
+    },
+  })
+
+  const calls: Array<{ dir: string; add?: Array<{ name: string; version?: string }> }> = []
+  const capturingNpm = Layer.mock(Npm.Service)({
+    install: (dir, input) => {
+      calls.push({ dir, add: input?.add })
+      return Effect.void
+    },
+  })
+
+  const prev = process.env.OPENCODE_CONFIG_DIR
+  process.env.OPENCODE_CONFIG_DIR = tmp.extra
+
+  const testLayer = Config.layer.pipe(
+    Layer.provide(testFlock),
+    Layer.provide(AppFileSystem.defaultLayer),
+    Layer.provide(Env.defaultLayer),
+    Layer.provide(emptyAuth),
+    Layer.provide(emptyAccount),
+    Layer.provideMerge(infra),
+    Layer.provide(capturingNpm),
+  )
+
+  try {
+    await WithInstance.provide({
+      directory: tmp.path,
+      fn: async () => {
+        await Effect.runPromise(
+          Effect.gen(function* () {
+            const svc = yield* Config.Service
+            yield* svc.get()
+            yield* svc.waitForDependencies()
+          }).pipe(Effect.scoped, Effect.provide(testLayer)),
+        )
+      },
+    })
+
+    const hit = calls.find((call) => call.dir === tmp.extra)
+    expect(hit?.add).toEqual([{ name: "@opencode-ai/plugin", version: undefined }])
+  } finally {
+    if (prev === undefined) delete process.env.OPENCODE_CONFIG_DIR
+    else process.env.OPENCODE_CONFIG_DIR = prev
+  }
+})
+
 // Note: deduplication and serialization of npm installs is now handled by the
 // core Npm.Service (via EffectFlock). Those behaviors are tested in the core
 // package's npm tests, not here.

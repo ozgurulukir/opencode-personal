@@ -188,6 +188,30 @@ describe("Npm.install", () => {
     }).pipe(Effect.scoped, Effect.provide(npmLayer(path.join(tmp.path, "cache"))), Effect.flip, Effect.runPromise)
     expect(error._tag).toBe("NpmInstallFailedError")
   })
+
+  test("keeps the locked version without reinstalling when no version is requested", async () => {
+    await using tmp = await tmpdir()
+    const name = "@opencode-ai/plugin"
+    await writePackage(tmp.path, { name: "fixture", dependencies: { [name]: "^1.17.7" } })
+    await fs.mkdir(path.join(tmp.path, "node_modules"))
+    await Bun.write(
+      path.join(tmp.path, "package-lock.json"),
+      JSON.stringify({
+        lockfileVersion: 3,
+        packages: {
+          "": { dependencies: { [name]: "^1.17.7" } },
+          [`node_modules/${name}`]: { version: "1.17.7" },
+        },
+      }),
+    )
+    // Any reify attempt fails immediately under offline=true.
+    await Bun.write(path.join(tmp.path, ".npmrc"), "offline=true\n")
+
+    await Effect.gen(function* () {
+      const npm = yield* Npm.Service
+      yield* npm.install(tmp.path, { add: [{ name, version: undefined }] })
+    }).pipe(Effect.scoped, Effect.provide(npmLayer(path.join(tmp.path, "cache"))), Effect.runPromise)
+  })
 })
 
 describe("Npm.resolveEntryPoint", () => {

@@ -10,6 +10,8 @@ import { Filesystem } from "@/util/filesystem"
 import { AppRuntime } from "../../src/effect/app-runtime"
 import { Effect, Layer } from "effect"
 import { CurrentWorkingDirectory } from "@/cli/cmd/tui/config/cwd"
+import { AppFileSystem } from "@opencode-ai/core/filesystem"
+import { Npm } from "@opencode-ai/core/npm"
 import { ConfigPlugin } from "@/config/plugin"
 
 const wintest = process.platform === "win32" ? test : test.skip
@@ -803,4 +805,35 @@ test("missing tui.json — silently treated as empty (ENOENT path)", async () =>
   expect(config).toBeDefined()
   // No theme set anywhere.
   expect(config.theme).toBeUndefined()
+})
+
+test("installs @opencode-ai/plugin without pinning InstallationVersion", async () => {
+  await using tmp = await tmpdir({
+    init: async (dir) => {
+      await fs.mkdir(path.join(dir, ".opencode"), { recursive: true })
+      await Bun.write(path.join(dir, ".opencode", "tui.json"), JSON.stringify({ plugin: ["example-plugin"] }))
+    },
+  })
+
+  const calls: Array<{ dir: string; add?: Array<{ name: string; version?: string }> }> = []
+  const capturingNpm = Layer.mock(Npm.Service)({
+    install: (dir, input) => {
+      calls.push({ dir, add: input?.add })
+      return Effect.void
+    },
+  })
+
+  const testLayer = TuiConfig.layer.pipe(
+    Layer.provide(capturingNpm),
+    Layer.provide(AppFileSystem.defaultLayer),
+    Layer.provide(Layer.succeed(CurrentWorkingDirectory, tmp.path)),
+  )
+
+  await Effect.runPromise(
+    TuiConfig.Service.use((svc) => svc.waitForDependencies()).pipe(Effect.scoped, Effect.provide(testLayer)),
+  )
+
+  const targetDir = path.join(tmp.path, ".opencode")
+  const hit = calls.find((call) => call.dir === targetDir)
+  expect(hit?.add).toEqual([{ name: "@opencode-ai/plugin", version: undefined }])
 })
