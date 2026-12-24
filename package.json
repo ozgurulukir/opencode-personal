@@ -25,7 +25,7 @@
     "catalog": {
       "@effect/opentelemetry": "4.2.1",
       "@effect/platform-node": "4.2.1",
-      "@types/bun": "1.4.5",
+      "@types/bun": "1.5.0",
       "@types/cross-spawn": "6.0.6",
       "@octokit/rest": "22.0.1",
       "@opentui/core": "0.9.19",
