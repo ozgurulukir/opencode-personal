@@ -235,22 +235,89 @@ describe("Truncate", () => {
   describe("cleanup", () => {
     const DAY_MS = 24 * 60 * 60 * 1000
 
-    it.live("deletes files older than 7 days and preserves recent files", () =>
+    const setMtime = (fs: FileSystem.FileSystem, filePath: string, ms: number) => {
+      const stamp = new Date(ms)
+      return fs.utimes(filePath, stamp, stamp)
+    }
+
+    it.live("deletes files older than 7 days and preserves recent files by mtime", () =>
       Effect.gen(function* () {
         const svc = yield* Truncate.Service
         const fs = yield* FileSystem.FileSystem
 
         yield* fs.makeDirectory(Truncate.DIR, { recursive: true })
 
-        const old = path.join(Truncate.DIR, Identifier.create("tool", "ascending", Date.now() - 10 * DAY_MS))
-        const recent = path.join(Truncate.DIR, Identifier.create("tool", "ascending", Date.now() - 3 * DAY_MS))
+        const now = Date.now()
+        // Swap ID timestamps against mtime to confirm retention uses mtime, not ID encoding.
+        const old = path.join(Truncate.DIR, Identifier.create("tool", "ascending", now))
+        const recent = path.join(Truncate.DIR, Identifier.create("tool", "ascending", now - 10 * DAY_MS))
 
         yield* writeFileStringScoped(old, "old content")
         yield* writeFileStringScoped(recent, "recent content")
+        yield* setMtime(fs, old, now - 10 * DAY_MS)
+        yield* setMtime(fs, recent, now - 3 * DAY_MS)
         yield* svc.cleanup()
 
         expect(yield* fs.exists(old)).toBe(false)
         expect(yield* fs.exists(recent)).toBe(true)
+      }),
+    )
+
+    it.live("cleans up legacy 12-hex and malformed tool files without aborting", () =>
+      Effect.gen(function* () {
+        const svc = yield* Truncate.Service
+        const fs = yield* FileSystem.FileSystem
+
+        yield* fs.makeDirectory(Truncate.DIR, { recursive: true })
+
+        const now = Date.now()
+        const legacyOld = path.join(Truncate.DIR, "tool_16c9cf4ba0015mBiBS36D0j6N2")
+        const legacyRecent = path.join(Truncate.DIR, "tool_16c9cf4ba0025mBiBS36D0j6N2")
+        const malformedOld = path.join(Truncate.DIR, "tool_not_hex_at_all")
+        const validOld = path.join(Truncate.DIR, Identifier.create("tool", "ascending", now))
+
+        yield* writeFileStringScoped(legacyOld, "legacy old")
+        yield* writeFileStringScoped(legacyRecent, "legacy recent")
+        yield* writeFileStringScoped(malformedOld, "malformed old")
+        yield* writeFileStringScoped(validOld, "valid old")
+        yield* setMtime(fs, legacyOld, now - 10 * DAY_MS)
+        yield* setMtime(fs, legacyRecent, now - 3 * DAY_MS)
+        yield* setMtime(fs, malformedOld, now - 10 * DAY_MS)
+        yield* setMtime(fs, validOld, now - 10 * DAY_MS)
+        yield* svc.cleanup()
+
+        expect(yield* fs.exists(legacyOld)).toBe(false)
+        expect(yield* fs.exists(malformedOld)).toBe(false)
+        expect(yield* fs.exists(validOld)).toBe(false)
+        expect(yield* fs.exists(legacyRecent)).toBe(true)
+      }),
+    )
+
+    it.live("preserves directories, symlinks, and non-tool entries older than 7 days", () =>
+      Effect.gen(function* () {
+        const svc = yield* Truncate.Service
+        const fs = yield* FileSystem.FileSystem
+
+        yield* fs.makeDirectory(Truncate.DIR, { recursive: true })
+
+        const oldMs = Date.now() - 10 * DAY_MS
+        const oldDir = path.join(Truncate.DIR, "tool_old_dir")
+        const otherFile = path.join(Truncate.DIR, "other_old_file")
+        const linkPath = path.join(Truncate.DIR, "tool_old_link")
+
+        yield* fs.makeDirectory(oldDir, { recursive: true })
+        yield* Effect.addFinalizer(() => fs.remove(oldDir, { recursive: true, force: true }).pipe(Effect.orDie))
+        yield* writeFileStringScoped(otherFile, "keep me")
+        yield* fs.symlink(otherFile, linkPath)
+        yield* Effect.addFinalizer(() => fs.remove(linkPath, { force: true }).pipe(Effect.orDie))
+
+        yield* setMtime(fs, oldDir, oldMs)
+        yield* setMtime(fs, otherFile, oldMs)
+        yield* svc.cleanup()
+
+        expect(yield* fs.exists(oldDir)).toBe(true)
+        expect(yield* fs.exists(otherFile)).toBe(true)
+        expect(yield* fs.exists(linkPath)).toBe(true)
       }),
     )
   })
