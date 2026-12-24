@@ -106,4 +106,47 @@ describe("Patch namespace", () => {
       expect(result.hunks[0]).toMatchObject({ type: "add", path: "new.txt", contents: "first\nsecond" })
     })
   })
+
+  describe("deriveNewContentsFromChunks", () => {
+    test("applies multiple non-overlapping replacements in original order", () => {
+      const result = Patch.deriveNewContentsFromChunks(
+        "file.txt",
+        [
+          { old_lines: ["b"], new_lines: ["B1", "B2"] },
+          { old_lines: ["d"], new_lines: ["D"] },
+        ],
+        { text: "a\nb\nc\nd\ne\n", bom: false },
+      )
+
+      expect(result.content).toBe("a\nB1\nB2\nc\nD\ne\n")
+    })
+
+    test("preserves order of sequential pure insertions at the same position", () => {
+      const result = Patch.deriveNewContentsFromChunks(
+        "file.txt",
+        [
+          { old_lines: [], new_lines: ["x"] },
+          { old_lines: [], new_lines: ["y"] },
+        ],
+        { text: "a\nb", bom: false },
+      )
+
+      expect(result.content).toBe("a\nb\nx\ny\n")
+    })
+
+    test("handles an insertion larger than the splice argument limit", () => {
+      const inserted = Array.from({ length: 120_000 }, (_, i) => `line-${i}`)
+      const result = Patch.deriveNewContentsFromChunks("file.txt", [{ old_lines: [], new_lines: inserted }], {
+        text: "start\n",
+        bom: false,
+      })
+
+      const lines = result.content.split("\n")
+      expect(lines).toHaveLength(120_002)
+      expect(lines[0]).toBe("start")
+      expect(lines[1]).toBe("line-0")
+      expect(lines[120_000]).toBe("line-119999")
+      expect(lines[120_001]).toBe("")
+    })
+  })
 })

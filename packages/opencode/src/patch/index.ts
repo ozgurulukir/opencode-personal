@@ -369,6 +369,9 @@ function computeReplacements(
   return replacements
 }
 
+// Stay below the engine's spread argument limit while keeping the common case a single splice.
+const MAX_SPLICE_ARGS = 10_000
+
 function applyReplacements(lines: string[], replacements: Array<[number, number, string[]]>): string[] {
   // Apply replacements in reverse order to avoid index shifting
   const result = [...lines]
@@ -376,12 +379,9 @@ function applyReplacements(lines: string[], replacements: Array<[number, number,
   for (let i = replacements.length - 1; i >= 0; i--) {
     const [startIdx, oldLen, newSegment] = replacements[i]
 
-    // Remove old lines
-    result.splice(startIdx, oldLen)
-
-    // Insert new lines
-    for (let j = 0; j < newSegment.length; j++) {
-      result.splice(startIdx + j, 0, newSegment[j])
+    result.splice(startIdx, oldLen, ...newSegment.slice(0, MAX_SPLICE_ARGS))
+    for (let offset = MAX_SPLICE_ARGS; offset < newSegment.length; offset += MAX_SPLICE_ARGS) {
+      result.splice(startIdx + offset, 0, ...newSegment.slice(offset, offset + MAX_SPLICE_ARGS))
     }
   }
 
