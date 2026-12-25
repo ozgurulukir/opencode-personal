@@ -11,10 +11,12 @@ import { WorkspaceTable } from "../../src/control-plane/workspace.sql"
 
 const migrationDir = path.join(import.meta.dirname, "../../migration")
 const target = "20261224140206_add_hot_query_indexes"
+const listByProjectTarget = "20261225090916_add_session_project_time_updated_idx"
 
 const expectedIndexes = [
   { name: "event_aggregate_seq_idx", table: "event", columns: ["aggregate_id", "seq"] },
   { name: "session_time_updated_idx", table: "session", columns: ["time_updated", "id"] },
+  { name: "session_project_time_updated_idx", table: "session", columns: ["project_id", "time_updated"] },
   { name: "workspace_project_idx", table: "workspace", columns: ["project_id"] },
 ] as const
 
@@ -47,10 +49,10 @@ function migrations() {
     .sort((a, b) => a.timestamp - b.timestamp)
 }
 
-function explain(sqlite: Database, sql: string) {
+function explain(sqlite: Database, sql: string, ...params: (string | number)[]) {
   return sqlite
     .query(`EXPLAIN QUERY PLAN ${sql}`)
-    .all("proj_1")
+    .all(...(params.length > 0 ? params : ["proj_1"]))
     .map((row) => (row as { detail: string }).detail)
     .join(" | ")
 }
@@ -62,12 +64,20 @@ function schemaIndexColumns(table: SQLiteTable, name: string) {
 }
 
 describe("hot query indexes", () => {
-  test("migration creates the three indexes", () => {
+  test("migration creates the hot query indexes", () => {
     const entries = migrations()
     const index = entries.findIndex((entry) => entry.name === target)
     expect(index).toBeGreaterThan(0)
 
-    const sql = entries[index].sql
+    const throughNewIndex = entries.findIndex((entry) => entry.name === listByProjectTarget)
+    expect(throughNewIndex).toBeGreaterThan(index)
+    const sql = entries
+      .slice(0, throughNewIndex + 1)
+      .map((entry) => entry.sql)
+      .join("\n")
+    expect(entries[throughNewIndex].sql).toContain(
+      "CREATE INDEX `session_project_time_updated_idx` ON `session` (`project_id`,`time_updated`)",
+    )
     for (const { name, table, columns } of expectedIndexes) {
       expect(sql).toMatch(
         new RegExp(`CREATE INDEX \`${name}\` ON \`${table}\` \\(${columns.map((c) => `\`${c}\``).join(",")}\\)`),
@@ -103,6 +113,48 @@ describe("hot query indexes", () => {
     for (const { name, sql, index } of hotQueries) {
       expect(explain(after, sql), `${name} after migration`).toContain(`USING INDEX ${index}`)
     }
+    after.close()
+  })
+
+  test("EXPLAIN QUERY PLAN uses the composite index for Session.listByProject", () => {
+    // Mirrors Session.listByProject: project_id filter + time_updated DESC LIMIT 100.
+    const sql = "SELECT * FROM session WHERE project_id = ? ORDER BY time_updated DESC LIMIT 100"
+    const entries = migrations()
+    const split = entries.findIndex((entry) => entry.name === listByProjectTarget)
+    expect(split).toBeGreaterThan(0)
+
+    const before = new Database(":memory:")
+    migrate(drizzle({ client: before }), entries.slice(0, split))
+    const beforePlan = explain(before, sql)
+    expect(beforePlan).toContain("USE TEMP B-TREE FOR ORDER BY")
+    before.close()
+
+    const after = new Database(":memory:")
+    migrate(drizzle({ client: after }), entries)
+    const afterPlan = explain(after, sql)
+    expect(afterPlan).toContain("USING INDEX session_project_time_updated_idx")
+    expect(afterPlan).not.toContain("USE TEMP B-TREE FOR ORDER BY")
+    after.close()
+  })
+
+  test("EXPLAIN QUERY PLAN uses the composite index for the V2 session list range scan", () => {
+    // Mirrors V2Session.list with project_id + time_updated >= start (30-day window).
+    const sql = "SELECT * FROM session WHERE project_id = ? AND time_updated >= ? ORDER BY time_updated DESC LIMIT 100"
+    const entries = migrations()
+    const split = entries.findIndex((entry) => entry.name === listByProjectTarget)
+    expect(split).toBeGreaterThan(0)
+
+    const before = new Database(":memory:")
+    migrate(drizzle({ client: before }), entries.slice(0, split))
+    const beforePlan = explain(before, sql, "proj_1", 0)
+    expect(beforePlan).toContain("USE TEMP B-TREE FOR ORDER BY")
+    before.close()
+
+    const after = new Database(":memory:")
+    migrate(drizzle({ client: after }), entries)
+    const afterPlan = explain(after, sql, "proj_1", 0)
+    expect(afterPlan).toContain("USING INDEX session_project_time_updated_idx (project_id=? AND time_updated>?)")
+    expect(afterPlan).not.toContain("USE TEMP B-TREE FOR ORDER BY")
     after.close()
   })
 })
