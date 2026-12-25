@@ -186,4 +186,16 @@ describe("hot query indexes", () => {
     expect(afterPlan).not.toContain("USE TEMP B-TREE FOR ORDER BY")
     after.close()
   })
+
+  test("EXPLAIN QUERY PLAN uses the composite index for plain project_id lookups after drop", () => {
+    // Mirrors SyncHttpApi.history subquery: plain project_id lookup, no time_updated term.
+    const sql = "SELECT id FROM session WHERE project_id = ?"
+    const entries = migrations()
+
+    const after = new Database(":memory:")
+    migrate(drizzle({ client: after }), entries)
+    const afterPlan = explain(after, sql)
+    expect(afterPlan).toContain("USING INDEX session_project_time_updated_idx")
+    after.close()
+  })
 })
