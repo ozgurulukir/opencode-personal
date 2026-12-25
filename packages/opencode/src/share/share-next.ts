@@ -17,7 +17,7 @@ import * as Log from "@opencode-ai/core/util/log"
 import { SessionShareTable } from "./share.sql"
 
 const log = Log.create({ service: "share-next" })
-const disabled = process.env["OPENCODE_DISABLE_SHARE"] === "true" || process.env["OPENCODE_DISABLE_SHARE"] === "1"
+const envDisabled = process.env["OPENCODE_DISABLE_SHARE"] === "true" || process.env["OPENCODE_DISABLE_SHARE"] === "1"
 
 // Bounded retry cadence for a failed flush: one attempt per delay entry. When
 // attempts are exhausted the payload stays queued and the next lifecycle event
@@ -131,6 +131,10 @@ export const layer = Layer.effect(
     const provider = yield* Provider.Service
     const session = yield* Session.Service
 
+    const isDisabled = Effect.gen(function* () {
+      return envDisabled || (yield* cfg.get()).share === "disabled"
+    })
+
     function schedule(sessionID: SessionID, scope: Scope.Closeable) {
       return flush(sessionID).pipe(
         Effect.delay(1000),
@@ -145,7 +149,7 @@ export const layer = Layer.effect(
 
     function sync(sessionID: SessionID, data: Data[]): Effect.Effect<void> {
       return Effect.gen(function* () {
-        if (disabled) return
+        if (yield* isDisabled) return
         const share = yield* getCached(sessionID)
         if (!share) return
 
@@ -169,6 +173,13 @@ export const layer = Layer.effect(
     }
 
     const syncMessages = Effect.fn("ShareNext.syncMessages")(function* (sessionID: SessionID) {
+      // Unshared sessions must not pay for a full hydrated history read on
+      // every lifecycle/stream event. The cached share state is kept up to date
+      // by create() and remove(), and no watcher is installed when disabled.
+      if (yield* isDisabled) return
+      const share = yield* getCached(sessionID)
+      if (!share) return
+
       const s = yield* InstanceState.get(state)
       if (s.syncing.has(sessionID)) {
         s.pendingSync.add(sessionID)
@@ -226,7 +237,7 @@ export const layer = Layer.effect(
           ),
         )
 
-        if (disabled) return cache
+        if (yield* isDisabled) return cache
 
         const watch = <D extends { type: string }>(
           def: D,
@@ -317,7 +328,7 @@ export const layer = Layer.effect(
     })
 
     const flush = Effect.fn("ShareNext.flush")(function* (sessionID: SessionID) {
-      if (disabled) return
+      if (yield* isDisabled) return
       const s = yield* InstanceState.get(state)
       if (s.flushing.has(sessionID)) return
       s.flushing.add(sessionID)
@@ -414,7 +425,7 @@ export const layer = Layer.effect(
     })
 
     const init = Effect.fn("ShareNext.init")(function* () {
-      if (disabled) return
+      if (yield* isDisabled) return
       yield* InstanceState.get(state)
     })
 
@@ -423,7 +434,7 @@ export const layer = Layer.effect(
     })
 
     const create = Effect.fn("ShareNext.create")(function* (sessionID: SessionID) {
-      if (disabled) return { id: "", url: "", secret: "" }
+      if (yield* isDisabled) return { id: "", url: "", secret: "" }
       log.info("creating share", { sessionID })
       const req = yield* request()
       const result = yield* HttpClientRequest.post(`${req.baseUrl}${req.api.create}`).pipe(
@@ -465,7 +476,7 @@ export const layer = Layer.effect(
         return
       }
 
-      if (!disabled) {
+      if (!(yield* isDisabled)) {
         const req = yield* request()
         const res = yield* HttpClientRequest.delete(`${req.baseUrl}${req.api.remove(share.id)}`).pipe(
           HttpClientRequest.setHeaders(req.headers),

@@ -53,12 +53,12 @@ function live(client: HttpClient.HttpClient) {
   )
 }
 
-function wired(client: HttpClient.HttpClient) {
+function wired(client: HttpClient.HttpClient, sessionLayer: Layer.Layer<Session.Service> = Session.defaultLayer) {
   const http = Layer.succeed(HttpClient.HttpClient, client)
   return Layer.mergeAll(
     Bus.layer,
     ShareNext.layer,
-    Session.defaultLayer,
+    sessionLayer,
     AccountRepo.layer,
     NodeFileSystem.layer,
     CrossSpawnSpawner.defaultLayer,
@@ -69,6 +69,23 @@ function wired(client: HttpClient.HttpClient) {
     Layer.provide(http),
     Layer.provide(Provider.defaultLayer),
   )
+}
+
+function trackingSessionLayer(count: { messages: number }) {
+  return Layer.effect(
+    Session.Service,
+    Session.Service.use((real) =>
+      Effect.succeed(
+        Session.Service.of({
+          ...real,
+          messages: (input) => {
+            count.messages++
+            return real.messages(input)
+          },
+        }),
+      ),
+    ),
+  ).pipe(Layer.provide(Session.defaultLayer))
 }
 
 function noToken(client: HttpClient.HttpClient) {
@@ -118,6 +135,104 @@ beforeEach(async () => {
 })
 
 describe("ShareNext", () => {
+  const lifecycleEvents = () => [
+    SessionEvent.Prompted.Sync,
+    SessionEvent.Synthetic.Sync,
+    SessionEvent.Shell.Started.Sync,
+    SessionEvent.Shell.Ended.Sync,
+    SessionEvent.Step.Started.Sync,
+    SessionEvent.Step.Ended.Sync,
+    SessionEvent.Step.Failed.Sync,
+    SessionEvent.Text.Ended.Sync,
+    SessionEvent.Reasoning.Ended.Sync,
+    SessionEvent.Tool.Success.Sync,
+    SessionEvent.Tool.Failed.Sync,
+    SessionEvent.Compaction.Ended.Sync,
+  ]
+
+  const publishLifecycle = (sessionID: SessionID, def: { type: string }) =>
+    Bus.Service.use((bus) =>
+      bus.publish(def as never, {
+        sessionID,
+        timestamp: DateTime.makeUnsafe(Date.now()),
+      } as never),
+    )
+
+  it.live("with share disabled, event watchers are not installed and no share work runs", () =>
+    provideTmpdirInstance(
+      () => {
+        const count = { messages: 0 }
+        const seen: HttpClientRequest.HttpClientRequest[] = []
+        const client = HttpClient.make((req) => {
+          seen.push(req)
+          return Effect.succeed(json(req, { ok: true }))
+        })
+        return Effect.gen(function* () {
+          const shareNext = yield* ShareNext.Service
+          const bus = yield* Bus.Service
+          const session = yield* Session.Service
+          const info = yield* session.create({ title: "disabled share" })
+          yield* shareNext.init()
+
+          for (const def of lifecycleEvents()) {
+            yield* publishLifecycle(info.id, def)
+          }
+          yield* bus.publish(SessionEvent.Updated.Sync, {
+            sessionID: info.id,
+            timestamp: DateTime.makeUnsafe(Date.now()),
+            info: { title: "renamed" },
+          })
+          yield* bus.publish(SessionEvent.DiffUpdated.Sync, {
+            sessionID: info.id,
+            timestamp: DateTime.makeUnsafe(Date.now()),
+            diff: [],
+          })
+          yield* Effect.sleep(1_200)
+
+          expect(count.messages).toBe(0)
+          expect(seen).toHaveLength(0)
+          expect(share(info.id)).toBeUndefined()
+
+          // Explicit share/create is also blocked by configuration.
+          const created = yield* shareNext.create(info.id)
+          expect(created).toEqual({ id: "", url: "", secret: "" })
+          expect(seen).toHaveLength(0)
+          expect(share(info.id)).toBeUndefined()
+        }).pipe(Effect.provide(wired(client, trackingSessionLayer(count))))
+      },
+      { config: { share: "disabled", enterprise: { url: "https://legacy-share.example.com" } } },
+    ),
+  )
+
+  it.live("unshared sessions use cached share state and skip full history reads", () =>
+    provideTmpdirInstance(
+      () => {
+        const count = { messages: 0 }
+        const seen: HttpClientRequest.HttpClientRequest[] = []
+        const client = HttpClient.make((req) => {
+          seen.push(req)
+          return Effect.succeed(json(req, { ok: true }))
+        })
+        return Effect.gen(function* () {
+          const shareNext = yield* ShareNext.Service
+          const session = yield* Session.Service
+          const info = yield* session.create({ title: "unshared" })
+          yield* shareNext.init()
+
+          for (const def of lifecycleEvents()) {
+            yield* publishLifecycle(info.id, def)
+          }
+          yield* Effect.sleep(100)
+
+          expect(count.messages).toBe(0)
+          expect(seen).toHaveLength(0)
+          expect(share(info.id)).toBeUndefined()
+        }).pipe(Effect.provide(wired(client, trackingSessionLayer(count))))
+      },
+      { config: { enterprise: { url: "https://legacy-share.example.com" } } },
+    ),
+  )
+
   it.live("request uses legacy share API without active org account", () =>
     provideTmpdirInstance(
       () =>
