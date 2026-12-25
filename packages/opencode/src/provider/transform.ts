@@ -1080,8 +1080,23 @@ export function disableReasoningOptions(model: Model): Record<string, any> {
   // effort entirely when the catalog explicitly declares none (variants() is empty).
   if (model.api.npm === "@ai-sdk/openai-compatible") {
     if (model.capabilities.reasoningToggle === true) {
-      if (model.providerID === "alibaba" || model.providerID === "alibaba-cn") {
+      // Verified native toggle-off payloads by provider family.
+      const enableThinkingOff = new Set([
+        "alibaba",
+        "alibaba-cn",
+        "alibaba-coding-plan",
+        "alibaba-coding-plan-cn",
+        "alibaba-token-plan",
+        "alibaba-token-plan-cn",
+        "siliconflow",
+        "siliconflow-cn",
+      ])
+      const thinkingDisabled = new Set(["deepseek", "moonshotai", "moonshotai-cn"])
+      if (enableThinkingOff.has(model.providerID)) {
         return { enable_thinking: false, reasoningEffort: undefined }
+      }
+      if (thinkingDisabled.has(model.providerID)) {
+        return { thinking: { type: "disabled" }, reasoningEffort: undefined }
       }
       if (model.providerID.includes("zai") || model.providerID.includes("zhipuai")) {
         return { thinking: { type: "disabled", clear_thinking: undefined }, reasoningEffort: undefined }
