@@ -1097,7 +1097,9 @@ export function disableReasoningOptions(model: Model): Record<string, any> {
         return { enable_thinking: false, reasoningEffort: undefined }
       }
       if (THINKING_DISABLED.has(model.providerID)) {
-        return { thinking: { type: "disabled" }, reasoningEffort: undefined }
+        // `keep` is a moonshotai option (e.g. `thinking: { type: "enabled", keep: "all" }`);
+        // clear it on merge so a configured value cannot survive the disabled payload.
+        return { thinking: { type: "disabled", keep: undefined }, reasoningEffort: undefined }
       }
       if (model.providerID.includes("zai") || model.providerID.includes("zhipuai")) {
         return { thinking: { type: "disabled", clear_thinking: undefined }, reasoningEffort: undefined }
