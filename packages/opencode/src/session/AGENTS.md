@@ -154,7 +154,7 @@ always sent (e.g. `"low"` for `gpt-6.3-astra`, `"medium"` for `gpt-5.4-pro`). An
 JSON serialization) so the last `mergeDeep` cannot leak a configured effort back in; the
 verified `reasoningToggle` providers (`alibaba`/`alibaba-cn`/`alibaba-coding-plan(-cn)`/
 `alibaba-token-plan(-cn)`, `siliconflow(-cn)` → `enable_thinking: false`;
-`deepseek`, `moonshotai(-cn)` → `thinking: {type: "disabled"}`;
+`deepseek`, `moonshotai(-cn)` → `thinking: {type: "disabled", keep: undefined}`;
 `zai`/`zhipuai`, `baseten`) get their native off payload plus the same clearing;
 unverified providers remain on the catalog-effort fallback. Variants catalog efforts apply to 7 providers
 in `ProviderTransform.variants`' switch (the original 6 plus `@ai-sdk/azure`).
