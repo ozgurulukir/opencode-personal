@@ -179,7 +179,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
   // `flat()` here before its declaration would throw a TDZ ReferenceError.
   const currentKey = createMemo<string | undefined | typeof NO_MATCH>(() => {
     const current = props.current
-    if (current === undefined) return undefined
+    if (current === undefined) return NO_MATCH
     const match = flat().find((option) => isDeepEqual(option.value, current))
     return match ? optionKey(match) : NO_MATCH
   })
@@ -188,7 +188,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     on(
       () => props.current,
       (current) => {
-        if (current) {
+        if (current !== undefined) {
           const currentIndex = indexByKey().get(currentKey())
           if (currentIndex !== undefined) {
             setStore("selected", currentIndex)
@@ -217,7 +217,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       setTimeout(() => {
         if (filter.length > 0) {
           moveTo(0, true)
-        } else if (current) {
+        } else if (current !== undefined) {
           const currentIndex = indexByKey().get(currentKey())
           if (currentIndex !== undefined) {
             moveTo(currentIndex, true)
