@@ -5,6 +5,19 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # Eval-time inputs only: flake.nix/flake.lock, nix/** (node_modules.nix
+    # reads nix/hashes.json + packages/opencode/package.json and filesets
+    # bun.lock, package.json, patches/). Push to main stays unfiltered, so
+    # a missed path is caught right after merge.
+    paths:
+      - "bun.lock"
+      - "package.json"
+      - "packages/*/package.json"
+      - "flake.lock"
+      - "flake.nix"
+      - "nix/**"
+      - "patches/**"
+      - ".github/workflows/nix-eval.yml"
   workflow_dispatch:
 
 concurrency:
@@ -22,8 +35,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # Pin nix_version to match nix-hashes.yml (2.35.6 is the newest
-      # v36-supported version with all four platform archives).
+      # Pin nix_version (2.35.6 is the newest v36-supported version with
+      # all four platform archives).
       - name: Setup Nix
         uses: nixbuild/nix-quick-install-action@e0ea8f6061c766e5c1d927cea8be769a1c5108a9 # v36
         with:

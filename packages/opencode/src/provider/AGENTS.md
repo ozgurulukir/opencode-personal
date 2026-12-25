@@ -15,7 +15,7 @@ off where supported, otherwise selects the lowest supported effort tier from the
 and inheriting a provider default like `high`. For verified `reasoningToggle` providers it
 sends the native off payload instead: `enable_thinking: false` for
 `alibaba`/`alibaba-cn`/`alibaba-coding-plan(-cn)`/`alibaba-token-plan(-cn)` and
-`siliconflow(-cn)`; `thinking: {type: "disabled"}` for `deepseek` and
+`siliconflow(-cn)`; `thinking: {type: "disabled", keep: undefined}` for `deepseek` and
 `moonshotai(-cn)`; `zai`/`zhipuai` `thinking: {type: "disabled", clear_thinking: undefined}`;
 `baseten` `chat_template_args.enable_thinking: false`. Unverified providers fall back to catalog efforts.
 An empty `reasoningEfforts: []` means no effort tiers are exposed: `variants()` returns `{}`
