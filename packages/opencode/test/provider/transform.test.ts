@@ -2504,6 +2504,18 @@ describe("ProviderTransform.disableReasoningOptions - provider-native off", () =
     api: { ...base.api, npm, id: apiId },
   })
 
+  const enableThinkingOff = [
+    "alibaba",
+    "alibaba-cn",
+    "alibaba-coding-plan",
+    "alibaba-coding-plan-cn",
+    "alibaba-token-plan",
+    "alibaba-token-plan-cn",
+    "siliconflow",
+    "siliconflow-cn",
+  ]
+  const thinkingDisabled = ["deepseek", "moonshotai", "moonshotai-cn"]
+
   test("disables Anthropic thinking", () => {
     expect(ProviderTransform.disableReasoningOptions(fixture("@ai-sdk/anthropic", "claude-opus-4-6"))).toEqual({
       thinking: { type: "disabled", budgetTokens: undefined },
@@ -2658,21 +2670,12 @@ describe("ProviderTransform.disableReasoningOptions - provider-native off", () =
       capabilities: { ...base.capabilities, reasoningToggle: toggle, reasoningEfforts: efforts },
     })
 
-    for (const providerID of [
-      "alibaba",
-      "alibaba-cn",
-      "alibaba-coding-plan",
-      "alibaba-coding-plan-cn",
-      "alibaba-token-plan",
-      "alibaba-token-plan-cn",
-      "siliconflow",
-      "siliconflow-cn",
-    ]) {
+    for (const providerID of enableThinkingOff) {
       const actual = ProviderTransform.disableReasoningOptions(compat(providerID, true, ["low", "high"]))
       expect(actual).toEqual({ enable_thinking: false, reasoningEffort: undefined })
       expect("reasoningEffort" in actual).toBe(true)
     }
-    for (const providerID of ["deepseek", "moonshotai", "moonshotai-cn"]) {
+    for (const providerID of thinkingDisabled) {
       const actual = ProviderTransform.disableReasoningOptions(compat(providerID, true, ["low", "high"]))
       expect(actual).toEqual({ thinking: { type: "disabled" }, reasoningEffort: undefined })
       expect("reasoningEffort" in actual).toBe(true)
@@ -2697,15 +2700,7 @@ describe("ProviderTransform.disableReasoningOptions - provider-native off", () =
     })
 
     // reasoningToggle false/undefined falls back to catalog efforts.
-    for (const providerID of [
-      "alibaba",
-      "alibaba-coding-plan",
-      "alibaba-token-plan",
-      "siliconflow",
-      "siliconflow-cn",
-      "deepseek",
-      "moonshotai",
-    ]) {
+    for (const providerID of [...enableThinkingOff, ...thinkingDisabled]) {
       expect(ProviderTransform.disableReasoningOptions(compat(providerID, undefined, ["low", "high"]))).toEqual({
         reasoningEffort: "low",
       })
@@ -2713,6 +2708,7 @@ describe("ProviderTransform.disableReasoningOptions - provider-native off", () =
         reasoningEffort: "low",
       })
     }
+    // No catalog efforts declared: falls back to "low" even for a verified provider.
     expect(ProviderTransform.disableReasoningOptions(compat("alibaba-cn", undefined))).toEqual({
       reasoningEffort: "low",
     })
@@ -2745,17 +2741,6 @@ describe("ProviderTransform.disableReasoningOptions - provider-native off", () =
       providerID: ProviderID.make(providerID),
       capabilities: { ...base.capabilities, reasoningToggle: true, reasoningEfforts: [] },
     })
-    const enableThinkingOff = [
-      "alibaba",
-      "alibaba-cn",
-      "alibaba-coding-plan",
-      "alibaba-coding-plan-cn",
-      "alibaba-token-plan",
-      "alibaba-token-plan-cn",
-      "siliconflow",
-      "siliconflow-cn",
-    ]
-    const thinkingDisabled = ["deepseek", "moonshotai", "moonshotai-cn"]
     const models = [
       emptyEfforts("@ai-sdk/openai", "gpt-5.4"),
       emptyEfforts("ai-gateway-provider", "openai/gpt-5.4"),
