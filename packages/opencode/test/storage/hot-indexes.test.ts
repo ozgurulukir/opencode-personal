@@ -12,6 +12,7 @@ import { WorkspaceTable } from "../../src/control-plane/workspace.sql"
 const migrationDir = path.join(import.meta.dirname, "../../migration")
 const target = "20261224140206_add_hot_query_indexes"
 const listByProjectTarget = "20261225090916_add_session_project_time_updated_idx"
+const dropRedundantIndexTarget = "20261225184000_drop_session_project_idx"
 
 const expectedIndexes = [
   { name: "event_aggregate_seq_idx", table: "event", columns: ["aggregate_id", "seq"] },
@@ -57,6 +58,13 @@ function explain(sqlite: Database, sql: string, ...params: (string | number)[]) 
     .join(" | ")
 }
 
+function indexNames(sqlite: Database) {
+  return sqlite
+    .query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'index'")
+    .all()
+    .map((row) => row.name)
+}
+
 function schemaIndexColumns(table: SQLiteTable, name: string) {
   return getTableConfig(table)
     .indexes.find((index) => index.config.name === name)
@@ -83,6 +91,27 @@ describe("hot query indexes", () => {
         new RegExp(`CREATE INDEX \`${name}\` ON \`${table}\` \\(${columns.map((c) => `\`${c}\``).join(",")}\\)`),
       )
     }
+  })
+
+  test("migration drops the redundant single-column session_project_idx", () => {
+    const entries = migrations()
+    const split = entries.findIndex((entry) => entry.name === dropRedundantIndexTarget)
+    expect(split).toBeGreaterThan(0)
+    expect(entries[split].sql).toContain("DROP INDEX `session_project_idx`;")
+    expect(entries.slice(0, split).map((entry) => entry.sql).join("\n")).toContain(
+      "CREATE INDEX `session_project_idx` ON `session` (`project_id`)",
+    )
+
+    const before = new Database(":memory:")
+    migrate(drizzle({ client: before }), entries.slice(0, split))
+    expect(indexNames(before)).toContain("session_project_idx")
+    before.close()
+
+    const after = new Database(":memory:")
+    migrate(drizzle({ client: after }), entries)
+    expect(indexNames(after)).not.toContain("session_project_idx")
+    expect(indexNames(after)).toContain("session_project_time_updated_idx")
+    after.close()
   })
 
   test("Drizzle schema declares the same indexes", () => {
@@ -155,6 +184,18 @@ describe("hot query indexes", () => {
     const afterPlan = explain(after, sql, "proj_1", 0)
     expect(afterPlan).toContain("USING INDEX session_project_time_updated_idx (project_id=? AND time_updated>?)")
     expect(afterPlan).not.toContain("USE TEMP B-TREE FOR ORDER BY")
+    after.close()
+  })
+
+  test("EXPLAIN QUERY PLAN uses the composite index for plain project_id lookups after drop", () => {
+    // Mirrors SyncHttpApi.history subquery: plain project_id lookup, no time_updated term.
+    const sql = "SELECT id FROM session WHERE project_id = ?"
+    const entries = migrations()
+
+    const after = new Database(":memory:")
+    migrate(drizzle({ client: after }), entries)
+    const afterPlan = explain(after, sql)
+    expect(afterPlan).toContain("USING INDEX session_project_time_updated_idx")
     after.close()
   })
 })
