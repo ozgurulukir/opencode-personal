@@ -1027,6 +1027,18 @@ export function smallOptions(model: Model) {
   return {}
 }
 
+const ENABLE_THINKING_OFF = new Set([
+  "alibaba",
+  "alibaba-cn",
+  "alibaba-coding-plan",
+  "alibaba-coding-plan-cn",
+  "alibaba-token-plan",
+  "alibaba-token-plan-cn",
+  "siliconflow",
+  "siliconflow-cn",
+])
+const THINKING_DISABLED = new Set(["deepseek", "moonshotai", "moonshotai-cn"])
+
 // Provider-native options that turn reasoning/thinking off for side-channel
 // calls (compaction with `compaction.reasoning: false`). Uses the lowest tier
 // the model actually exposes — "none" where supported, otherwise "minimal" /
@@ -1080,8 +1092,12 @@ export function disableReasoningOptions(model: Model): Record<string, any> {
   // effort entirely when the catalog explicitly declares none (variants() is empty).
   if (model.api.npm === "@ai-sdk/openai-compatible") {
     if (model.capabilities.reasoningToggle === true) {
-      if (model.providerID === "alibaba" || model.providerID === "alibaba-cn") {
+      // Verified native toggle-off payloads by provider family.
+      if (ENABLE_THINKING_OFF.has(model.providerID)) {
         return { enable_thinking: false, reasoningEffort: undefined }
+      }
+      if (THINKING_DISABLED.has(model.providerID)) {
+        return { thinking: { type: "disabled" }, reasoningEffort: undefined }
       }
       if (model.providerID.includes("zai") || model.providerID.includes("zhipuai")) {
         return { thinking: { type: "disabled", clear_thinking: undefined }, reasoningEffort: undefined }

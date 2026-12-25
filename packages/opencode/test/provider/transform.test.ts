@@ -2504,6 +2504,18 @@ describe("ProviderTransform.disableReasoningOptions - provider-native off", () =
     api: { ...base.api, npm, id: apiId },
   })
 
+  const enableThinkingOff = [
+    "alibaba",
+    "alibaba-cn",
+    "alibaba-coding-plan",
+    "alibaba-coding-plan-cn",
+    "alibaba-token-plan",
+    "alibaba-token-plan-cn",
+    "siliconflow",
+    "siliconflow-cn",
+  ]
+  const thinkingDisabled = ["deepseek", "moonshotai", "moonshotai-cn"]
+
   test("disables Anthropic thinking", () => {
     expect(ProviderTransform.disableReasoningOptions(fixture("@ai-sdk/anthropic", "claude-opus-4-6"))).toEqual({
       thinking: { type: "disabled", budgetTokens: undefined },
@@ -2658,14 +2670,16 @@ describe("ProviderTransform.disableReasoningOptions - provider-native off", () =
       capabilities: { ...base.capabilities, reasoningToggle: toggle, reasoningEfforts: efforts },
     })
 
-    expect(ProviderTransform.disableReasoningOptions(compat("alibaba", true, []))).toEqual({
-      enable_thinking: false,
-      reasoningEffort: undefined,
-    })
-    expect(ProviderTransform.disableReasoningOptions(compat("alibaba-cn", true, ["low", "high"]))).toEqual({
-      enable_thinking: false,
-      reasoningEffort: undefined,
-    })
+    for (const providerID of enableThinkingOff) {
+      const actual = ProviderTransform.disableReasoningOptions(compat(providerID, true, ["low", "high"]))
+      expect(actual).toEqual({ enable_thinking: false, reasoningEffort: undefined })
+      expect("reasoningEffort" in actual).toBe(true)
+    }
+    for (const providerID of thinkingDisabled) {
+      const actual = ProviderTransform.disableReasoningOptions(compat(providerID, true, ["low", "high"]))
+      expect(actual).toEqual({ thinking: { type: "disabled" }, reasoningEffort: undefined })
+      expect("reasoningEffort" in actual).toBe(true)
+    }
     expect(ProviderTransform.disableReasoningOptions(compat("zai", true, []))).toEqual({
       thinking: { type: "disabled", clear_thinking: undefined },
       reasoningEffort: undefined,
@@ -2685,6 +2699,16 @@ describe("ProviderTransform.disableReasoningOptions - provider-native off", () =
       reasoningEffort: "low",
     })
 
+    // reasoningToggle false/undefined falls back to catalog efforts.
+    for (const providerID of [...enableThinkingOff, ...thinkingDisabled]) {
+      expect(ProviderTransform.disableReasoningOptions(compat(providerID, undefined, ["low", "high"]))).toEqual({
+        reasoningEffort: "low",
+      })
+      expect(ProviderTransform.disableReasoningOptions(compat(providerID, false, ["low", "high"]))).toEqual({
+        reasoningEffort: "low",
+      })
+    }
+    // No catalog efforts declared: falls back to "low" even for a verified provider.
     expect(ProviderTransform.disableReasoningOptions(compat("alibaba-cn", undefined))).toEqual({
       reasoningEffort: "low",
     })
@@ -2721,8 +2745,10 @@ describe("ProviderTransform.disableReasoningOptions - provider-native off", () =
       emptyEfforts("@ai-sdk/openai", "gpt-5.4"),
       emptyEfforts("ai-gateway-provider", "openai/gpt-5.4"),
       emptyEfforts("@ai-sdk/azure", "gpt-5.4"),
-      toggle("alibaba"),
+      ...enableThinkingOff.map(toggle),
+      ...thinkingDisabled.map(toggle),
       toggle("zai"),
+      toggle("zhipuai-coding-plan"),
       toggle("baseten"),
       // OpenAI-compatible fallthrough with an explicit empty catalog list.
       emptyEfforts("@ai-sdk/openai-compatible", "some-reasoning-model"),
@@ -2735,8 +2761,14 @@ describe("ProviderTransform.disableReasoningOptions - provider-native off", () =
       expect(JSON.stringify(merged)).not.toContain("high")
     }
     // Native toggle payloads survive the merge alongside the cleared effort.
-    const alibaba = mergeOptions({ ...configured }, ProviderTransform.disableReasoningOptions(toggle("alibaba")))
-    expect(alibaba.enable_thinking).toBe(false)
+    for (const providerID of enableThinkingOff) {
+      const merged = mergeOptions({ ...configured }, ProviderTransform.disableReasoningOptions(toggle(providerID)))
+      expect(merged.enable_thinking).toBe(false)
+    }
+    for (const providerID of thinkingDisabled) {
+      const merged = mergeOptions({ ...configured }, ProviderTransform.disableReasoningOptions(toggle(providerID)))
+      expect(merged.thinking).toEqual({ type: "disabled" })
+    }
     const zai = mergeOptions({ ...configured }, ProviderTransform.disableReasoningOptions(toggle("zai")))
     expect(zai.thinking).toEqual({ type: "disabled", clear_thinking: undefined })
   })
