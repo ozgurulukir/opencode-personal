@@ -2,13 +2,20 @@ import { expect } from "bun:test"
 import { Cause, Effect, Exit, Fiber, Layer } from "effect"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import * as Log from "@opencode-ai/core/util/log"
+import { Config } from "@/config/config"
+import { ProviderID, ModelID } from "../../src/provider/schema"
 import { Bus } from "../../src/bus"
 import { Permission } from "../../src/permission"
 import { PermissionID } from "../../src/permission/schema"
 import { Question } from "../../src/question"
+import { MessageID, PartID } from "../../src/session/schema"
 import { Session } from "../../src/session/session"
 import { SessionPrompt } from "../../src/session/prompt"
-import { provideTmpdirInstance } from "../fixture/fixture"
+import { SessionStatus } from "../../src/session/status"
+import { LLM } from "../../src/session/llm"
+import { appLayer } from "../lib/app-layer"
+import { provideTmpdirInstance, provideTmpdirServer } from "../fixture/fixture"
+import { TestLLMServer } from "../lib/llm-server"
 import { testEffect } from "../lib/effect"
 
 void Log.init({ print: false })
@@ -26,6 +33,8 @@ const it = testEffect(
     SessionPrompt.defaultLayer,
   ),
 )
+
+
 
 it.live("SessionPrompt.cancel rejects pending permission and question asks via defaultLayer", () =>
   provideTmpdirInstance(
@@ -124,4 +133,124 @@ it.live("SessionPrompt.cancel rejects pending permission and question asks via d
       }),
     { git: true },
   ),
+)
+
+// Engine-level predict abort tests: the predict call hangs on TestLLMServer and
+// must be aborted by cancel / busy status instead of continuing in the worker.
+const predictIt = testEffect(appLayer({ llm: LLM.defaultLayer, extra: [TestLLMServer.layer] }))
+const ref = { providerID: ProviderID.make("test"), modelID: ModelID.make("test-model") }
+
+const predictCfg = (url: string) =>
+  ({
+    provider: {
+      test: {
+        name: "Test",
+        id: "test",
+        env: [],
+        npm: "@ai-sdk/openai-compatible",
+        options: { apiKey: "test-key", baseURL: url },
+        models: {
+          "test-model": {
+            id: "test-model",
+            name: "Test Model",
+            attachment: false,
+            reasoning: false,
+            temperature: false,
+            tool_call: false,
+            release_date: "2025-01-01",
+            limit: { context: 100000, output: 10000 },
+            cost: { input: 0, output: 0 },
+            options: {},
+          },
+        },
+      },
+    },
+  }) as any
+
+const seedPredictHistory = Effect.fn("test.seedPredictHistory")(function* (
+  sessions: Session.Interface,
+  sessionID: string,
+) {
+  const id = sessionID as any
+  const msg = yield* sessions.updateMessage({
+    id: MessageID.ascending(),
+    role: "user",
+    sessionID: id,
+    agent: "build",
+    model: ref,
+    time: { created: Date.now() },
+  })
+  yield* sessions.updatePart({
+    id: PartID.ascending(),
+    messageID: msg.id,
+    sessionID: id,
+    type: "text",
+    text: "hello",
+  })
+  yield* sessions.updateMessage({
+    id: MessageID.ascending(),
+    role: "assistant",
+    parentID: msg.id,
+    sessionID: id,
+    mode: "build",
+    agent: "build",
+    cost: 0,
+    path: { cwd: "/tmp", root: "/tmp" },
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    modelID: ref.modelID,
+    providerID: ref.providerID,
+    time: { created: Date.now(), completed: Date.now() },
+  })
+})
+
+predictIt.live("SessionPrompt.cancel aborts an in-flight predict", () =>
+  provideTmpdirServer(
+    () =>
+      Effect.gen(function* () {
+        const llm = yield* TestLLMServer
+        const prompt = yield* SessionPrompt.Service
+        const sessions = yield* Session.Service
+        const config = yield* Config.Service
+        yield* config.get()
+
+        yield* llm.hang
+        const chat = yield* sessions.create({ title: "Predict cancel target" })
+        yield* seedPredictHistory(sessions, chat.id)
+
+        const prediction = yield* prompt.predict({ sessionID: chat.id }).pipe(Effect.forkChild)
+        yield* llm.wait(1)
+
+        yield* prompt.cancel(chat.id)
+        expect(yield* Fiber.join(prediction)).toBe("")
+      }),
+    { git: true, config: predictCfg },
+  ),
+  10_000,
+)
+
+predictIt.live("busy session status aborts an in-flight predict", () =>
+  provideTmpdirServer(
+    () =>
+      Effect.gen(function* () {
+        const llm = yield* TestLLMServer
+        const prompt = yield* SessionPrompt.Service
+        const sessions = yield* Session.Service
+        const status = yield* SessionStatus.Service
+        const config = yield* Config.Service
+        yield* config.get()
+
+        yield* llm.hang
+        const chat = yield* sessions.create({ title: "Predict busy target" })
+        yield* seedPredictHistory(sessions, chat.id)
+
+        const prediction = yield* prompt.predict({ sessionID: chat.id }).pipe(Effect.forkChild)
+        yield* llm.wait(1)
+
+        yield* status.set(chat.id, { type: "busy" })
+        expect((yield* status.get(chat.id)).type).toBe("busy")
+        expect(yield* Fiber.join(prediction)).toBe("")
+      }),
+    { git: true, config: predictCfg },
+  ),
+  10_000,
 )
