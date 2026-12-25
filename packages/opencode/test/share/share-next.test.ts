@@ -65,9 +65,14 @@ function wired(client: HttpClient.HttpClient, sessionLayer: Layer.Layer<Session.
   ).pipe(
     Layer.provide(Bus.layer),
     Layer.provide(Account.layer.pipe(Layer.provide(AccountRepo.layer), Layer.provide(http))),
-    Layer.provide(Config.defaultLayer),
+    // provideMerge so the test body shares ShareNext's Config instance and can
+    // toggle `share` at runtime via cfg.update().
+    Layer.provideMerge(Config.defaultLayer),
     Layer.provide(http),
     Layer.provide(Provider.defaultLayer),
+    // Feed the (possibly tracking) session layer to ShareNext itself; the
+    // mergeAll membership above only exposes it to the test body.
+    Layer.provide(sessionLayer),
   )
 }
 
@@ -158,7 +163,7 @@ describe("ShareNext", () => {
       } as never),
     )
 
-  it.live("with share disabled, event watchers are not installed and no share work runs", () =>
+  it.live("with share disabled, no share work runs for lifecycle, update, or diff events", () =>
     provideTmpdirInstance(
       () => {
         const count = { messages: 0 }
@@ -173,6 +178,9 @@ describe("ShareNext", () => {
           const session = yield* Session.Service
           const info = yield* session.create({ title: "disabled share" })
           yield* shareNext.init()
+          // Let watcher subscriptions establish before publishing, otherwise
+          // events are dropped before handlers ever see them.
+          yield* Effect.sleep(300)
 
           for (const def of lifecycleEvents()) {
             yield* publishLifecycle(info.id, def)
@@ -218,11 +226,14 @@ describe("ShareNext", () => {
           const session = yield* Session.Service
           const info = yield* session.create({ title: "unshared" })
           yield* shareNext.init()
+          // Let watcher subscriptions establish before publishing, otherwise
+          // events are dropped before handlers ever see them.
+          yield* Effect.sleep(300)
 
           for (const def of lifecycleEvents()) {
             yield* publishLifecycle(info.id, def)
           }
-          yield* Effect.sleep(100)
+          yield* Effect.sleep(300)
 
           expect(count.messages).toBe(0)
           expect(seen).toHaveLength(0)
@@ -591,6 +602,116 @@ describe("ShareNext", () => {
           .run(),
       ),
     )
+
+  it.live("shared sessions read history and sync on lifecycle and diff events", () =>
+    provideTmpdirInstance(
+      () => {
+        const count = { messages: 0 }
+        const seen: HttpClientRequest.HttpClientRequest[] = []
+        const client = HttpClient.make((req) => {
+          seen.push(req)
+          return Effect.succeed(json(req, { ok: true }))
+        })
+        return Effect.gen(function* () {
+          const shareNext = yield* ShareNext.Service
+          const bus = yield* Bus.Service
+          const session = yield* Session.Service
+          const info = yield* session.create({ title: "shared" })
+          yield* seedShare(info.id, "shr_live")
+          yield* shareNext.init()
+          yield* Effect.sleep(100)
+
+          // Watcher subscriptions are established asynchronously, so republish
+          // until the flush lands instead of relying on a fixed sleep.
+          for (let i = 0; i < 30 && seen.length === 0; i++) {
+            yield* bus.publish(SessionEvent.DiffUpdated.Sync, {
+              sessionID: info.id,
+              timestamp: DateTime.makeUnsafe(Date.now()),
+              diff: [],
+            })
+            yield* Effect.sleep(100)
+          }
+          for (let i = 0; i < 30 && count.messages === 0; i++) {
+            yield* publishLifecycle(info.id, SessionEvent.Prompted.Sync)
+            yield* Effect.sleep(100)
+          }
+
+          expect(count.messages).toBeGreaterThan(0)
+          expect(seen.map((req) => [req.method, req.url])).toContainEqual([
+            "POST",
+            "https://legacy-share.example.com/api/share/shr_live/sync",
+          ])
+        }).pipe(Effect.provide(wired(client, trackingSessionLayer(count))))
+      },
+      { config: { enterprise: { url: "https://legacy-share.example.com" } } },
+    ),
+    15_000,
+  )
+
+  it.live("remove while disabled does not stall sync after sharing is re-enabled", () =>
+    provideTmpdirInstance(
+      () => {
+        const count = { messages: 0 }
+        const seen: HttpClientRequest.HttpClientRequest[] = []
+        const client = HttpClient.make((req) => {
+          seen.push(req)
+          if (req.method === "POST" && req.url.endsWith("/api/share")) {
+            return Effect.succeed(
+              json(req, {
+                id: "shr_toggle",
+                url: "https://legacy-share.example.com/share/toggle",
+                secret: "sec_shr_toggle",
+              }),
+            )
+          }
+          return Effect.succeed(json(req, { ok: true }))
+        })
+        return Effect.gen(function* () {
+          const shareNext = yield* ShareNext.Service
+          const bus = yield* Bus.Service
+          const session = yield* Session.Service
+          const cfg = yield* Config.Service
+          const info = yield* session.create({ title: "toggle" })
+          yield* seedShare(info.id, "shr_toggle")
+          yield* shareNext.init()
+
+          // Unshare while disabled: deletes the local row without any HTTP
+          // call. This must not leave watcher-less state behind.
+          yield* shareNext.remove(info.id)
+          expect(seen).toHaveLength(0)
+          expect(share(info.id)).toBeUndefined()
+
+          yield* cfg.update({ share: "manual" })
+          expect((yield* cfg.get()).share).toBe("manual")
+
+          yield* shareNext.create(info.id)
+          yield* Effect.sleep(1_500)
+          const before = seen.length
+
+          for (let i = 0; i < 30 && seen.length === before; i++) {
+            yield* bus.publish(SessionEvent.DiffUpdated.Sync, {
+              sessionID: info.id,
+              timestamp: DateTime.makeUnsafe(Date.now()),
+              diff: [],
+            })
+            yield* Effect.sleep(100)
+          }
+          for (let i = 0; i < 30 && count.messages === 0; i++) {
+            yield* publishLifecycle(info.id, SessionEvent.Prompted.Sync)
+            yield* Effect.sleep(100)
+          }
+
+          expect(count.messages).toBeGreaterThan(0)
+          expect(seen.length).toBeGreaterThan(before)
+          expect(seen.map((req) => req.url)).toContain(
+            "https://legacy-share.example.com/api/share/shr_toggle/sync",
+          )
+        }).pipe(Effect.provide(wired(client, trackingSessionLayer(count))))
+      },
+      { config: { share: "disabled", enterprise: { url: "https://legacy-share.example.com" } } },
+    ),
+    15_000,
+  )
 
   it.live("retries a failed sync flush and delivers retained data on a later flush", () =>
     provideTmpdirInstance(

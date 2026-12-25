@@ -174,8 +174,10 @@ export const layer = Layer.effect(
 
     const syncMessages = Effect.fn("ShareNext.syncMessages")(function* (sessionID: SessionID) {
       // Unshared sessions must not pay for a full hydrated history read on
-      // every lifecycle/stream event. The cached share state is kept up to date
-      // by create() and remove(), and no watcher is installed when disabled.
+      // every lifecycle/stream event. Watchers are always installed (state can
+      // materialize via remove() while disabled) and gate per call instead:
+      // getCached DB-loads the share row on a cache miss, create() refreshes
+      // the cache entry, and remove() deletes it.
       if (yield* isDisabled) return
       const share = yield* getCached(sessionID)
       if (!share) return
@@ -237,8 +239,10 @@ export const layer = Layer.effect(
           ),
         )
 
-        if (yield* isDisabled) return cache
-
+        // Watchers are installed unconditionally: state may first materialize
+        // via remove() while sharing is disabled, and a watcher-less state
+        // would never recover if sharing is later re-enabled. Every handler
+        // gates on isDisabled (and the cached share) before doing any work.
         const watch = <D extends { type: string }>(
           def: D,
           fn: (evt: { properties: any }) => Effect.Effect<void, unknown>,
@@ -260,6 +264,8 @@ export const layer = Layer.effect(
           Effect.gen(function* () {
             const sessionID = evt.properties.sessionID ?? evt.properties.info?.id
             if (!sessionID) return
+            if (yield* isDisabled) return
+            if (!(yield* getCached(sessionID))) return
             const info = yield* session.get(sessionID)
             yield* sync(sessionID, [{ type: "session", data: info }])
           }),
@@ -398,6 +404,7 @@ export const layer = Layer.effect(
     })
 
     const full = Effect.fn("ShareNext.full")(function* (sessionID: SessionID) {
+      if (yield* isDisabled) return
       log.info("full sync", { sessionID })
       const info = yield* session.get(sessionID)
       const diffs = yield* session.diff(sessionID)
@@ -425,7 +432,8 @@ export const layer = Layer.effect(
     })
 
     const init = Effect.fn("ShareNext.init")(function* () {
-      if (yield* isDisabled) return
+      // Materialize state (and its watchers) even while disabled so a later
+      // re-enable takes effect without waiting for create()/remove().
       yield* InstanceState.get(state)
     })
 
