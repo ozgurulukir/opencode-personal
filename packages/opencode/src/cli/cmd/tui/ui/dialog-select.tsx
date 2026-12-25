@@ -9,7 +9,7 @@ import {
 import type { Binding } from "@opentui/keymap"
 import { useTheme, selectedForeground } from "@tui/context/theme"
 import { entries, filter, flatMap, groupBy, pipe } from "remeda"
-import { batch, createEffect, createMemo, For, Show, type JSX, on } from "solid-js"
+import { batch, createEffect, createMemo, For, on, onCleanup, Show, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { useTerminalDimensions } from "@opentui/solid"
 import * as fuzzysort from "fuzzysort"
@@ -214,7 +214,8 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
 
   createEffect(
     on([() => store.filter, () => props.current], ([filter, current]) => {
-      setTimeout(() => {
+      const timer = setTimeout(() => {
+        if (input && input.isDestroyed) return
         if (filter.length > 0) {
           moveTo(0, true)
         } else if (current !== undefined) {
@@ -224,6 +225,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
           }
         }
       }, 0)
+      onCleanup(() => clearTimeout(timer))
     }),
   )
 
@@ -434,11 +436,12 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
               ref={(r) => {
                 input = r
                 input.traits = { status: "FILTER" }
-                setTimeout(() => {
+                const timer = setTimeout(() => {
                   if (!input) return
                   if (input.isDestroyed) return
                   input.focus()
                 }, 1)
+                onCleanup(() => clearTimeout(timer))
               }}
               placeholder={props.placeholder ?? "Search"}
               placeholderColor={theme.textMuted}
