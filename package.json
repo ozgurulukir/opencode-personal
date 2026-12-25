@@ -57,7 +57,7 @@
       "typescript": "5.9.3",
       "@typescript/native-preview": "7.0.0-dev.20260707.2",
       "zod": "4.6.7",
-      "remeda": "2.58.0",
+      "remeda": "2.62.4",
       "shiki": "3.23.0",
       "solid-list": "0.3.0",
       "tailwindcss": "4.1.11",
