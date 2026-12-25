@@ -2767,8 +2767,9 @@ describe("ProviderTransform.disableReasoningOptions - provider-native off", () =
       expect(merged.enable_thinking).toBe(false)
     }
     for (const providerID of thinkingDisabled) {
-      // A user-configured moonshotai `thinking: { type: "enabled", keep: "all" }`
-      // must not leak `keep` into the disabled payload on compaction.
+      // A user-configured `thinking: { type: "enabled", keep: "all" }` (e.g. moonshotai)
+      // must not leak `keep` into the disabled payload on compaction — all
+      // thinkingDisabled providers share this return path.
       const moonshot = { ...configured, thinking: { type: "enabled", keep: "all" } }
       const merged = mergeOptions(moonshot, ProviderTransform.disableReasoningOptions(toggle(providerID)))
       expect(merged.thinking.type).toBe("disabled")
