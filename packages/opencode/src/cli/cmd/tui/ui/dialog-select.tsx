@@ -85,30 +85,6 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     input: "keyboard" as "keyboard" | "mouse",
   })
 
-  // Resolve `current` once against the option list with deep equality, then
-  // compare options by their stable key. Keeps key-order-insensitive object
-  // matching without running isDeepEqual per option on every selection change.
-  const currentKey = createMemo<string | undefined | typeof NO_MATCH>(() => {
-    const current = props.current
-    if (current === undefined) return undefined
-    const match = flat().find((option) => isDeepEqual(option.value, current))
-    return match ? optionKey(match) : NO_MATCH
-  })
-
-  createEffect(
-    on(
-      () => props.current,
-      (current) => {
-        if (current) {
-          const currentIndex = indexByKey().get(currentKey())
-          if (currentIndex !== undefined) {
-            setStore("selected", currentIndex)
-          }
-        }
-      },
-    ),
-  )
-
   let input: InputRenderable
 
   const actions = createMemo(() => props.actions ?? [])
@@ -196,6 +172,32 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     return map
   })
 
+  // Resolve `current` once against the option list with deep equality, then
+  // compare options by their stable key. Keeps key-order-insensitive object
+  // matching without running isDeepEqual per option on every selection change.
+  // Defined after `flat`/`indexByKey`: createMemo evaluates eagerly, so reading
+  // `flat()` here before its declaration would throw a TDZ ReferenceError.
+  const currentKey = createMemo<string | undefined | typeof NO_MATCH>(() => {
+    const current = props.current
+    if (current === undefined) return NO_MATCH
+    const match = flat().find((option) => isDeepEqual(option.value, current))
+    return match ? optionKey(match) : NO_MATCH
+  })
+
+  createEffect(
+    on(
+      () => props.current,
+      (current) => {
+        if (current !== undefined) {
+          const currentIndex = indexByKey().get(currentKey())
+          if (currentIndex !== undefined) {
+            setStore("selected", currentIndex)
+          }
+        }
+      },
+    ),
+  )
+
   const rows = createMemo(() => {
     const headers = grouped().reduce((acc, [category], i) => {
       if (!category) return acc
@@ -215,7 +217,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
       setTimeout(() => {
         if (filter.length > 0) {
           moveTo(0, true)
-        } else if (current) {
+        } else if (current !== undefined) {
           const currentIndex = indexByKey().get(currentKey())
           if (currentIndex !== undefined) {
             moveTo(currentIndex, true)
