@@ -9,30 +9,26 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # Same pattern as test.yml: main pushes get a per-run group so they are
+  # never cancelled; PRs share a group per PR number and cancel stale runs.
+  group: ${{ case(github.ref == 'refs/heads/main', format('{0}-{1}', github.workflow, github.run_id), format('{0}-{1}', github.workflow, github.event.pull_request.number || github.ref)) }}
+  cancel-in-progress: true
+
 jobs:
+  # The diff-wasm tests are folded into this job: it already pays the Rust +
+  # wasm-pack + WASM build setup, so a separate job would repeat that setup
+  # (~1 min) for seconds of tests. The `typecheck` context name is unchanged
+  # (it is the required status check on main).
   typecheck:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - run: bun install
-      - name: Setup Rust (wasm32 target)
-        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          targets: wasm32-unknown-unknown
-      - name: Install wasm-pack
-        uses: ./.github/actions/setup-wasm-pack
-      - name: Build WASM
-        working-directory: packages/diff-wasm
-        run: bun run build:wasm
-      - run: bun typecheck
-
-  diff-wasm:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-      - run: bun install
+      # JS-fallback test must run before the WASM build below: once pkg/
+      # exists, bun test exercises the WASM path instead of the fallback.
       - name: Test JS fallback
         working-directory: packages/diff-wasm
         run: bun test
@@ -51,9 +47,11 @@ jobs:
       - name: Test WASM path
         working-directory: packages/diff-wasm
         run: bun test
+      - run: bun typecheck
 
   app-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -69,6 +67,7 @@ jobs:
     # the fork's installed command name, not a bare `opencode`, and EN/TR docs
     # code blocks must not drift (agents.mdx; see script/check-docs-parity.ts).
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
