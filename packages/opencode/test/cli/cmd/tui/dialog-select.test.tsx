@@ -45,7 +45,11 @@ function titleSpan(setup: TestSetup, title: string) {
   return span
 }
 
-async function mountDialogSelect<T>(options: DialogSelectOption<T>[], current?: T) {
+async function mountDialogSelect<T>(
+  options: DialogSelectOption<T>[],
+  current?: T,
+  onMove?: (option: DialogSelectOption<T>) => void,
+) {
   const previous = Global.Path.state
   const tmp = await tmpdir()
   Global.Path.state = tmp.path
@@ -91,7 +95,7 @@ async function mountDialogSelect<T>(options: DialogSelectOption<T>[], current?: 
                 <TuiConfigProvider config={tuiConfig()}>
                   <ThemeProvider mode="dark">
                     <DialogProvider>
-                      <DialogSelect title="Select model" options={options} current={current} />
+                      <DialogSelect title="Select model" options={options} current={current} onMove={onMove} />
                     </DialogProvider>
                   </ThemeProvider>
                 </TuiConfigProvider>
@@ -186,5 +190,15 @@ describe("dialog-select", () => {
     } finally {
       await mounted.dispose()
     }
+  })
+
+  test("cancels deferred moveTo when disposed before the timer fires", async () => {
+    const moves: string[] = []
+    const mounted = await mountDialogSelect(modelOptions, { providerID: "opencode", modelID: "model-b" }, (option) => {
+      moves.push(option.title)
+    })
+    await mounted.dispose()
+    await Bun.sleep(20)
+    expect(moves).toEqual([])
   })
 })
