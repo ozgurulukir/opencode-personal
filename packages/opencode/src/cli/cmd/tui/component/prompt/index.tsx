@@ -332,27 +332,44 @@ export function Prompt(props: PromptProps) {
   // after a newer request or a context change.
   const [ghost, setGhost] = createSignal("")
   let ghostRequest = 0
+  let ghostTimer: ReturnType<typeof setTimeout> | undefined
+  let predictInFlight = false
+  const GHOST_DEBOUNCE_MS = 400
+  function cancelGhostTimer() {
+    if (ghostTimer !== undefined) {
+      clearTimeout(ghostTimer)
+      ghostTimer = undefined
+    }
+  }
   async function fetchGhost(sessionID: string) {
     if (props.showPlaceholder === false) return
+    if (predictInFlight) return
     const token = ++ghostRequest
     const userMessageID = lastUserMessage()?.id
-    const res = await sdk.client.v2.session.predict({ sessionID }).catch(() => undefined)
-    const text = res?.data?.prediction?.trim()
-    if (!text) return
-    // Drop the result if anything that defined its context changed while the
-    // request was in flight: superseded by a newer fetch, session switched,
-    // a new run started, or the user began typing.
-    if (token !== ghostRequest) return
-    if (props.sessionID !== sessionID) return
-    if (status().type !== "idle") return
-    if (lastUserMessage()?.id !== userMessageID) return
-    if (!input || input.isDestroyed || input.plainText !== "") return
-    setGhost(text)
+    predictInFlight = true
+    try {
+      const res = await sdk.client.v2.session.predict({ sessionID }).catch(() => undefined)
+      const text = res?.data?.prediction?.trim()
+      if (!text) return
+      // Drop the result if anything that defined its context changed while the
+      // request was in flight: superseded by a newer fetch, session switched,
+      // a new run started, or the user began typing.
+      if (token !== ghostRequest) return
+      if (props.sessionID !== sessionID) return
+      if (status().type !== "idle") return
+      if (lastUserMessage()?.id !== userMessageID) return
+      if (!input || input.isDestroyed || input.plainText !== "") return
+      setGhost(text)
+    } finally {
+      predictInFlight = false
+    }
   }
   function dismissGhost() {
+    cancelGhostTimer()
     ghostRequest++
     if (ghost()) setGhost("")
   }
+  onCleanup(cancelGhostTimer)
   function acceptGhost() {
     if (!input || input.isDestroyed) return
     const text = ghost()
@@ -382,7 +399,15 @@ export function Prompt(props: PromptProps) {
         const sessionID = props.sessionID
         if (!sessionID || !input || input.isDestroyed || input.plainText !== "") return
         if (!lastUserMessage()) return
-        void fetchGhost(sessionID)
+        // Debounce so rapid busy -> idle transitions / immediate typing or
+        // submit cancel the prediction before an RPC is even sent.
+        cancelGhostTimer()
+        ghostTimer = setTimeout(() => {
+          ghostTimer = undefined
+          if (status().type !== "idle" || predictInFlight) return
+          if (!input || input.isDestroyed || input.plainText !== "") return
+          void fetchGhost(sessionID)
+        }, GHOST_DEBOUNCE_MS)
       },
     ),
   )
@@ -1092,6 +1117,9 @@ export function Prompt(props: PromptProps) {
     if (submitting) return false
     setWarpNotice(undefined)
     dismissGhost()
+    // No abort RPC here: the server's prompt()/loop() already abort any
+    // in-flight predict, and a fire-and-forget abort sent now could land
+    // after loop() starts and cancel the real prompt instead.
     // IME: double-defer may fire before onContentChange flushes the last
     // composed character (e.g. Korean hangul) to the store, so read
     // plainText directly and sync before any downstream reads.

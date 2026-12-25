@@ -4,8 +4,8 @@
 // bypasses `llm.stream` and the session-coupled plugin hooks — this is a
 // side-channel call that must not appear in the session trajectory, must not
 // publish memory instructions, and must not trigger chat.params/headers/transform.
-// The small ("title") model is preferred; we fall back to the last assistant
-// model and finally to getSmallModel for the last assistant's provider.
+// The small ("title") model is preferred, then getSmallModel for the last
+// assistant's provider, and finally the last assistant's own model.
 // Deps are passed explicitly (deps-object pattern); InstanceState.context
 // resolves from the layer context.
 import { Cause, Effect } from "effect"
@@ -20,14 +20,27 @@ import { cleanPrediction, PREDICT_NUDGE, PREDICT_SYSTEM } from "../prompt/predic
 import { MessageV2 } from "../message-v2"
 import { SessionID } from "../schema"
 import { Session } from "../session"
+import { SessionStatus } from "../status"
 
 const elog = EffectLogger.create({ service: "session.prompt" })
+
+// Ghost prediction is best-effort: bound how much history we decode and how
+// many output tokens a single request can burn, even on long sessions. The
+// history window must reach back past every assistant step of the last turn
+// (one assistant message per step, so a ≥10-step turn pushes the user message
+// out of a 10-message window); 50 covers long multi-step turns while keeping
+// the decode bounded. No real user message within the window means no ghost.
+const PREDICT_HISTORY_LIMIT = 50
+const PREDICT_MAX_OUTPUT_TOKENS = 256
+const PREDICT_TOOL_OUTPUT_MAX_CHARS = 2_000
 
 export interface PredictDeps {
   config: Config.Interface
   sessions: Session.Interface
   agents: Agent.Interface
   provider: Provider.Interface
+  signal?: AbortSignal
+  status?: SessionStatus.Interface
 }
 
 export const predict = Effect.fn("SessionPrompt.predict")(function* (
@@ -36,8 +49,13 @@ export const predict = Effect.fn("SessionPrompt.predict")(function* (
 ) {
   const cfg = yield* deps.config.get()
   if (cfg.experimental?.predict_next_prompt === false) return ""
+  if (deps.signal?.aborted) return ""
+  if (deps.status) {
+    const status = yield* deps.status.get(input.sessionID)
+    if (status.type !== "idle") return ""
+  }
 
-  const history = yield* deps.sessions.messages({ sessionID: input.sessionID })
+  const history = yield* deps.sessions.messages({ sessionID: input.sessionID, limit: PREDICT_HISTORY_LIMIT })
   const real = (m: MessageV2.WithParts) =>
     m.info.role === "user" && !m.parts.every((p) => "synthetic" in p && p.synthetic)
   let userIdx = -1
@@ -69,12 +87,13 @@ export const predict = Effect.fn("SessionPrompt.predict")(function* (
   const recentUsers = history.filter(real).slice(-3)
   const contextMsgs = [...recentUsers, lastAssistant]
 
-  // Prefer the small ("title") model for cost; fall back to the assistant's
-  // own model, and finally to getSmallModel for the assistant's provider.
-  // Each step is wrapped in catchDefect so a missing provider/model just
-  // leaves us with the next fallback rather than dying the whole prediction
-  // — getModel surfaces the missing-model error as a defect (no E channel),
-  // so Effect.catch would never fire here.
+  // Prefer the small ("title") model for cost, then getSmallModel for the
+  // assistant's provider, and finally the assistant's own model as a last
+  // resort (getSmallModel returns undefined for providers where no fast model
+  // can be resolved, e.g. OpenAI OAuth). Each step is wrapped in catchDefect
+  // so a missing provider/model just leaves us with the next fallback rather
+  // than dying the whole prediction — getModel surfaces the missing-model
+  // error as a defect (no E channel), so Effect.catch would never fire here.
   const titleAg = yield* deps.agents.get("title")
   const mdl = yield* Effect.gen(function* () {
     if (titleAg?.model) {
@@ -84,22 +103,22 @@ export const predict = Effect.fn("SessionPrompt.predict")(function* (
     }
     return undefined
   })
-  const fallback = yield* Effect.gen(function* () {
+  const model = yield* Effect.gen(function* () {
     if (mdl) return mdl
+    const small = yield* deps.provider
+      .getSmallModel(lastAssistant.info.providerID)
+      .pipe(Effect.catchDefect(() => Effect.succeed(undefined)))
+    if (small) return small
     return yield* deps.provider
       .getModel(lastAssistant.info.providerID, lastAssistant.info.modelID)
-      .pipe(
-        Effect.catchDefect(() =>
-          deps.provider
-            .getSmallModel(lastAssistant.info.providerID)
-            .pipe(Effect.catchDefect(() => Effect.succeed(undefined))),
-        ),
-      )
+      .pipe(Effect.catchDefect(() => Effect.succeed(undefined)))
   })
-  if (!fallback) return ""
-  const model = mdl ?? fallback
+  if (!model) return ""
 
-  const msgs = yield* MessageV2.toModelMessagesEffect(contextMsgs, model, { stripMedia: true })
+  const msgs = yield* MessageV2.toModelMessagesEffect(contextMsgs, model, {
+    stripMedia: true,
+    toolOutputMaxChars: PREDICT_TOOL_OUTPUT_MAX_CHARS,
+  })
   const language = yield* deps.provider.getLanguage(model)
 
   // Wrap the language model so we share the prompt-format transform used by
@@ -142,8 +161,9 @@ export const predict = Effect.fn("SessionPrompt.predict")(function* (
           // max_output_tokens to an openai OAuth session fails the request and
           // silently kills the ghost-text suggestion.
           model.providerID !== "openai" && ProviderTransform.supportsMaxOutputTokens(model)
-            ? ProviderTransform.maxOutputTokens(model)
+            ? Math.min(ProviderTransform.maxOutputTokens(model), PREDICT_MAX_OUTPUT_TOKENS)
             : undefined,
+        abortSignal: deps.signal,
         temperature: model.capabilities.temperature ? 0.7 : undefined,
         providerOptions: ProviderTransform.providerOptions(model, ProviderTransform.smallOptions(model)),
         headers: {
@@ -154,7 +174,9 @@ export const predict = Effect.fn("SessionPrompt.predict")(function* (
       }).text,
   ).pipe(
     Effect.catchCause((cause) =>
-      elog.warn("predict failed", { error: Cause.pretty(cause) }).pipe(Effect.as(undefined)),
+      (deps.signal?.aborted ? elog.debug : elog.warn)("predict failed", {
+        error: Cause.pretty(cause),
+      }).pipe(Effect.as(undefined)),
     ),
   )
   if (!text) return ""

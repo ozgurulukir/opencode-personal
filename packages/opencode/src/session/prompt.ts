@@ -121,6 +121,33 @@ export const engineLayer = Layer.effect(
       } satisfies TaskPromptOps
     })
 
+    // Per-session AbortControllers for in-flight ghost predictions. Predict
+    // bypasses llm.stream (and its scope-tied abort), so the engine owns an
+    // explicit registry that any prompt/cancel/busy transition can abort.
+    const predictAborts = new Map<SessionID, AbortController>()
+    const abortPredict = (sessionID: SessionID) => {
+      const controller = predictAborts.get(sessionID)
+      // Delete before aborting to avoid re-entrant cancellation of a newer
+      // controller registered by a racing predict.
+      if (!controller) return
+      predictAborts.delete(sessionID)
+      controller.abort(new DOMException("Predict superseded", "AbortError"))
+    }
+    // Subscribe on the first engine operation (which always runs inside an
+    // instance context) via the injected Bus service, so the subscriber shares
+    // this instance's Bus state and is disposed with the layer scope.
+    let statusUnsub: (() => void) | undefined
+    const ensureStatusSubscription = Effect.gen(function* () {
+      if (statusUnsub) return
+      statusUnsub = yield* Effect.scopedWith((_childScope) =>
+        Scope.provide(scope)(
+          bus.subscribeCallback(SessionStatus.Event.Status, (event) => {
+            if (event.properties.status.type !== "idle") abortPredict(event.properties.sessionID)
+          }),
+        ),
+      )
+    }).pipe(Effect.ignore)
+
     type ToolSchemaCacheEntry = { schema: Record<string, any> }
     const toolSchemaCache = new Map<string, ToolSchemaCacheEntry>()
 
@@ -147,7 +174,11 @@ export const engineLayer = Layer.effect(
     })
 
     const cancel = Effect.fn("SessionPrompt.cancel")(function* (sessionID: SessionID) {
+      yield* ensureStatusSubscription
       yield* elog.info("cancel", { sessionID })
+      // Kill any in-flight ghost prediction first: /session/abort is also the
+      // TUI's only way to stop an orphaned predict RPC without transport cancel.
+      abortPredict(sessionID)
       // Reject pending asks first so detached tool fibers waiting on a
       // permission/question prompt unblock promptly instead of lingering
       // until their safety timeout; state.cancel then stops the owner fiber.
@@ -214,6 +245,10 @@ export const engineLayer = Layer.effect(
 
     const prompt: (input: PromptInput) => Effect.Effect<MessageV2.WithParts> = Effect.fn("SessionPrompt.prompt")(
       function* (input: PromptInput) {
+        yield* ensureStatusSubscription
+        // User submit supersedes any ghost prediction for this session before
+        // the run loop sets status busy.
+        abortPredict(input.sessionID)
         const session = yield* sessions.get(input.sessionID).pipe(Effect.orDie)
         yield* revert.cleanup(session)
         const message = yield* createUserMessage(
@@ -241,6 +276,8 @@ export const engineLayer = Layer.effect(
     const loop: (input: LoopInput) => Effect.Effect<MessageV2.WithParts> = Effect.fn("SessionPrompt.loop")(function* (
       input: LoopInput,
     ) {
+      yield* ensureStatusSubscription
+      abortPredict(input.sessionID)
       return yield* state.ensureRunning(
         input.sessionID,
         lastAssistant({ sessions }, input.sessionID),
@@ -283,7 +320,35 @@ export const engineLayer = Layer.effect(
       command: (input) =>
         command({ commands, bus, agents, config, plugin, sessions, provider, resolvePromptParts, prompt }, input),
       resolvePromptParts,
-      predict: (input) => predict({ config, sessions, agents, provider }, input),
+      predict: (input) =>
+        Effect.gen(function* () {
+          yield* ensureStatusSubscription
+          const current = yield* status.get(input.sessionID)
+          if (current.type !== "idle") return ""
+          const controller = new AbortController()
+          abortPredict(input.sessionID)
+          predictAborts.set(input.sessionID, controller)
+          // Double-check status after registration to avoid a lost busy event
+          // between the initial check and storing the controller.
+          const latest = yield* status.get(input.sessionID)
+          if (latest.type !== "idle") {
+            abortPredict(input.sessionID)
+            return ""
+          }
+          return yield* predict(
+            { config, sessions, agents, provider, signal: controller.signal, status },
+            input,
+          ).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                if (predictAborts.get(input.sessionID) === controller) {
+                  predictAborts.delete(input.sessionID)
+                  controller.abort()
+                }
+              }),
+            ),
+          )
+        }),
     })
   }),
 )
