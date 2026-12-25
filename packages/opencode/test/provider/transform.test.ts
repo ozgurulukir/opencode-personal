@@ -2677,7 +2677,8 @@ describe("ProviderTransform.disableReasoningOptions - provider-native off", () =
     }
     for (const providerID of thinkingDisabled) {
       const actual = ProviderTransform.disableReasoningOptions(compat(providerID, true, ["low", "high"]))
-      expect(actual).toEqual({ thinking: { type: "disabled" }, reasoningEffort: undefined })
+      expect(actual).toEqual({ thinking: { type: "disabled", keep: undefined }, reasoningEffort: undefined })
+      expect("keep" in actual.thinking).toBe(true)
       expect("reasoningEffort" in actual).toBe(true)
     }
     expect(ProviderTransform.disableReasoningOptions(compat("zai", true, []))).toEqual({
@@ -2766,8 +2767,14 @@ describe("ProviderTransform.disableReasoningOptions - provider-native off", () =
       expect(merged.enable_thinking).toBe(false)
     }
     for (const providerID of thinkingDisabled) {
-      const merged = mergeOptions({ ...configured }, ProviderTransform.disableReasoningOptions(toggle(providerID)))
-      expect(merged.thinking).toEqual({ type: "disabled" })
+      // A user-configured moonshotai `thinking: { type: "enabled", keep: "all" }`
+      // must not leak `keep` into the disabled payload on compaction.
+      const moonshot = { ...configured, thinking: { type: "enabled", keep: "all" } }
+      const merged = mergeOptions(moonshot, ProviderTransform.disableReasoningOptions(toggle(providerID)))
+      expect(merged.thinking.type).toBe("disabled")
+      expect(merged.thinking.keep).toBeUndefined()
+      expect("keep" in merged.thinking).toBe(true)
+      expect(JSON.stringify(merged)).not.toContain("keep")
     }
     const zai = mergeOptions({ ...configured }, ProviderTransform.disableReasoningOptions(toggle("zai")))
     expect(zai.thinking).toEqual({ type: "disabled", clear_thinking: undefined })
