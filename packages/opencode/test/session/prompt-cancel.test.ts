@@ -34,8 +34,6 @@ const it = testEffect(
   ),
 )
 
-
-
 it.live("SessionPrompt.cancel rejects pending permission and question asks via defaultLayer", () =>
   provideTmpdirInstance(
     () =>

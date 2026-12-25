@@ -85,7 +85,9 @@ function setup(opts: Setup = {}) {
     sessions: {
       messages: (input: { sessionID: SessionID; limit?: number }) => {
         calls.messages.push(input)
-        return Effect.succeed(opts.history ?? [])
+        // Mirror Session.messages: a limit returns only the latest N messages.
+        const history = opts.history ?? []
+        return Effect.succeed(input.limit ? history.slice(-input.limit) : history)
       },
     } as unknown as Session.Interface,
     agents: {
@@ -354,7 +356,26 @@ describe("session.loop.predict", () => {
         history: [userMessage([textPart(MessageID.ascending(), "hi")]), assistantMessage()],
       })
       yield* run(deps)
-      expect(calls.messages).toEqual([{ sessionID, limit: 10 }])
+      expect(calls.messages).toEqual([{ sessionID, limit: 50 }])
+    }),
+  )
+
+  it.live("includes the user message when more than ten assistant steps follow it", () =>
+    Effect.gen(function* () {
+      const mock = languageModel(textStream("next step"))
+      const steps = Array.from({ length: 12 }, (_, i) =>
+        assistantMessage({ parts: [textPart(MessageID.ascending(), `step ${i + 1} done`)] }),
+      )
+      const { deps, calls } = setup({
+        history: [userMessage([textPart(MessageID.ascending(), "fix the flaky test")]), ...steps],
+        language: mock,
+      })
+      expect(yield* run(deps)).toBe("next step")
+      expect(calls.messages).toEqual([{ sessionID, limit: 50 }])
+      const prompt = JSON.stringify(mock.doStreamCalls[0].prompt)
+      expect(prompt).toContain("fix the flaky test")
+      expect(prompt).toContain("step 12 done")
+      expect(prompt).not.toContain("step 1 done")
     }),
   )
 
@@ -436,7 +457,7 @@ describe("session.loop.predict", () => {
         language: mock,
       })
       expect(yield* run(deps)).toBe("next step")
-      expect(calls.messages[0].limit).toBe(10)
+      expect(calls.messages[0].limit).toBe(50)
       const prompt = JSON.stringify(mock.doStreamCalls[0].prompt)
       expect(prompt).not.toContain(longOutput)
       expect(prompt).toContain("x".repeat(100))

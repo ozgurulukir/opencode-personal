@@ -25,8 +25,12 @@ import { SessionStatus } from "../status"
 const elog = EffectLogger.create({ service: "session.prompt" })
 
 // Ghost prediction is best-effort: bound how much history we decode and how
-// many output tokens a single request can burn, even on long sessions.
-const PREDICT_HISTORY_LIMIT = 10
+// many output tokens a single request can burn, even on long sessions. The
+// history window must reach back past every assistant step of the last turn
+// (one assistant message per step, so a ≥10-step turn pushes the user message
+// out of a 10-message window); 50 covers long multi-step turns while keeping
+// the decode bounded. No real user message within the window means no ghost.
+const PREDICT_HISTORY_LIMIT = 50
 const PREDICT_MAX_OUTPUT_TOKENS = 256
 const PREDICT_TOOL_OUTPUT_MAX_CHARS = 2_000
 

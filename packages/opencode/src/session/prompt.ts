@@ -343,6 +343,7 @@ export const engineLayer = Layer.effect(
               Effect.sync(() => {
                 if (predictAborts.get(input.sessionID) === controller) {
                   predictAborts.delete(input.sessionID)
+                  controller.abort()
                 }
               }),
             ),

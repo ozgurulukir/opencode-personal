@@ -347,19 +347,22 @@ export function Prompt(props: PromptProps) {
     const token = ++ghostRequest
     const userMessageID = lastUserMessage()?.id
     predictInFlight = true
-    const res = await sdk.client.v2.session.predict({ sessionID }).catch(() => undefined)
-    predictInFlight = false
-    const text = res?.data?.prediction?.trim()
-    if (!text) return
-    // Drop the result if anything that defined its context changed while the
-    // request was in flight: superseded by a newer fetch, session switched,
-    // a new run started, or the user began typing.
-    if (token !== ghostRequest) return
-    if (props.sessionID !== sessionID) return
-    if (status().type !== "idle") return
-    if (lastUserMessage()?.id !== userMessageID) return
-    if (!input || input.isDestroyed || input.plainText !== "") return
-    setGhost(text)
+    try {
+      const res = await sdk.client.v2.session.predict({ sessionID }).catch(() => undefined)
+      const text = res?.data?.prediction?.trim()
+      if (!text) return
+      // Drop the result if anything that defined its context changed while the
+      // request was in flight: superseded by a newer fetch, session switched,
+      // a new run started, or the user began typing.
+      if (token !== ghostRequest) return
+      if (props.sessionID !== sessionID) return
+      if (status().type !== "idle") return
+      if (lastUserMessage()?.id !== userMessageID) return
+      if (!input || input.isDestroyed || input.plainText !== "") return
+      setGhost(text)
+    } finally {
+      predictInFlight = false
+    }
   }
   function dismissGhost() {
     cancelGhostTimer()
@@ -1114,13 +1117,9 @@ export function Prompt(props: PromptProps) {
     if (submitting) return false
     setWarpNotice(undefined)
     dismissGhost()
-    // The RPC transport has no cancel primitive: ask the server to abort an
-    // in-flight predict before the new prompt reaches the worker. Skip when no
-    // predict is running to avoid unrelated cancel side effects.
-    if (predictInFlight && props.sessionID) {
-      const abortSessionID = props.sessionID
-      void sdk.client.v2.session.abort({ sessionID: abortSessionID }).catch(() => undefined)
-    }
+    // No abort RPC here: the server's prompt()/loop() already abort any
+    // in-flight predict, and a fire-and-forget abort sent now could land
+    // after loop() starts and cancel the real prompt instead.
     // IME: double-defer may fire before onContentChange flushes the last
     // composed character (e.g. Korean hangul) to the store, so read
     // plainText directly and sync before any downstream reads.
