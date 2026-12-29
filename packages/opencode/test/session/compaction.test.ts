@@ -87,7 +87,7 @@ function createModel(opts: {
 
 const wide = () => ProviderTest.fake({ model: createModel({ context: 100_000, output: 32_000 }) })
 
-function createUserMessage(sessionID: SessionID, text: string) {
+function createUserMessage(sessionID: SessionID, text: string, modelRef = ref) {
   return Effect.gen(function* () {
     const ssn = yield* SessionNs.Service
     const msg = yield* ssn.updateMessage({
@@ -95,7 +95,7 @@ function createUserMessage(sessionID: SessionID, text: string) {
       role: "user",
       sessionID,
       agent: "build",
-      model: ref,
+      model: modelRef,
       time: { created: Date.now() },
     })
     yield* ssn.updatePart({
@@ -2596,6 +2596,165 @@ describe("session.compaction.process", () => {
                 ...createModel({ context: 32_000, output: 8_000 }),
                 id: ModelID.make("test-small"),
               }),
+          }),
+        }),
+      )
+    },
+    { git: true },
+  )
+
+  itCompaction.instance(
+    "retries once without the native reasoning-off payload on 400",
+    () => {
+      type Call = { small?: boolean; disableReasoning?: boolean; skipNativeReasoningOff?: boolean }
+      const calls: Call[] = []
+      const capture = (input: LLM.StreamInput) =>
+        calls.push({
+          small: input.small,
+          disableReasoning: input.disableReasoning,
+          skipNativeReasoningOff: input.skipNativeReasoningOff,
+        })
+      const ended: Array<Record<string, unknown>> = []
+      const stub = llm()
+      stub.push((input) => {
+        capture(input)
+        return Stream.fail(
+          new APICallError({
+            message: "Unsupported parameter: enable_thinking",
+            url: "https://api.siliconflow.cn/v1/chat/completions",
+            requestBodyValues: {},
+            statusCode: 400,
+            responseBody: '{"error":"Unsupported parameter: enable_thinking"}',
+            isRetryable: false,
+          }),
+        )
+      })
+      stub.push(reply("summary", capture))
+      const siliconflowRef = {
+        providerID: ProviderID.make("siliconflow-cn"),
+        modelID: ModelID.make("test-model"),
+      }
+
+      return Effect.gen(function* () {
+        const ssn = yield* SessionNs.Service
+        const session = yield* ssn.create({})
+        yield* createUserMessage(session.id, "turn 1", siliconflowRef)
+        const parentMsg = yield* ssn.updateMessage({
+          id: MessageID.ascending(),
+          role: "user",
+          model: { ...siliconflowRef, variant: "high" },
+          sessionID: session.id,
+          agent: "build",
+          time: { created: Date.now() },
+        })
+        yield* ssn.updatePart({
+          id: PartID.ascending(),
+          messageID: parentMsg.id,
+          sessionID: session.id,
+          type: "compaction",
+          auto: false,
+        })
+        const msgs = yield* ssn.messages({ sessionID: session.id })
+        const outcome = yield* SessionCompaction.use.process({
+          parentID: parentMsg.id,
+          messages: msgs,
+          sessionID: session.id,
+          auto: false,
+        })
+
+        expect(outcome).toBe("continue")
+        expect(calls).toEqual([
+          { small: true, disableReasoning: true, skipNativeReasoningOff: undefined },
+          { small: true, disableReasoning: true, skipNativeReasoningOff: true },
+        ])
+        expect(ended).toHaveLength(1)
+        expect(ended[0]?.status).toBe("ok")
+        expect(ended[0]?.text).toBe("summary")
+      }).pipe(
+        withCompaction({
+          llm: stub.layer,
+          provider: ProviderTest.fake({
+            model: {
+              ...createModel({ context: 100_000, output: 32_000 }),
+              providerID: siliconflowRef.providerID,
+              api: { id: "test-model", url: "https://api.siliconflow.cn/v1", npm: "@ai-sdk/openai-compatible" },
+              capabilities: {
+                ...createModel({ context: 100_000, output: 32_000 }).capabilities,
+                reasoning: true,
+                reasoningToggle: true,
+                reasoningEfforts: ["low", "medium", "xhigh"],
+              },
+            },
+          }),
+          sync: trackEnded((payload) => {
+            if (payload) ended.push(payload)
+          }),
+        }),
+      )
+    },
+    { git: true },
+  )
+
+  itCompaction.instance(
+    "does not retry 400 for providers without a native reasoning-off payload",
+    () => {
+      let calls = 0
+      const stub = llm()
+      stub.push(
+        Stream.fail(
+          new APICallError({
+            message: "Bad request",
+            url: "https://example.com/v1/chat/completions",
+            requestBodyValues: {},
+            statusCode: 400,
+            responseBody: '{"error":"Bad request"}',
+            isRetryable: false,
+          }),
+        ),
+      )
+      stub.push(reply("should not be called", () => calls++))
+
+      return Effect.gen(function* () {
+        const ssn = yield* SessionNs.Service
+        const session = yield* ssn.create({})
+        yield* createUserMessage(session.id, "turn 1")
+        const parentMsg = yield* ssn.updateMessage({
+          id: MessageID.ascending(),
+          role: "user",
+          model: ref,
+          sessionID: session.id,
+          agent: "build",
+          time: { created: Date.now() },
+        })
+        yield* ssn.updatePart({
+          id: PartID.ascending(),
+          messageID: parentMsg.id,
+          sessionID: session.id,
+          type: "compaction",
+          auto: false,
+        })
+        const msgs = yield* ssn.messages({ sessionID: session.id })
+        const outcome = yield* SessionCompaction.use.process({
+          parentID: parentMsg.id,
+          messages: msgs,
+          sessionID: session.id,
+          auto: false,
+        })
+
+        expect(outcome).toBe("stop")
+        expect(calls).toBe(0)
+      }).pipe(
+        withCompaction({
+          llm: stub.layer,
+          provider: ProviderTest.fake({
+            model: (() => {
+              const base = createModel({ context: 100_000, output: 32_000 })
+              return {
+                ...base,
+                api: { id: "test-model", url: "https://example.com/v1", npm: "@ai-sdk/openai-compatible" },
+                capabilities: { ...base.capabilities, reasoning: true, reasoningToggle: true },
+              }
+            })(),
           }),
         }),
       )

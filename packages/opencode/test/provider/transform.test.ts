@@ -2818,6 +2818,91 @@ describe("ProviderTransform.disableReasoningOptions - provider-native off", () =
     const zai = mergeOptions({ ...configured }, ProviderTransform.disableReasoningOptions(toggle("zai")))
     expect(zai.thinking).toEqual({ type: "disabled", clear_thinking: undefined })
   })
+
+  test("hasNativeReasoningOff matches only verified toggle-off providers", () => {
+    const compat = (providerID: string, toggle: boolean | undefined, npm = "@ai-sdk/openai-compatible") => ({
+      ...fixture(npm, "test-model"),
+      providerID: ProviderID.make(providerID),
+      capabilities: { ...base.capabilities, reasoningToggle: toggle },
+    })
+    for (const providerID of [...enableThinkingOff, ...thinkingDisabled, "zai", "zhipuai-coding-plan", "baseten"]) {
+      expect(ProviderTransform.hasNativeReasoningOff(compat(providerID, true))).toBe(true)
+      expect(ProviderTransform.hasNativeReasoningOff(compat(providerID, false))).toBe(false)
+      expect(ProviderTransform.hasNativeReasoningOff(compat(providerID, undefined))).toBe(false)
+    }
+    expect(ProviderTransform.hasNativeReasoningOff(compat("unverified-host", true))).toBe(false)
+    expect(ProviderTransform.hasNativeReasoningOff(compat("siliconflow-cn", true, "@ai-sdk/openai"))).toBe(false)
+  })
+
+  test("nativeToggle: false omits the native off payload and falls back to catalog efforts", () => {
+    const compat = (providerID: string, efforts?: string[]) => ({
+      ...fixture("@ai-sdk/openai-compatible", "Qwen/Qwen3.8-27B"),
+      providerID: ProviderID.make(providerID),
+      capabilities: { ...base.capabilities, reasoningToggle: true, reasoningEfforts: efforts },
+    })
+    // Newer SiliconFlow catalog toggle models may reject enable_thinking on 400;
+    // the compaction retry falls back to the lowest declared effort tier.
+    const siliconflow = ProviderTransform.disableReasoningOptions(
+      compat("siliconflow-cn", ["low", "medium", "xhigh"]),
+      {
+        nativeToggle: false,
+      },
+    )
+    expect(siliconflow).toEqual({ reasoningEffort: "low" })
+    expect(siliconflow.enable_thinking).toBeUndefined()
+    expect(JSON.stringify(siliconflow)).not.toContain("enable_thinking")
+
+    for (const providerID of [...enableThinkingOff, ...thinkingDisabled, "zai", "baseten"]) {
+      const disabled = ProviderTransform.disableReasoningOptions(compat(providerID), { nativeToggle: false })
+      expect(disabled.enable_thinking).toBeUndefined()
+      expect(disabled.thinking).toBeUndefined()
+      expect(disabled.chat_template_args).toBeUndefined()
+      expect(disabled.reasoningEffort).toBe("low")
+      const merged = mergeOptions({ reasoningEffort: "high" }, disabled)
+      expect(merged.reasoningEffort).toBe("low")
+    }
+  })
+
+  test("nativeToggle: false clears configured native toggle keys through mergeOptions", () => {
+    // llm.ts merges model/agent options before disableReasoningOptions, so a
+    // configured native toggle option would otherwise survive the 400 retry
+    // and reproduce the rejected payload.
+    const compat = (providerID: string) => ({
+      ...fixture("@ai-sdk/openai-compatible", "test-model"),
+      providerID: ProviderID.make(providerID),
+      capabilities: { ...base.capabilities, reasoningToggle: true, reasoningEfforts: ["low", "high"] },
+    })
+    const configured = {
+      enable_thinking: true,
+      thinking: { type: "enabled", keep: "all" },
+      chat_template_args: { enable_thinking: true },
+      reasoningEffort: "high",
+    }
+    for (const providerID of [...enableThinkingOff, ...thinkingDisabled, "zai", "zhipuai-coding-plan", "baseten"]) {
+      const merged = mergeOptions(
+        configured,
+        ProviderTransform.disableReasoningOptions(compat(providerID), { nativeToggle: false }),
+      )
+      expect(merged.reasoningEffort).toBe("low")
+      for (const key of ["enable_thinking", "thinking", "chat_template_args"]) {
+        expect(merged[key]).toBeUndefined()
+        expect(JSON.stringify(merged)).not.toContain(key)
+      }
+    }
+    // Explicit SiliconFlow and moonshotai configurations that trigger the 400.
+    const siliconflow = mergeOptions(
+      { enable_thinking: true, reasoningEffort: "high" },
+      ProviderTransform.disableReasoningOptions(compat("siliconflow-cn"), { nativeToggle: false }),
+    )
+    expect(siliconflow.enable_thinking).toBeUndefined()
+    expect(JSON.stringify(siliconflow)).not.toContain("enable_thinking")
+    const moonshotai = mergeOptions(
+      { thinking: { type: "enabled", keep: "all" }, reasoningEffort: "high" },
+      ProviderTransform.disableReasoningOptions(compat("moonshotai"), { nativeToggle: false }),
+    )
+    expect(moonshotai.thinking).toBeUndefined()
+    expect(JSON.stringify(moonshotai)).not.toContain("thinking")
+  })
 })
 
 describe("ProviderTransform.variants", () => {

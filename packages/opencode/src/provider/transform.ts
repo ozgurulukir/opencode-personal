@@ -1039,12 +1039,29 @@ const ENABLE_THINKING_OFF = new Set([
 ])
 const THINKING_DISABLED = new Set(["deepseek", "moonshotai", "moonshotai-cn"])
 
+// Whether the model's catalog declares a provider-native toggle-off payload
+// emitted by disableReasoningOptions (as opposed to generic catalog efforts).
+export function hasNativeReasoningOff(model: Model): boolean {
+  return (
+    model.capabilities.reasoning &&
+    model.capabilities.reasoningToggle === true &&
+    model.api.npm === "@ai-sdk/openai-compatible" &&
+    (ENABLE_THINKING_OFF.has(model.providerID) ||
+      THINKING_DISABLED.has(model.providerID) ||
+      model.providerID.includes("zai") ||
+      model.providerID.includes("zhipuai") ||
+      model.providerID === "baseten")
+  )
+}
+
 // Provider-native options that turn reasoning/thinking off for side-channel
 // calls (compaction with `compaction.reasoning: false`). Uses the lowest tier
 // the model actually exposes — "none" where supported, otherwise "minimal" /
 // "low" — because older models 400 on unsupported effort tiers. Applied last
 // in llm.ts so a configured high-effort variant cannot re-enable thinking.
-export function disableReasoningOptions(model: Model): Record<string, any> {
+// `nativeToggle: false` skips the native off payload and falls back to catalog
+// efforts (used when a provider rejects the native payload with 400).
+export function disableReasoningOptions(model: Model, opts?: { nativeToggle?: boolean }): Record<string, any> {
   // Clear any configured effort explicitly: llm.ts merges this result last
   // via mergeDeep, so returning {} would leave a configured reasoningEffort
   // in place and re-enable thinking. `undefined` clears the key on merge
@@ -1096,7 +1113,7 @@ export function disableReasoningOptions(model: Model): Record<string, any> {
   // the provider default cannot spend the output budget on thinking. Skip the
   // effort entirely when the catalog explicitly declares none (variants() is empty).
   if (model.api.npm === "@ai-sdk/openai-compatible") {
-    if (model.capabilities.reasoningToggle === true) {
+    if (opts?.nativeToggle !== false && hasNativeReasoningOff(model)) {
       // Verified native toggle-off payloads by provider family.
       if (ENABLE_THINKING_OFF.has(model.providerID)) {
         return { enable_thinking: false, reasoningEffort: undefined }
@@ -1112,6 +1129,16 @@ export function disableReasoningOptions(model: Model): Record<string, any> {
       if (model.providerID === "baseten") {
         return { chat_template_args: { enable_thinking: false }, reasoningEffort: undefined }
       }
+    }
+    // On the 400 retry we skip the native off payload, but configured
+    // model/agent options are still merged underneath disableReasoningOptions.
+    // Clear every key emitted by the native branches above so mergeDeep cannot
+    // reintroduce the rejected payload (e.g. `enable_thinking: true` on
+    // SiliconFlow or `thinking: { type: "enabled", keep: "all" }` on moonshotai).
+    if (opts?.nativeToggle === false && hasNativeReasoningOff(model)) {
+      options.enable_thinking = undefined
+      options.thinking = undefined
+      options.chat_template_args = undefined
     }
     if (model.capabilities.reasoningEfforts?.length) {
       options.reasoningEffort = model.capabilities.reasoningEfforts[0]

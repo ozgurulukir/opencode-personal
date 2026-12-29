@@ -4,6 +4,7 @@ import type { ModelMessage } from "ai"
 import * as Session from "./session"
 import { SessionID, MessageID, PartID } from "./schema"
 import { Provider } from "@/provider/provider"
+import { ProviderTransform } from "@/provider/transform"
 import { MessageV2 } from "./message-v2"
 import { Token } from "@/util/token"
 import * as Log from "@opencode-ai/core/util/log"
@@ -524,6 +525,7 @@ export const layer: Layer.Layer<
         const runSummarizer = Effect.fn("SessionCompaction.runSummarizer")(function* (args: {
           model: Provider.Model
           maxOutputTokens: number
+          skipNativeReasoningOff?: boolean
         }) {
           const ctx = yield* InstanceState.context
           const msg: MessageV2.Assistant = {
@@ -571,6 +573,7 @@ export const layer: Layer.Layer<
             system: { prefix: "", suffix: "" },
             small: !cc.reasoning,
             disableReasoning: !cc.reasoning,
+            skipNativeReasoningOff: args.skipNativeReasoningOff,
             maxOutputTokens: args.maxOutputTokens,
             messages: summarizerMessages,
             model: args.model,
@@ -587,7 +590,30 @@ export const layer: Layer.Layer<
           return { result, summary, processor, msg }
         })
 
+        let skipNativeReasoningOff = false
         let attempt = yield* runSummarizer({ model, maxOutputTokens: summarizerMaxOutputTokens })
+        // Some catalog toggle models reject the provider-native off payload with
+        // 400 (e.g. SiliconFlow models outside the documented enable_thinking
+        // list). Retry once without that payload, falling back to catalog effort
+        // tiers, so the side-channel option does not strand compaction.
+        if (
+          !cc.reasoning &&
+          ProviderTransform.hasNativeReasoningOff(model) &&
+          MessageV2.APIError.isInstance(attempt.processor.message.error) &&
+          attempt.processor.message.error.data.statusCode === 400
+        ) {
+          log.warn("compaction native reasoning-off rejected, retrying without native payload", {
+            providerID: model.providerID,
+            modelID: model.id,
+          })
+          yield* session.removeMessage({ sessionID: input.sessionID, messageID: attempt.msg.id })
+          skipNativeReasoningOff = true
+          attempt = yield* runSummarizer({
+            model,
+            maxOutputTokens: summarizerMaxOutputTokens,
+            skipNativeReasoningOff,
+          })
+        }
         // Even with minimal reasoning, a configured model may force adaptive
         // thinking and exhaust the output cap. Retry once on a small model so a
         // summarizer reasoning overrun does not strand the session.
@@ -610,6 +636,7 @@ export const layer: Layer.Layer<
             attempt = yield* runSummarizer({
               model: fallback,
               maxOutputTokens: fallbackOutputCap,
+              skipNativeReasoningOff,
             })
           }
         }

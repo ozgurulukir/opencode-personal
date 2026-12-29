@@ -74,6 +74,8 @@ export type StreamInput = {
   small?: boolean
   /** Override provider options to disable reasoning/thinking (compaction side-channel). */
   disableReasoning?: boolean
+  /** Retry path when a provider rejects the native toggle-off payload with 400. */
+  skipNativeReasoningOff?: boolean
   tools: Record<string, Tool>
   retries?: number
   toolChoice?: "auto" | "required" | "none"
@@ -182,7 +184,13 @@ const live: Layer.Layer<
         "variant",
       )
       const options = input.disableReasoning
-        ? MergeOptions.mergeOptions(merged, ProviderTransform.disableReasoningOptions(input.model), "disableReasoning")
+        ? MergeOptions.mergeOptions(
+            merged,
+            ProviderTransform.disableReasoningOptions(input.model, {
+              nativeToggle: !input.skipNativeReasoningOff,
+            }),
+            "disableReasoning",
+          )
         : merged
       // Known limitation: for instructions-mode providers the cacheable prefix
       // boundary is lost — prefix and suffix are joined into one string.
