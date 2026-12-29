@@ -72,7 +72,7 @@ const itAutoMatch = testEffect(
 )
 
 describe("session.system", () => {
-  it.effect("skills output is sorted by name and stable across calls", () =>
+  it.instance("skills output is sorted by name and stable across calls", () =>
     Effect.gen(function* () {
       const prompt = yield* SystemPrompt.Service
       const first = yield* prompt.skills(build)
@@ -92,7 +92,7 @@ describe("session.system", () => {
     }),
   )
 
-  itAutoMatch.effect("auto-match preserves relevance order instead of sorting by name", () =>
+  itAutoMatch.instance("auto-match preserves relevance order instead of sorting by name", () =>
     Effect.gen(function* () {
       const prompt = yield* SystemPrompt.Service
       // skills[0] = zeta-skill, skills[1] = alpha-skill: relevance order, not alphabetical.

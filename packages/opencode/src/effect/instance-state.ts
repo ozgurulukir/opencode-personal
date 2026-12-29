@@ -93,4 +93,36 @@ export const invalidate = <A, E, R>(self: InstanceState<A, E, R>) =>
     }
   })
 
+export interface BoundedCache<K, V> {
+  readonly get: (key: K) => V | undefined
+  readonly set: (key: K, value: V) => void
+}
+
+/** LRU cache scoped to the current instance directory; disposed with the instance. */
+export const makeCache = <K, V>(capacity: number) =>
+  make<BoundedCache<K, V>>(() =>
+    Effect.sync(() => {
+      const map = new Map<K, V>()
+      const evict = () => {
+        if (map.size <= capacity) return
+        const oldest = map.keys().next().value
+        if (oldest !== undefined) map.delete(oldest)
+      }
+      return {
+        get: (key) => {
+          if (!map.has(key)) return undefined
+          const value = map.get(key)!
+          map.delete(key)
+          map.set(key, value)
+          return value
+        },
+        set: (key, value) => {
+          map.delete(key)
+          map.set(key, value)
+          evict()
+        },
+      }
+    }),
+  )
+
 export * as InstanceState from "./instance-state"

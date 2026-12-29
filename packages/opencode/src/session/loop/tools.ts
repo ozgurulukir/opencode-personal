@@ -36,14 +36,16 @@ import { SyncEvent } from "@/sync"
 const log = Log.create({ service: "session.prompt" })
 
 /**
- * Cached schema transformation keyed by source/provider/model/tool/schema JSON.
- * Defined in prompt.ts and threaded in so the cache persists across calls
- * within a single service instance.
+ * Model-specific JSON-schema transformation, cached per instance and keyed by
+ * source/provider/model/tool plus the source schema object identity. An
+ * `undefined` identity bypasses the cache. Created via `ToolSchemaCache.make()`
+ * in prompt.ts and threaded in so the cache persists across calls.
  */
 export type CachedToolSchema = (
   source: "registry" | "mcp",
   model: Provider.Model,
   toolID: string,
+  schemaIdentity: object | undefined,
   getSchema: () => Record<string, any>,
 ) => Effect.Effect<Record<string, any>>
 
@@ -73,6 +75,11 @@ export const resolveTools = Effect.fn("SessionPrompt.resolveTools")(function* (
   using _ = log.time("resolveTools")
   const tools: Record<string, AITool> = {}
   if (!input.model.capabilities.toolcall) return tools
+
+  // tool.definition hooks can mutate parameters in place without changing
+  // object identity; skip the schema cache for registry tools when any such
+  // hook is registered so every step sees the hook's current schema.
+  const hasDefinitionHooks = (yield* deps.plugin.list()).some((hooks) => hooks["tool.definition"])
 
   const run = yield* deps.runner()
   const promptOps = yield* deps.ops()
@@ -117,8 +124,12 @@ export const resolveTools = Effect.fn("SessionPrompt.resolveTools")(function* (
     providerID: input.model.providerID,
     agent: input.agent,
   })) {
-    const schema = yield* deps.cachedToolSchema("registry", input.model, item.id, () =>
-      EffectZod.toJsonSchema(item.parameters),
+    const schema = yield* deps.cachedToolSchema(
+      "registry",
+      input.model,
+      item.id,
+      hasDefinitionHooks ? undefined : item.parameters,
+      () => EffectZod.toJsonSchema(item.parameters),
     )
     tools[item.id] = tool({
       description: item.description,
@@ -163,8 +174,13 @@ export const resolveTools = Effect.fn("SessionPrompt.resolveTools")(function* (
     const execute = item.execute
     if (!execute) continue
 
-    const schema = yield* Effect.promise(() => Promise.resolve(asSchema(item.inputSchema).jsonSchema))
-    const transformed = yield* deps.cachedToolSchema("mcp", input.model, key, () => schema)
+    const transformed = yield* deps.cachedToolSchema(
+      "mcp",
+      input.model,
+      key,
+      item.inputSchema,
+      () => asSchema(item.inputSchema).jsonSchema,
+    )
     const inputSchema = jsonSchema(transformed)
 
     tools[key] = tool({

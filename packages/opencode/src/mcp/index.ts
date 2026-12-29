@@ -190,16 +190,25 @@ function listTools(key: string, client: MCPClient, timeout: number) {
   )
 }
 
+// Stable inputSchema wrapper per MCP tool definition so downstream schema
+// caches can key on object identity instead of serializing the whole schema.
+const mcpInputSchemas = new WeakMap<MCPToolDef, ReturnType<typeof jsonSchema>>()
+
 // Convert MCP tool definition to AI SDK Tool type
 function convertMcpTool(mcpTool: MCPToolDef, client: MCPClient, serverKey: string, timeout?: number): Tool {
   const inputSchema = mcpTool.inputSchema
 
-  // Spread first, then override type to ensure it's always "object"
-  const schema: JSONSchema7 = {
-    ...(inputSchema as JSONSchema7),
-    type: "object",
-    properties: (inputSchema.properties ?? {}) as JSONSchema7["properties"],
-    additionalProperties: false,
+  let wrapped = mcpInputSchemas.get(mcpTool)
+  if (!wrapped) {
+    // Spread first, then override type to ensure it's always "object"
+    const schema: JSONSchema7 = {
+      ...(inputSchema as JSONSchema7),
+      type: "object",
+      properties: (inputSchema.properties ?? {}) as JSONSchema7["properties"],
+      additionalProperties: false,
+    }
+    wrapped = jsonSchema(schema)
+    mcpInputSchemas.set(mcpTool, wrapped)
   }
 
   // Include title in description for display purposes if present
@@ -209,7 +218,7 @@ function convertMcpTool(mcpTool: MCPToolDef, client: MCPClient, serverKey: strin
 
   return dynamicTool({
     description,
-    inputSchema: jsonSchema(schema),
+    inputSchema: wrapped,
     execute: async (args: unknown) => {
       try {
         return await client.callTool(

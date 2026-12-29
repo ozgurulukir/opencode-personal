@@ -587,6 +587,48 @@ describe("Instruction.system", () => {
     }),
   )
 
+  it.live("retries a failed remote instruction on the next system() call instead of caching the failure", () =>
+    Effect.gen(function* () {
+      const count = yield* Ref.make(0)
+      const url = "https://example.com/AGENTS.md"
+      const body = "# Recovered Instructions"
+      const config = { instructions: [url] }
+      const layer = Layer.effect(
+        HttpClient.HttpClient,
+        Effect.sync(() =>
+          HttpClient.make((request) =>
+            Effect.gen(function* () {
+              const current = yield* Ref.get(count)
+              yield* Ref.update(count, (n) => n + 1)
+              // 404 is non-transient: fetch() fails once without HTTP retries.
+              return HttpClientResponse.fromWeb(
+                request,
+                current === 0 ? new Response("not found", { status: 404 }) : new Response(body, { status: 200 }),
+              )
+            }),
+          ),
+        ),
+      )
+
+      yield* Effect.gen(function* () {
+        const svc = yield* Instruction.Service
+        expect(yield* svc.system()).toEqual([])
+        expect(yield* Ref.get(count)).toBe(1)
+        // The failed fetch must not be cached for the 60s system() TTL.
+        const recovered = yield* svc.system()
+        expect(recovered).toEqual([`<instructions source="${url}">\n${body}\n</instructions>`])
+        expect(yield* Ref.get(count)).toBe(2)
+        expect(yield* svc.system()).toBe(recovered)
+        expect(yield* Ref.get(count)).toBe(2)
+      }).pipe(
+        provideInstance(yield* tmpdirScoped()),
+        provideInstructionWithHttp({}, layer, {
+          get: () => Effect.succeed(config),
+        }),
+      )
+    }),
+  )
+
   it.live("loads both project and global AGENTS.md when both exist", () =>
     Effect.gen(function* () {
       const globalTmp = yield* tmpWithFiles({ "AGENTS.md": "# Global Instructions" })

@@ -1,6 +1,7 @@
 import { describe, expect } from "bun:test"
 import { Effect, Layer, Schema } from "effect"
 import { jsonSchema, type Tool as AITool, type ToolExecutionOptions } from "ai"
+import type { Hooks } from "@opencode-ai/plugin"
 import type { Agent } from "../../src/agent/agent"
 import type { EffectBridge } from "../../src/effect/bridge"
 import type { MCP } from "../../src/mcp"
@@ -18,6 +19,7 @@ import type { Truncate } from "../../src/tool/truncate"
 import type { Tool } from "../../src/tool/tool"
 import { SessionEvent } from "../../src/v2/session-event"
 import { resolveTools, type CachedToolSchema, type ResolveToolsDeps } from "../../src/session/loop/tools"
+import { ToolSchemaCache } from "../../src/session/loop/tool-schema-cache"
 import { agent, model as loopModel, modelID, providerID } from "../fixture/loop"
 import type { TaskPromptOps } from "../../src/tool/task"
 import { testEffect } from "../lib/effect"
@@ -132,6 +134,8 @@ type Setup = {
   mcpTools?: Record<string, unknown>
   updateToolCall?: SessionProcessor.Handle["updateToolCall"]
   truncate?: Truncate.Interface["output"]
+  pluginHooks?: Hooks[]
+  cachedToolSchema?: CachedToolSchema
 }
 
 function setup(opts: Setup = {}) {
@@ -157,6 +161,21 @@ function setup(opts: Setup = {}) {
     run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(Layer.empty)) as Effect.Effect<A, E>,
   }
 
+  const trigger = (name: string, input: unknown, output: unknown) => {
+    calls.triggers.push({ name, input, output })
+    return Effect.gen(function* () {
+      for (const hook of opts.pluginHooks ?? []) {
+        const fn = Reflect.get(hook, name)
+        if (typeof fn === "function") yield* Effect.promise(() => Promise.resolve(fn(input, output)))
+      }
+      return output
+    })
+  }
+
+  // Stable per-tool parameters object so an in-place hook mutation leaves the
+  // schema identity unchanged across steps (the cache-staleness scenario).
+  const hookParameters = new WeakMap<Tool.Def, unknown>()
+
   const deps: ResolveToolsDeps = {
     registry: {
       tools: (input: { providerID: ProviderID; modelID: ModelID; agent: Agent.Info }) => {
@@ -165,7 +184,23 @@ function setup(opts: Setup = {}) {
           modelID: input.modelID,
           agent: input.agent.name,
         })
-        return Effect.succeed(opts.registryTools ?? [])
+        const list = opts.registryTools ?? []
+        if (!opts.pluginHooks?.some((hooks) => hooks["tool.definition"])) return Effect.succeed(list)
+        return Effect.forEach(
+          list,
+          (item) =>
+            Effect.gen(function* () {
+              let parameters = hookParameters.get(item)
+              if (!parameters) {
+                parameters = Object.assign(Object.create(Object.getPrototypeOf(item.parameters)), item.parameters)
+                hookParameters.set(item, parameters)
+              }
+              const output = { description: item.description, parameters }
+              yield* trigger("tool.definition", { toolID: item.id }, output)
+              return { ...item, parameters: output.parameters }
+            }),
+          { concurrency: "unbounded" },
+        )
       },
     } as unknown as ToolRegistry.Interface,
     mcp: {
@@ -178,10 +213,8 @@ function setup(opts: Setup = {}) {
       },
     } as unknown as Permission.Interface,
     plugin: {
-      trigger: (name: string, input: unknown, output: unknown) => {
-        calls.triggers.push({ name, input, output })
-        return Effect.succeed(output)
-      },
+      list: () => Effect.succeed(opts.pluginHooks ?? []),
+      trigger,
     } as unknown as Plugin.Interface,
     truncate: {
       output: (text: string, _options: unknown, toolAgent?: Agent.Info) => {
@@ -197,11 +230,13 @@ function setup(opts: Setup = {}) {
       calls.ops++
       return Effect.succeed({} as unknown as TaskPromptOps)
     },
-    cachedToolSchema: ((source, _model, toolID, getSchema) => {
-      calls.schemas.push(`${source}:${toolID}`)
-      getSchema()
-      return Effect.succeed({ type: "object", properties: { from: { const: source } } })
-    }) as CachedToolSchema,
+    cachedToolSchema:
+      opts.cachedToolSchema ??
+      (((source, _model, toolID, _schemaIdentity, getSchema) => {
+        calls.schemas.push(`${source}:${toolID}`)
+        getSchema()
+        return Effect.succeed({ type: "object", properties: { from: { const: source } } })
+      }) as CachedToolSchema),
     sync: {
       run: (def: unknown, data: Record<string, unknown>) => {
         calls.sync.push({ def, data })
@@ -276,6 +311,42 @@ describe("session.loop.tools (resolveTools)", () => {
       expect(calls.registry).toEqual([{ providerID: "test", modelID: "api-test-model", agent: "build" }])
       expect(calls.schemas).toEqual(["registry:echo"])
       expect((tools.echo as unknown as { description: string }).description).toBe("Echo a query")
+    }),
+  )
+
+  it.instance("reflects in-place tool.definition hook mutations on subsequent step cache lookups", () =>
+    Effect.gen(function* () {
+      const cached = yield* ToolSchemaCache.make()
+      let version = 1
+      const def = registryTool()
+      const hook: Hooks = {
+        "tool.definition": async (_input, output) => {
+          // In-place mutation: output.parameters keeps its object identity.
+          Object.assign(output.parameters, {
+            ast: Schema.Struct({ q: Schema.String.annotate({ description: `v${version}` }) }).ast,
+          })
+        },
+      }
+      const { deps, processor } = setup({
+        registryTools: [def],
+        pluginHooks: [hook],
+        cachedToolSchema: cached,
+      })
+      const input = {
+        agent: agent(),
+        model: model(),
+        session: session(),
+        processor,
+        bypassAgentCheck: false,
+        messages: [],
+      }
+
+      const first = yield* resolveTools(deps, input)
+      expect(first.echo.inputSchema).toMatchObject({ jsonSchema: { properties: { q: { description: "v1" } } } })
+
+      version = 2
+      const second = yield* resolveTools(deps, input)
+      expect(second.echo.inputSchema).toMatchObject({ jsonSchema: { properties: { q: { description: "v2" } } } })
     }),
   )
 

@@ -9,7 +9,6 @@ import { Agent } from "../agent/agent"
 import { Provider } from "@/provider/provider"
 import { SessionCompaction } from "./compaction"
 import { Bus } from "../bus"
-import { ProviderTransform } from "@/provider/transform"
 import { SystemPrompt } from "./system"
 
 import { Instruction } from "./instruction"
@@ -50,6 +49,7 @@ import * as Database from "@/storage/db"
 import { SessionTable } from "./session.sql"
 import { getModel, currentModel, lastAssistant } from "./loop/model"
 import { runLoop } from "./loop/run-loop"
+import { ToolSchemaCache } from "./loop/tool-schema-cache"
 import { predict } from "./loop/predict"
 import { command } from "./loop/command"
 import { shellImpl } from "./loop/shell"
@@ -147,30 +147,7 @@ export const engineLayer = Layer.effect(
     )
     const ensureStatusSubscription = InstanceState.get(statusSubscription).pipe(Effect.ignore)
 
-    type ToolSchemaCacheEntry = { schema: Record<string, any> }
-    const toolSchemaCache = new Map<string, ToolSchemaCacheEntry>()
-
-    const cachedToolSchema = Effect.fnUntraced(function* (
-      source: "registry" | "mcp",
-      model: Provider.Model,
-      toolID: string,
-      getSchema: () => Record<string, any>,
-    ) {
-      const sourceSchema = getSchema()
-      const key = `${source}:${model.providerID}:${model.api.id}:${toolID}:${JSON.stringify(sourceSchema)}`
-      const cached = toolSchemaCache.get(key)
-      if (cached) return cached.schema
-      const transformed = ProviderTransform.schema(model, sourceSchema)
-      // Bound the cache: keys embed the full serialized schema, so MCP tool-list
-      // churn creates new entries that would otherwise accumulate forever (same
-      // cap pattern as the caches in server/shared/ui.ts).
-      if (toolSchemaCache.size > 256) {
-        const firstKey = toolSchemaCache.keys().next().value
-        if (firstKey) toolSchemaCache.delete(firstKey)
-      }
-      toolSchemaCache.set(key, { schema: transformed })
-      return transformed
-    })
+    const cachedToolSchema = yield* ToolSchemaCache.make()
 
     const cancel = Effect.fn("SessionPrompt.cancel")(function* (sessionID: SessionID) {
       yield* ensureStatusSubscription

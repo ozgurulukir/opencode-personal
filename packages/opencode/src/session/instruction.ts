@@ -77,6 +77,12 @@ export const layer: Layer.Layer<
       ...(!Flag.OPENCODE_DISABLE_CLAUDE_CODE_PROMPT ? [path.join(global.home, ".claude", "CLAUDE.md")] : []),
     ]
 
+    // Path discovery and rendered system blocks are cached per instance, keyed by
+    // config object identity (bumped by Config.invalidate) and bounded by TTL.
+    // Newly added AGENTS.md/CLAUDE.md files therefore become visible within
+    // FILE_CACHE_MAX_AGE_MS or on the next Config.invalidate.
+    const PATH_CACHE_MAX_AGE_MS = 60_000
+
     const state = yield* InstanceState.make(
       Effect.fn("Instruction.state")(() =>
         Effect.succeed({
@@ -84,9 +90,23 @@ export const layer: Layer.Layer<
           claims: new Map<MessageID, Set<string>>(),
           remote: new Map<string, { content: string; at: number }>(),
           oversize: new Set<string>(),
+          lastConfig: undefined as Config.Info | undefined,
+          configRevision: 0,
+          remoteRevision: 0,
+          paths: undefined as { revision: number; at: number; paths: Set<string> } | undefined,
+          system: undefined as { key: string; at: number; value: string[] } | undefined,
         }),
       ),
     )
+
+    const configRevision = Effect.fnUntraced(function* (config: Config.Info) {
+      const s = yield* InstanceState.get(state)
+      if (s.lastConfig !== config) {
+        s.lastConfig = config
+        s.configRevision++
+      }
+      return s.configRevision
+    })
 
     // Non-git projects report worktree === "/" (project.ts). That would make the
     // upward walk climb to the filesystem root and pick up e.g. ~/AGENTS.md, so
@@ -276,6 +296,7 @@ export const layer: Layer.Layer<
       }
       s.remote.delete(url)
       s.remote.set(url, { content, at: now })
+      s.remoteRevision++
       if (s.remote.size > REMOTE_CACHE_MAX) {
         const oldest = s.remote.keys().next().value
         if (oldest !== undefined) s.remote.delete(oldest)
@@ -290,6 +311,12 @@ export const layer: Layer.Layer<
 
     const systemPaths = Effect.fn("Instruction.systemPaths")(function* () {
       const config = yield* cfg.get()
+      const revision = yield* configRevision(config)
+      const s = yield* InstanceState.get(state)
+      if (s.paths && s.paths.revision === revision && Date.now() - s.paths.at < PATH_CACHE_MAX_AGE_MS) {
+        return new Set(s.paths.paths)
+      }
+
       const ctx = yield* InstanceState.context
       const paths = new Set<string>()
 
@@ -329,11 +356,13 @@ export const layer: Layer.Layer<
         }
       }
 
+      s.paths = { revision, at: Date.now(), paths: new Set(paths) }
       return paths
     })
 
     const system = Effect.fn("Instruction.system")(function* () {
       const config = yield* cfg.get()
+      const revision = yield* configRevision(config)
       const paths = yield* systemPaths()
       // De-dupe at the source too: config-layer merging collapses duplicates
       // across layers (config.ts), but a URL repeated within one config file
@@ -344,15 +373,25 @@ export const layer: Layer.Layer<
         ),
       )
 
-      const files = yield* Effect.forEach(Array.from(paths), readCached, { concurrency: 8 })
+      // Keep the per-file stat check so edits remain visible, but skip reads,
+      // wrapping, remote fetches, and content de-dupe when nothing changed.
+      const pathList = Array.from(paths)
+      const stats = yield* Effect.forEach(pathList, statInfo, { concurrency: 8 })
+      const s = yield* InstanceState.get(state)
+      const key = JSON.stringify([revision, s.remoteRevision, pathList, stats, urls])
+      if (s.system && s.system.key === key && Date.now() - s.system.at < FILE_CACHE_MAX_AGE_MS) {
+        return s.system.value
+      }
+
+      const files = yield* Effect.forEach(pathList, readCached, { concurrency: 8 })
       const remote = yield* Effect.forEach(urls, fetch, { concurrency: 4 })
 
       // Content-level de-dupe: sources carrying byte-identical content (a URL
       // mirrored locally, the same file reachable via two entries) inject once.
       // First occurrence wins; local sources are emitted before remote ones.
       const seen = new Set<string>()
-      return [
-        ...Array.from(paths).flatMap((item, i) => {
+      const value = [
+        ...pathList.flatMap((item, i) => {
           const content = files[i]
           if (!content || seen.has(content)) return []
           seen.add(content)
@@ -365,6 +404,17 @@ export const layer: Layer.Layer<
           return [`<instructions source="${item}">\n${content}\n</instructions>`]
         }),
       ]
+      // fetch() returns "" on failure (network error, empty body, oversize, hash
+      // mismatch) without bumping remoteRevision. Do not cache that assembly —
+      // and clear any prior entry with the same key — so the next step retries.
+      if (remote.some((content) => !content)) {
+        s.system = undefined
+      } else {
+        // fetch() may have refreshed remote content and bumped remoteRevision;
+        // store the key with the post-fetch revision so the next step hits.
+        s.system = { key: JSON.stringify([revision, s.remoteRevision, pathList, stats, urls]), at: Date.now(), value }
+      }
+      return value
     })
 
     const find = Effect.fn("Instruction.find")(function* (dir: string) {

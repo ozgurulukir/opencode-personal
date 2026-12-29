@@ -324,6 +324,33 @@ export const layer: Layer.Layer<
       return (yield* all()).map((tool) => tool.id)
     })
 
+    // Pre-hook tool metadata is static for a given config revision, agent
+    // permission ruleset, and model filter. Plugin tool.definition hooks still
+    // run per call on a fresh mutable output object.
+    const metaCache = yield* InstanceState.makeCache<
+      string,
+      { filtered: Tool.Def[]; descriptions: Map<string, string> }
+    >(32)
+    const configVersions = new WeakMap<object, number>()
+    let configVersion = 0
+    const configKey = (config: object) => {
+      let version = configVersions.get(config)
+      if (version === undefined) {
+        version = ++configVersion
+        configVersions.set(config, version)
+      }
+      return version
+    }
+    const permissionKeys = new WeakMap<Permission.Ruleset, string>()
+    const permissionKey = (ruleset: Permission.Ruleset) => {
+      let key = permissionKeys.get(ruleset)
+      if (key === undefined) {
+        key = JSON.stringify(ruleset)
+        permissionKeys.set(ruleset, key)
+      }
+      return key
+    }
+
     const describeSkill = Effect.fn("ToolRegistry.describeSkill")(function* (agent: Agent.Info) {
       const list = yield* skill.available(agent)
       if (list.length === 0) return "No skills are currently available."
@@ -359,37 +386,52 @@ export const layer: Layer.Layer<
     })
 
     const tools: Interface["tools"] = Effect.fn("ToolRegistry.tools")(function* (input) {
-      const filtered = (yield* all()).filter((tool) => {
-        if (tool.id === WebSearchTool.id) {
-          return webSearchEnabled(input.providerID)
+      const hasDefinitionHooks = (yield* plugin.list()).some((hooks) => hooks["tool.definition"])
+      const cfg = yield* config.get()
+      const key = `${configKey(cfg)}:${permissionKey(input.agent.permission)}:${input.providerID}:${input.modelID}`
+      const cache = yield* InstanceState.get(metaCache)
+      let meta = cache.get(key)
+      if (!meta) {
+        const filtered = (yield* all()).filter((tool) => {
+          if (tool.id === WebSearchTool.id) {
+            return webSearchEnabled(input.providerID)
+          }
+
+          const usePatch =
+            input.modelID.includes("gpt-") && !input.modelID.includes("oss") && !input.modelID.includes("gpt-4")
+          if (tool.id === ApplyPatchTool.id) return usePatch
+          if (tool.id === EditTool.id || tool.id === WriteTool.id) return !usePatch
+
+          return true
+        })
+        const descriptions = new Map<string, string>()
+        if (filtered.some((tool) => tool.id === TaskTool.id)) {
+          descriptions.set(TaskTool.id, yield* describeTask(input.agent))
         }
-
-        const usePatch =
-          input.modelID.includes("gpt-") && !input.modelID.includes("oss") && !input.modelID.includes("gpt-4")
-        if (tool.id === ApplyPatchTool.id) return usePatch
-        if (tool.id === EditTool.id || tool.id === WriteTool.id) return !usePatch
-
-        return true
-      })
+        if (filtered.some((tool) => tool.id === SkillTool.id)) {
+          descriptions.set(SkillTool.id, yield* describeSkill(input.agent))
+        }
+        meta = { filtered, descriptions }
+        cache.set(key, meta)
+      }
+      const current = meta
 
       return yield* Effect.forEach(
-        filtered,
+        current.filtered,
         Effect.fnUntraced(function* (tool: Tool.Def) {
           using _ = log.time(tool.id)
           const output = {
             description: tool.description,
-            parameters: tool.parameters,
+            // tool.definition hooks may mutate parameters in place; give each
+            // call a fresh copy so the shared Tool.Def stays untouched.
+            parameters: hasDefinitionHooks
+              ? Object.assign(Object.create(Object.getPrototypeOf(tool.parameters)), tool.parameters)
+              : tool.parameters,
           }
           yield* plugin.trigger("tool.definition", { toolID: tool.id }, output)
           return {
             id: tool.id,
-            description: [
-              output.description,
-              tool.id === TaskTool.id ? yield* describeTask(input.agent) : undefined,
-              tool.id === SkillTool.id ? yield* describeSkill(input.agent) : undefined,
-            ]
-              .filter(Boolean)
-              .join("\n"),
+            description: [output.description, current.descriptions.get(tool.id)].filter(Boolean).join("\n"),
             parameters: output.parameters,
             execute: tool.execute,
             formatValidationError: tool.formatValidationError,

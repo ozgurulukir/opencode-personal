@@ -62,11 +62,30 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const skill = yield* Skill.Service
+    // Instance-scoped caches: environment varies by model and day; the fallback
+    // skills catalog varies by agent permission (skill registry is instance-lifetime).
+    const envCache = yield* InstanceState.makeCache<string, string[]>(32)
+    const skillsCache = yield* InstanceState.makeCache<string, { value: string | undefined }>(32)
+    const permissionKeys = new WeakMap<Permission.Ruleset, string>()
+    const permissionKey = (ruleset: Permission.Ruleset) => {
+      let key = permissionKeys.get(ruleset)
+      if (key === undefined) {
+        key = JSON.stringify(ruleset)
+        permissionKeys.set(ruleset, key)
+      }
+      return key
+    }
 
     return Service.of({
       environment: Effect.fn("SystemPrompt.environment")(function* (model: Provider.Model) {
+        // Date is part of the key so a day boundary produces a fresh block.
+        const today = new Date().toDateString()
+        const key = `${model.providerID}:${model.api.id}:${today}`
+        const cache = yield* InstanceState.get(envCache)
+        const hit = cache.get(key)
+        if (hit) return hit
         const ctx = yield* InstanceState.context
-        return [
+        const value = [
           [
             `You are powered by the model named ${model.api.id}. The exact model ID is ${model.providerID}/${model.api.id}`,
             `<environment>`,
@@ -74,10 +93,12 @@ export const layer = Layer.effect(
             `  Workspace root folder: ${ctx.worktree}`,
             `  Is directory a git repo: ${ctx.project.vcs === "git" ? "yes" : "no"}`,
             `  Platform: ${process.platform}`,
-            `  Today's date: ${new Date().toDateString()}`,
+            `  Today's date: ${today}`,
             `</environment>`,
           ].join("\n"),
         ]
+        cache.set(key, value)
+        return value
       }),
 
       skills: Effect.fn("SystemPrompt.skills")(function* (
@@ -85,7 +106,7 @@ export const layer = Layer.effect(
         userMessage?: string,
         autoMatchOpts?: { autoMatch: boolean; count: number; threshold: number },
       ) {
-        if (Permission.disabled(["skill"], agent.permission).has("skill")) return
+        if (Permission.disabled(["skill"], agent.permission).has("skill")) return undefined
 
         // Single assembly site for the <skills> block so the header text cannot
         // drift between the auto-match and fallback branches.
@@ -107,13 +128,19 @@ export const layer = Layer.effect(
             count: autoMatchOpts.count,
             threshold: autoMatchOpts.threshold,
           })
-          if (matched.length === 0) return
+          if (matched.length === 0) return undefined
           return renderSkills(matched)
         }
 
-        // Fallback: list all available skills (alphabetical, from Skill.available)
-        const list = yield* skill.available(agent)
-        return renderSkills(list)
+        // Fallback: list all available skills (alphabetical, from Skill.available).
+        // loadedSkills does not affect this branch; permission rules are the key.
+        const key = permissionKey(agent.permission)
+        const cache = yield* InstanceState.get(skillsCache)
+        const hit = cache.get(key)
+        if (hit) return hit.value
+        const value = renderSkills(yield* skill.available(agent))
+        cache.set(key, { value })
+        return value
       }),
     })
   }),
