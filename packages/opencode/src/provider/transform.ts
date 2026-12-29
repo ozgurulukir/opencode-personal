@@ -1078,7 +1078,12 @@ export function disableReasoningOptions(model: Model): Record<string, any> {
     options.thinking = { type: "disabled", budgetTokens: undefined }
   }
   if (model.api.npm === "@ai-sdk/google" || model.api.npm === "@ai-sdk/google-vertex") {
-    options.thinkingConfig = { ...googleSmallThinkingConfig(model.api.id), includeThoughts: false }
+    const thinking = googleSmallThinkingConfig(model.api.id)
+    // Clear the sibling key not emitted by googleSmallThinkingConfig: mergeDeep
+    // merges nested objects key-by-key, so a configured thinkingBudget on
+    // Gemini 3 (or thinkingLevel on Gemini 2.5) would otherwise survive.
+    const staleKey = "thinkingLevel" in thinking ? "thinkingBudget" : "thinkingLevel"
+    options.thinkingConfig = { ...thinking, includeThoughts: false, [staleKey]: undefined }
   }
   if (model.api.npm === "@openrouter/ai-sdk-provider" || model.api.npm === "@llmgateway/ai-sdk-provider") {
     // Clears the `reasoningEffort: "minimal"` that smallOptions sets for

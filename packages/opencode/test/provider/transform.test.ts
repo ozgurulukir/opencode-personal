@@ -2529,6 +2529,44 @@ describe("ProviderTransform.disableReasoningOptions - provider-native off", () =
     expect(out.thinkingConfig.thinkingLevel).toBe("low")
   })
 
+  test("clears the sibling Google thinkingConfig key when disabling reasoning", () => {
+    // mergeDeep merges thinkingConfig key-by-key: a configured thinkingBudget
+    // on Gemini 3 (or thinkingLevel on Gemini 2.5) must not survive disabling.
+    const cases = [
+      {
+        npm: "@ai-sdk/google",
+        apiId: "gemini-3-pro",
+        configured: { thinkingBudget: 8192 },
+        stale: "thinkingBudget",
+        kept: "thinkingLevel",
+        expected: "low",
+      },
+      {
+        npm: "@ai-sdk/google-vertex",
+        apiId: "gemini-2.5-pro",
+        configured: { thinkingLevel: "high" },
+        stale: "thinkingLevel",
+        kept: "thinkingBudget",
+        expected: 128,
+      },
+    ]
+    for (const c of cases) {
+      const model = { ...fixture(c.npm, c.apiId), providerID: ProviderID.make("google") }
+      const disabled = ProviderTransform.disableReasoningOptions(model)
+      expect(c.stale in disabled.thinkingConfig).toBe(true)
+      expect(disabled.thinkingConfig[c.stale]).toBeUndefined()
+
+      const configured = { thinkingConfig: { includeThoughts: true, ...c.configured } }
+      const merged = mergeOptions(configured, disabled)
+      expect(merged.thinkingConfig.includeThoughts).toBe(false)
+      expect(merged.thinkingConfig[c.kept]).toBe(c.expected)
+      expect(merged.thinkingConfig[c.stale]).toBeUndefined()
+      expect(c.stale in merged.thinkingConfig).toBe(true)
+      expect(JSON.stringify(merged)).not.toContain(c.stale)
+      expect(JSON.stringify(merged)).not.toContain(String(Object.values(c.configured)[0]))
+    }
+  })
+
   test("disables OpenRouter reasoning and clears effort", () => {
     expect(
       ProviderTransform.disableReasoningOptions(fixture("@openrouter/ai-sdk-provider", "google/gemini-3-pro")),
