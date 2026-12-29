@@ -25,12 +25,12 @@ import { SessionStatus } from "../status"
 const elog = EffectLogger.create({ service: "session.prompt" })
 
 // Ghost prediction is best-effort: bound how much history we decode and how
-// many output tokens a single request can burn, even on long sessions. The
-// history window must reach back past every assistant step of the last turn
-// (one assistant message per step, so a ≥10-step turn pushes the user message
-// out of a 10-message window); 50 covers long multi-step turns while keeping
-// the decode bounded. No real user message within the window means no ghost.
+// many output tokens a single request can burn, even on long sessions. Most
+// turns fit in one 50-message page; if a turn has more assistant steps than
+// that, page backwards (capped by PREDICT_MAX_PAGES) until the real user
+// message is found. A hard cap keeps worst-case reads bounded.
 const PREDICT_HISTORY_LIMIT = 50
+const PREDICT_MAX_PAGES = 4
 const PREDICT_MAX_OUTPUT_TOKENS = 256
 const PREDICT_TOOL_OUTPUT_MAX_CHARS = 2_000
 
@@ -55,16 +55,36 @@ export const predict = Effect.fn("SessionPrompt.predict")(function* (
     if (status.type !== "idle") return ""
   }
 
-  const history = yield* deps.sessions.messages({ sessionID: input.sessionID, limit: PREDICT_HISTORY_LIMIT })
   const real = (m: MessageV2.WithParts) =>
     m.info.role === "user" && !m.parts.every((p) => "synthetic" in p && p.synthetic)
+  let before: string | undefined
+  const pages: MessageV2.WithParts[][] = []
+  let history: MessageV2.WithParts[] = []
   let userIdx = -1
-  // ⚡ Bolt Optimization: Using backward loop instead of .findLastIndex() to avoid GC pressure and O(N) traversal overhead
-  for (let i = history.length - 1; i >= 0; i--) {
-    if (real(history[i])) {
-      userIdx = i
-      break
+  for (let page = 0; page < PREDICT_MAX_PAGES; page++) {
+    if (deps.signal?.aborted) return ""
+    const items = yield* deps.sessions.messages({
+      sessionID: input.sessionID,
+      limit: PREDICT_HISTORY_LIMIT,
+      ...(before ? { before } : {}),
+    })
+    if (items.length === 0) break
+    pages.push(items)
+    // Keep all paged windows in chronological order so the latest assistant
+    // step and any in-flight assistant after the user are still visible.
+    history = pages.length === 1 ? items : pages.slice().reverse().flat()
+    // ⚡ Bolt Optimization: Using backward loop instead of .findLastIndex() to avoid GC pressure and O(N) traversal overhead
+    for (let i = history.length - 1; i >= 0; i--) {
+      if (real(history[i])) {
+        userIdx = i
+        break
+      }
     }
+    if (userIdx !== -1) break
+    // No real user in this window: page backwards past the assistant steps of
+    // a long turn. A short page means no older messages remain.
+    if (items.length < PREDICT_HISTORY_LIMIT) break
+    before = MessageV2.cursor.encode({ id: items[0].info.id })
   }
   if (userIdx === -1) return ""
   const lastUser = history[userIdx]
@@ -94,6 +114,10 @@ export const predict = Effect.fn("SessionPrompt.predict")(function* (
   // so a missing provider/model just leaves us with the next fallback rather
   // than dying the whole prediction — getModel surfaces the missing-model
   // error as a defect (no E channel), so Effect.catch would never fire here.
+  // A small model that fails at call time is not retried with the assistant
+  // model: #970 intentionally prefers cheap models for ghost predictions, so
+  // provider errors degrade to "no suggestion" instead of escalating to an
+  // expensive fallback call.
   const titleAg = yield* deps.agents.get("title")
   const mdl = yield* Effect.gen(function* () {
     if (titleAg?.model) {

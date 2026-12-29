@@ -14,7 +14,7 @@ import { SessionPrompt } from "../../src/session/prompt"
 import { SessionStatus } from "../../src/session/status"
 import { LLM } from "../../src/session/llm"
 import { appLayer } from "../lib/app-layer"
-import { provideTmpdirInstance, provideTmpdirServer } from "../fixture/fixture"
+import { provideInstance, provideTmpdirInstance, provideTmpdirServer, tmpdirScoped } from "../fixture/fixture"
 import { TestLLMServer } from "../lib/llm-server"
 import { testEffect } from "../lib/effect"
 
@@ -246,6 +246,70 @@ predictIt.live("busy session status aborts an in-flight predict", () =>
 
         yield* status.set(chat.id, { type: "busy" })
         expect((yield* status.get(chat.id)).type).toBe("busy")
+        expect(yield* Fiber.join(prediction)).toBe("")
+      }),
+    { git: true, config: predictCfg },
+  ),
+  10_000,
+)
+
+predictIt.live("busy status aborts an in-flight predict in instances beyond the first", () =>
+  Effect.gen(function* () {
+    const llm = yield* TestLLMServer
+    const prompt = yield* SessionPrompt.Service
+    const sessions = yield* Session.Service
+    const status = yield* SessionStatus.Service
+
+    const dirA = yield* tmpdirScoped({ git: true, config: predictCfg(llm.url) })
+    const dirB = yield* tmpdirScoped({ git: true, config: predictCfg(llm.url) })
+    yield* llm.hang
+
+    // Instance A installs the status subscription first.
+    const chatA = yield* provideInstance(dirA)(sessions.create({ title: "First instance" }))
+    yield* provideInstance(dirA)(prompt.cancel(chatA.id))
+
+    const chatB = yield* provideInstance(dirB)(sessions.create({ title: "Second instance" }))
+    yield* provideInstance(dirB)(seedPredictHistory(sessions, chatB.id))
+
+    // Keep predict, status.set and join under one instance context so the
+    // forked fiber's parent stays alive for the whole prediction.
+    const result = yield* provideInstance(dirB)(
+      Effect.gen(function* () {
+        const prediction = yield* prompt.predict({ sessionID: chatB.id }).pipe(Effect.forkChild)
+        yield* llm.wait(1)
+        yield* status.set(chatB.id, { type: "busy" })
+        return yield* Fiber.join(prediction)
+      }),
+    )
+    expect(result).toBe("")
+  }),
+  10_000,
+)
+
+predictIt.live("shell start aborts an in-flight predict", () =>
+  provideTmpdirServer(
+    () =>
+      Effect.gen(function* () {
+        const llm = yield* TestLLMServer
+        const prompt = yield* SessionPrompt.Service
+        const sessions = yield* Session.Service
+        const config = yield* Config.Service
+        yield* config.get()
+
+        yield* llm.hang
+        const chat = yield* sessions.create({ title: "Predict shell target" })
+        yield* seedPredictHistory(sessions, chat.id)
+
+        const prediction = yield* prompt.predict({ sessionID: chat.id }).pipe(Effect.forkChild)
+        yield* llm.wait(1)
+
+        const result = yield* prompt.shell({
+          sessionID: chat.id,
+          agent: "build",
+          model: ref,
+          command: "echo shell",
+        })
+        expect(result.info.role).toBe("assistant")
         expect(yield* Fiber.join(prediction)).toBe("")
       }),
     { git: true, config: predictCfg },

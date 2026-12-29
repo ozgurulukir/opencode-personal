@@ -133,20 +133,19 @@ export const engineLayer = Layer.effect(
       predictAborts.delete(sessionID)
       controller.abort(new DOMException("Predict superseded", "AbortError"))
     }
-    // Subscribe on the first engine operation (which always runs inside an
-    // instance context) via the injected Bus service, so the subscriber shares
-    // this instance's Bus state and is disposed with the layer scope.
-    let statusUnsub: (() => void) | undefined
-    const ensureStatusSubscription = Effect.gen(function* () {
-      if (statusUnsub) return
-      statusUnsub = yield* Effect.scopedWith((_childScope) =>
-        Scope.provide(scope)(
-          bus.subscribeCallback(SessionStatus.Event.Status, (event) => {
-            if (event.properties.status.type !== "idle") abortPredict(event.properties.sessionID)
-          }),
-        ),
-      )
-    }).pipe(Effect.ignore)
+    // Subscribe per instance: Bus state is keyed by instance directory, so a
+    // single process-level subscription would only observe status events from
+    // the first instance that ran an engine operation. InstanceState scopes the
+    // subscription to each instance and disposes it on instance disposal.
+    const statusSubscription = yield* InstanceState.make(() =>
+      Effect.gen(function* () {
+        const unsub = yield* bus.subscribeCallback(SessionStatus.Event.Status, (event) => {
+          if (event.properties.status.type !== "idle") abortPredict(event.properties.sessionID)
+        })
+        yield* Effect.addFinalizer(() => Effect.sync(unsub))
+      }),
+    )
+    const ensureStatusSubscription = InstanceState.get(statusSubscription).pipe(Effect.ignore)
 
     type ToolSchemaCacheEntry = { schema: Record<string, any> }
     const toolSchemaCache = new Map<string, ToolSchemaCacheEntry>()
@@ -233,6 +232,11 @@ export const engineLayer = Layer.effect(
 
     const shell: (input: ShellInput) => Effect.Effect<MessageV2.WithParts> = Effect.fn("SessionPrompt.shell")(
       function* (input: ShellInput) {
+        yield* ensureStatusSubscription
+        // A shell start marks the session busy; abort the ghost directly in
+        // addition to the status-event subscription so predict cannot survive
+        // even if the subscription was not yet installed for this instance.
+        abortPredict(input.sessionID)
         const ready = yield* Latch.make()
         return yield* state.startShell(
           input.sessionID,

@@ -9,7 +9,7 @@ import type { Provider } from "../../src/provider/provider"
 import { ModelID, ProviderID } from "../../src/provider/schema"
 import type { Session } from "../../src/session/session"
 import { SessionStatus } from "../../src/session/status"
-import type { MessageV2 } from "../../src/session/message-v2"
+import { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
 import { PREDICT_NUDGE, PREDICT_SYSTEM } from "../../src/session/prompt/predict"
 import { predict, type PredictDeps } from "../../src/session/loop/predict"
@@ -68,7 +68,7 @@ type Setup = {
 function setup(opts: Setup = {}) {
   const calls = {
     config: 0,
-    messages: [] as { sessionID: SessionID; limit?: number }[],
+    messages: [] as { sessionID: SessionID; limit?: number; before?: string }[],
     agents: [] as string[],
     models: [] as string[],
     small: [] as string[],
@@ -83,10 +83,12 @@ function setup(opts: Setup = {}) {
       },
     } as unknown as Config.Interface,
     sessions: {
-      messages: (input: { sessionID: SessionID; limit?: number }) => {
+      messages: (input: { sessionID: SessionID; limit?: number; before?: string }) => {
         calls.messages.push(input)
-        // Mirror Session.messages: a limit returns only the latest N messages.
-        const history = opts.history ?? []
+        // Mirror Session.messages: a limit returns only the latest N messages,
+        // and before restricts to strictly older message IDs.
+        const before = input.before ? MessageV2.cursor.decode(input.before).id : undefined
+        const history = before ? (opts.history ?? []).filter((m) => m.info.id < before) : (opts.history ?? [])
         return Effect.succeed(input.limit ? history.slice(-input.limit) : history)
       },
     } as unknown as Session.Interface,
@@ -376,6 +378,52 @@ describe("session.loop.predict", () => {
       expect(prompt).toContain("fix the flaky test")
       expect(prompt).toContain("step 12 done")
       expect(prompt).not.toContain("step 1 done")
+    }),
+  )
+
+  it.live("pages backwards past a long turn to find the real user message", () =>
+    Effect.gen(function* () {
+      const mock = languageModel(textStream("next step"))
+      const user = userMessage([textPart(MessageID.ascending(), "fix the flaky test")])
+      const steps = Array.from({ length: 60 }, (_, i) =>
+        assistantMessage({ parts: [textPart(MessageID.ascending(), `step ${i + 1} done`)] }),
+      )
+      const { deps, calls } = setup({
+        history: [user, ...steps],
+        language: mock,
+      })
+      expect(yield* run(deps)).toBe("next step")
+      expect(calls.messages.length).toBe(2)
+      expect(calls.messages[0]).toEqual({ sessionID, limit: 50 })
+      expect(calls.messages[1]?.before).toBeString()
+      const prompt = JSON.stringify(mock.doStreamCalls[0].prompt)
+      expect(prompt).toContain("fix the flaky test")
+      expect(prompt).toContain("step 60 done")
+      expect(prompt).not.toContain("step 1 done")
+    }),
+  )
+
+  it.live("stops paging at the hard cap when no real user message is found", () =>
+    Effect.gen(function* () {
+      const steps = Array.from({ length: 220 }, () => assistantMessage())
+      const { deps, calls } = setup({ history: steps })
+      expect(yield* run(deps)).toBe("")
+      expect(calls.messages.length).toBe(4)
+      expect(calls.languages).toEqual([])
+    }),
+  )
+
+  it.live("returns empty when a long turn is still running", () =>
+    Effect.gen(function* () {
+      const user = userMessage([textPart(MessageID.ascending(), "fix the flaky test")])
+      const steps = Array.from({ length: 60 }, () => assistantMessage())
+      steps.push(assistantMessage({ completed: null }))
+      const { deps, calls } = setup({
+        history: [user, ...steps],
+      })
+      expect(yield* run(deps)).toBe("")
+      expect(calls.messages.length).toBe(2)
+      expect(calls.languages).toEqual([])
     }),
   )
 

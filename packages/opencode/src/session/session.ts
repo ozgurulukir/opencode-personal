@@ -378,7 +378,11 @@ export interface Interface {
   readonly clearRevert: (sessionID: SessionID) => Effect.Effect<void>
   readonly setSummary: (input: { sessionID: SessionID; summary: Info["summary"] }) => Effect.Effect<void>
   readonly diff: (sessionID: SessionID) => Effect.Effect<Snapshot.FileDiff[]>
-  readonly messages: (input: { sessionID: SessionID; limit?: number }) => Effect.Effect<MessageV2.WithParts[]>
+  readonly messages: (input: {
+    sessionID: SessionID
+    limit?: number
+    before?: string
+  }) => Effect.Effect<MessageV2.WithParts[]>
   readonly children: (parentID: SessionID) => Effect.Effect<Info[]>
   readonly remove: (sessionID: SessionID) => Effect.Effect<void, NotFound>
   readonly updateMessage: <T extends MessageV2.Info>(msg: T) => Effect.Effect<T>
@@ -743,9 +747,13 @@ export const layer: Layer.Layer<Service, never, Bus.Service | Storage.Service | 
         )
       })
 
-      const messages = Effect.fn("Session.messages")(function* (input: { sessionID: SessionID; limit?: number }) {
+      const messages = Effect.fn("Session.messages")(function* (input: {
+        sessionID: SessionID
+        limit?: number
+        before?: string
+      }) {
         if (input.limit) {
-          return MessageV2.page({ sessionID: input.sessionID, limit: input.limit }).items
+          return MessageV2.page({ sessionID: input.sessionID, limit: input.limit, before: input.before }).items
         }
         return Array.from(MessageV2.stream(input.sessionID)).reverse()
       })
