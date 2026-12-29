@@ -241,7 +241,7 @@ export function DialogSelect<T>(props: DialogSelectProps<T>) {
     setStore("selected", next)
     const option = selected()
     if (option) props.onMove?.(option)
-    if (!scroll) return
+    if (!scroll || scroll.isDestroyed) return
     const key = selectedKey()
     const children = scroll.getChildren()
     const byID = new Map<string | undefined, (typeof children)[number]>()

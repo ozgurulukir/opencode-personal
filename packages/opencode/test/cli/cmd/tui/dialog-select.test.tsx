@@ -1,6 +1,6 @@
 /** @jsxImportSource @opentui/solid */
-import { describe, expect, test } from "bun:test"
-import { TextAttributes } from "@opentui/core"
+import { describe, expect, spyOn, test } from "bun:test"
+import { InputRenderable, TextAttributes, type Renderable } from "@opentui/core"
 import { testRender, useRenderer } from "@opentui/solid"
 import { createDefaultOpenTuiKeymap } from "@opentui/keymap/opentui"
 import { createBindingLookup } from "@opentui/keymap/extras"
@@ -43,6 +43,15 @@ function titleSpan(setup: TestSetup, title: string) {
     .find((span) => span.text.includes(title))
   if (!span) throw new Error(`Option "${title}" not found in captured spans`)
   return span
+}
+
+function findInput(root: Renderable): InputRenderable | undefined {
+  if (root instanceof InputRenderable) return root
+  for (const child of root.getChildren()) {
+    const found = findInput(child)
+    if (found) return found
+  }
+  return undefined
 }
 
 async function mountDialogSelect<T>(
@@ -192,13 +201,45 @@ describe("dialog-select", () => {
     }
   })
 
-  test("cancels deferred moveTo when disposed before the timer fires", async () => {
-    const moves: string[] = []
-    const mounted = await mountDialogSelect(modelOptions, { providerID: "opencode", modelID: "model-b" }, (option) => {
-      moves.push(option.title)
-    })
-    await mounted.dispose()
-    await Bun.sleep(20)
-    expect(moves).toEqual([])
+  test("cancels pending deferred timers on dispose", async () => {
+    // DialogSelect schedules a 0ms deferred moveTo and a 1ms input focus timer.
+    const setTimeoutSpy = spyOn(globalThis, "setTimeout")
+    const clearTimeoutSpy = spyOn(globalThis, "clearTimeout")
+    const pendingTimers = () => {
+      const cleared = new Set<unknown>(clearTimeoutSpy.mock.calls.map(([handle]) => handle))
+      return setTimeoutSpy.mock.calls
+        .map(([, delay], index) => (delay === 0 || delay === 1 ? setTimeoutSpy.mock.results[index]?.value : undefined))
+        .filter((handle) => handle !== undefined && !cleared.has(handle))
+    }
+
+    try {
+      const moves: string[] = []
+      const mounted = await mountDialogSelect(modelOptions, { providerID: "opencode", modelID: "model-b" }, (option) =>
+        moves.push(option.title),
+      )
+      try {
+        // Render frames so the initial deferred moveTo fires and exercises the positive path.
+        const frame = await mounted.frame()
+        expect(frame).toContain("Model B")
+        expect(moves).toEqual(["Model B"])
+        expect(pendingTimers().length).toBe(2)
+
+        // Changing the filter queues another deferred moveTo right before disposal.
+        const input = findInput(mounted.app.renderer.root)
+        if (!(input instanceof InputRenderable)) throw new Error("Filter input not found in dialog frame")
+        input.value = "Model A"
+        expect(moves).toEqual(["Model B"])
+
+        await mounted.dispose()
+        expect(pendingTimers().length).toBe(0)
+        await Bun.sleep(20)
+        expect(moves).toEqual(["Model B"])
+      } finally {
+        await mounted.dispose()
+      }
+    } finally {
+      setTimeoutSpy.mockRestore()
+      clearTimeoutSpy.mockRestore()
+    }
   })
 })
