@@ -13,6 +13,7 @@ const migrationDir = path.join(import.meta.dirname, "../../migration")
 const target = "20261224140206_add_hot_query_indexes"
 const listByProjectTarget = "20261225090916_add_session_project_time_updated_idx"
 const dropRedundantIndexTarget = "20261225184000_drop_session_project_idx"
+const orderIndexTarget = "20261229164221_add_session_project_time_created_id_idx"
 
 const expectedIndexes = [
   { name: "event_aggregate_seq_idx", table: "event", columns: ["aggregate_id", "seq"] },
@@ -195,7 +196,41 @@ describe("hot query indexes", () => {
     const after = new Database(":memory:")
     migrate(drizzle({ client: after }), entries)
     const afterPlan = explain(after, sql)
-    expect(afterPlan).toContain("USING INDEX session_project_time_updated_idx")
+    expect(afterPlan).toMatch(/USING (COVERING )?INDEX session_project_(time_updated|time_created_id)_idx/)
+    after.close()
+  })
+
+  test("V2 session.list without start uses (project_id, time_created, id) without a temp B-tree", () => {
+    // Mirrors V2Session.list with project_id and no time_updated filter.
+    const sql = "SELECT * FROM session WHERE project_id = ? ORDER BY time_created DESC, id DESC LIMIT 50"
+    const entries = migrations()
+    const split = entries.findIndex((entry) => entry.name === orderIndexTarget)
+    expect(split).toBeGreaterThan(0)
+    expect(entries[split].sql).toContain(
+      "CREATE INDEX `session_project_time_created_id_idx` ON `session` (`project_id`,`time_created`,`id`)",
+    )
+    expect(schemaIndexColumns(SessionTable, "session_project_time_created_id_idx")).toEqual([
+      "project_id",
+      "time_created",
+      "id",
+    ])
+
+    const before = new Database(":memory:")
+    migrate(drizzle({ client: before }), entries.slice(0, split))
+    expect(explain(before, sql)).toContain("USE TEMP B-TREE FOR ORDER BY")
+    before.close()
+
+    const after = new Database(":memory:")
+    migrate(drizzle({ client: after }), entries)
+    const afterPlan = explain(after, sql)
+    expect(afterPlan).toContain("USING INDEX session_project_time_created_id_idx")
+    expect(afterPlan).not.toContain("USE TEMP B-TREE FOR ORDER BY")
+
+    // With a 30-day time_updated window (TUI primary list path), the range index
+    // still wins and the sort remains a temp B-tree.
+    const windowSql =
+      "SELECT * FROM session WHERE project_id = ? AND time_updated >= ? ORDER BY time_created DESC, id DESC LIMIT 50"
+    expect(explain(after, windowSql, "proj_1", 0)).toContain("USING INDEX session_project_time_updated_idx")
     after.close()
   })
 })
