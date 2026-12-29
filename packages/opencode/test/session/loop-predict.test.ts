@@ -7,7 +7,7 @@ import type { Agent } from "../../src/agent/agent"
 import type { Config } from "../../src/config/config"
 import type { Provider } from "../../src/provider/provider"
 import { ModelID, ProviderID } from "../../src/provider/schema"
-import type { Session } from "../../src/session/session"
+import type { SessionHistory } from "../../src/session/history"
 import { SessionStatus } from "../../src/session/status"
 import { MessageV2 } from "../../src/session/message-v2"
 import { MessageID, PartID, SessionID } from "../../src/session/schema"
@@ -68,7 +68,7 @@ type Setup = {
 function setup(opts: Setup = {}) {
   const calls = {
     config: 0,
-    messages: [] as { sessionID: SessionID; limit?: number; before?: string }[],
+    history: [] as { sessionID: SessionID; limit: number }[],
     agents: [] as string[],
     models: [] as string[],
     small: [] as string[],
@@ -82,16 +82,12 @@ function setup(opts: Setup = {}) {
         return Effect.succeed(opts.config ?? ({} as Config.Info))
       },
     } as unknown as Config.Interface,
-    sessions: {
-      messages: (input: { sessionID: SessionID; limit?: number; before?: string }) => {
-        calls.messages.push(input)
-        // Mirror Session.messages: a limit returns only the latest N messages,
-        // and before restricts to strictly older message IDs.
-        const before = input.before ? MessageV2.cursor.decode(input.before).id : undefined
-        const history = before ? (opts.history ?? []).filter((m) => m.info.id < before) : (opts.history ?? [])
-        return Effect.succeed(input.limit ? history.slice(-input.limit) : history)
+    history: {
+      tail: (sessionID: SessionID, limit: number) => {
+        calls.history.push({ sessionID, limit })
+        return Effect.succeed((opts.history ?? []).slice(-limit))
       },
-    } as unknown as Session.Interface,
+    } as unknown as SessionHistory.Interface,
     agents: {
       get: (name: string) => {
         calls.agents.push(name)
@@ -131,7 +127,7 @@ describe("session.loop.predict", () => {
       const { deps, calls } = setup({ config: { experimental: { predict_next_prompt: false } } as Config.Info })
       const result = yield* run(deps)
       expect(result).toBe("")
-      expect(calls.messages).toEqual([])
+      expect(calls.history).toEqual([])
       expect(calls.agents).toEqual([])
     }),
   )
@@ -352,13 +348,13 @@ describe("session.loop.predict", () => {
     }),
   )
 
-  it.live("bounds the history read with a limit", () =>
+  it.live("reads a bounded tail through the shared cache once", () =>
     Effect.gen(function* () {
       const { deps, calls } = setup({
         history: [userMessage([textPart(MessageID.ascending(), "hi")]), assistantMessage()],
       })
       yield* run(deps)
-      expect(calls.messages).toEqual([{ sessionID, limit: 50 }])
+      expect(calls.history).toEqual([{ sessionID, limit: 200 }])
     }),
   )
 
@@ -373,7 +369,7 @@ describe("session.loop.predict", () => {
         language: mock,
       })
       expect(yield* run(deps)).toBe("next step")
-      expect(calls.messages).toEqual([{ sessionID, limit: 50 }])
+      expect(calls.history).toEqual([{ sessionID, limit: 200 }])
       const prompt = JSON.stringify(mock.doStreamCalls[0].prompt)
       expect(prompt).toContain("fix the flaky test")
       expect(prompt).toContain("step 12 done")
@@ -381,7 +377,7 @@ describe("session.loop.predict", () => {
     }),
   )
 
-  it.live("pages backwards past a long turn to find the real user message", () =>
+  it.live("finds the real user message past a long turn", () =>
     Effect.gen(function* () {
       const mock = languageModel(textStream("next step"))
       const user = userMessage([textPart(MessageID.ascending(), "fix the flaky test")])
@@ -393,9 +389,7 @@ describe("session.loop.predict", () => {
         language: mock,
       })
       expect(yield* run(deps)).toBe("next step")
-      expect(calls.messages.length).toBe(2)
-      expect(calls.messages[0]).toEqual({ sessionID, limit: 50 })
-      expect(calls.messages[1]?.before).toBeString()
+      expect(calls.history).toEqual([{ sessionID, limit: 200 }])
       const prompt = JSON.stringify(mock.doStreamCalls[0].prompt)
       expect(prompt).toContain("fix the flaky test")
       expect(prompt).toContain("step 60 done")
@@ -403,12 +397,12 @@ describe("session.loop.predict", () => {
     }),
   )
 
-  it.live("stops paging at the hard cap when no real user message is found", () =>
+  it.live("stops at the bounded tail when no real user message is found", () =>
     Effect.gen(function* () {
       const steps = Array.from({ length: 220 }, () => assistantMessage())
       const { deps, calls } = setup({ history: steps })
       expect(yield* run(deps)).toBe("")
-      expect(calls.messages.length).toBe(4)
+      expect(calls.history).toEqual([{ sessionID, limit: 200 }])
       expect(calls.languages).toEqual([])
     }),
   )
@@ -422,7 +416,7 @@ describe("session.loop.predict", () => {
         history: [user, ...steps],
       })
       expect(yield* run(deps)).toBe("")
-      expect(calls.messages.length).toBe(2)
+      expect(calls.history).toEqual([{ sessionID, limit: 200 }])
       expect(calls.languages).toEqual([])
     }),
   )
@@ -432,7 +426,7 @@ describe("session.loop.predict", () => {
       const { deps, calls } = setup({ status: { type: "busy" } })
       expect(yield* run(deps)).toBe("")
       expect(calls.status).toBe(1)
-      expect(calls.messages).toEqual([])
+      expect(calls.history).toEqual([])
       expect(calls.small).toEqual([])
       expect(calls.models).toEqual([])
       expect(calls.languages).toEqual([])
@@ -448,7 +442,7 @@ describe("session.loop.predict", () => {
         history: [userMessage([textPart(MessageID.ascending(), "hi")]), assistantMessage()],
       })
       expect(yield* run(deps)).toBe("")
-      expect(calls.messages).toEqual([])
+      expect(calls.history).toEqual([])
       expect(calls.languages).toEqual([])
     }),
   )
@@ -505,7 +499,7 @@ describe("session.loop.predict", () => {
         language: mock,
       })
       expect(yield* run(deps)).toBe("next step")
-      expect(calls.messages[0].limit).toBe(50)
+      expect(calls.history).toEqual([{ sessionID, limit: 200 }])
       const prompt = JSON.stringify(mock.doStreamCalls[0].prompt)
       expect(prompt).not.toContain(longOutput)
       expect(prompt).toContain("x".repeat(100))

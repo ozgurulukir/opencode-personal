@@ -22,11 +22,12 @@ import { Modelv2 } from "@/v2/model"
 import * as DateTime from "effect/DateTime"
 import { DateTime as LuxonDateTime } from "luxon"
 import type { SQL } from "drizzle-orm"
-import { PartTable, SessionTable } from "./session.sql"
+import { PartTable, SessionHistoryChangeTable, SessionRevisionTable, SessionTable } from "./session.sql"
 import { ProjectTable } from "../project/project.sql"
 import { Storage } from "@/storage/storage"
 import * as Log from "@opencode-ai/core/util/log"
 import { MessageV2 } from "./message-v2"
+import { SessionHistory } from "./history"
 import type { InstanceContext } from "../project/instance"
 import { InstanceState } from "@/effect/instance-state"
 import { Snapshot } from "@/snapshot"
@@ -419,7 +420,11 @@ export type Patch = Types.DeepMutable<SyncEvent.Event<typeof Event.Updated>["dat
 const db = <T>(fn: (d: Parameters<typeof Database.use>[0] extends (trx: infer D) => any ? D : never) => T) =>
   Effect.sync(() => Database.use(fn as (trx: Database.TxOrDb) => Database.NotPromise<T>))
 
-export const layer: Layer.Layer<Service, never, Bus.Service | Storage.Service | SyncEvent.Service | Snapshot.Service> =
+export const layer: Layer.Layer<
+  Service | SessionHistory.Service,
+  never,
+  Bus.Service | Storage.Service | SyncEvent.Service | Snapshot.Service
+> =
   Layer.effect(
     Service,
     Effect.gen(function* () {
@@ -427,6 +432,7 @@ export const layer: Layer.Layer<Service, never, Bus.Service | Storage.Service | 
       const storage = yield* Storage.Service
       const sync = yield* SyncEvent.Service
       const snapshot = yield* Snapshot.Service
+      const history = yield* SessionHistory.Service
 
       const createNext = Effect.fn("Session.createNext")(function* (input: {
         id?: SessionID
@@ -522,6 +528,11 @@ export const layer: Layer.Layer<Service, never, Bus.Service | Storage.Service | 
             info: session,
           })
         }
+        yield* history.invalidate(sessionID)
+        yield* db((d) => {
+          d.delete(SessionRevisionTable).where(eq(SessionRevisionTable.session_id, sessionID)).run()
+          d.delete(SessionHistoryChangeTable).where(eq(SessionHistoryChangeTable.session_id, sessionID)).run()
+        })
         yield* sync.remove(sessionID)
       })
 
@@ -755,7 +766,7 @@ export const layer: Layer.Layer<Service, never, Bus.Service | Storage.Service | 
         if (input.limit) {
           return MessageV2.page({ sessionID: input.sessionID, limit: input.limit, before: input.before }).items
         }
-        return Array.from(MessageV2.stream(input.sessionID)).reverse()
+        return Array.from(yield* history.read(input.sessionID))
       })
 
       const removeMessage = Effect.fn("Session.removeMessage")(function* (input: {
@@ -797,7 +808,9 @@ export const layer: Layer.Layer<Service, never, Bus.Service | Storage.Service | 
         sessionID: SessionID,
         predicate: (msg: MessageV2.WithParts) => boolean,
       ) {
-        for (const item of MessageV2.stream(sessionID)) {
+        const msgs = yield* history.read(sessionID)
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          const item = msgs[i]!
           if (predicate(item)) return Option.some(item)
         }
         return Option.none<MessageV2.WithParts>()
@@ -832,7 +845,7 @@ export const layer: Layer.Layer<Service, never, Bus.Service | Storage.Service | 
         findMessage,
       })
     }),
-  )
+  ).pipe(Layer.provideMerge(SessionHistory.layer))
 
 export const defaultLayer = layer.pipe(
   Layer.provide(Bus.layer),

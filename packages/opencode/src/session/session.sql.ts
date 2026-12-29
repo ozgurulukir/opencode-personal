@@ -91,6 +91,31 @@ export const PartTable = sqliteTable(
   ],
 )
 
+// Monotonic per-session revision advanced by SQLite triggers on every message
+// and part insert/update/delete (including cascades and out-of-band writers).
+// SessionHistory uses it to validate cached history without relying on
+// process-local counters or millisecond timestamps.
+export const SessionRevisionTable = sqliteTable("session_revision", {
+  session_id: text().primaryKey(),
+  revision: integer().notNull().default(0),
+})
+
+// Row-level change log written in the same transaction as the revision bump.
+// Lets SessionHistory patch only changed rows on an in-process write while
+// falling back to a full reload when the log has a gap or was pruned.
+export const SessionHistoryChangeTable = sqliteTable(
+  "session_history_change",
+  {
+    session_id: text().$type<SessionID>().notNull(),
+    revision: integer().notNull(),
+    table_name: text().notNull(),
+    row_id: text().$type<MessageID | PartID>().notNull(),
+    message_id: text().$type<MessageID>().notNull(),
+    op: text().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.session_id, table.revision] })],
+)
+
 export const TodoTable = sqliteTable(
   "todo",
   {

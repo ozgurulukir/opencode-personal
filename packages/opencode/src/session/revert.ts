@@ -139,7 +139,6 @@ export const layer = Layer.effect(
         const idx = target.parts.findIndex((part) => part.id === partID)
         if (idx >= 0) {
           const removeParts = target.parts.slice(idx)
-          target.parts = target.parts.slice(0, idx)
           for (const part of removeParts) {
             yield* sync.run(MessageV2.Event.PartRemoved, {
               sessionID,

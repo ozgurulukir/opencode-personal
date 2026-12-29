@@ -2,6 +2,7 @@ import path from "path"
 import os from "os"
 import { SessionID, MessageID } from "./schema"
 import { MessageV2 } from "./message-v2"
+import { SessionHistory } from "./history"
 import * as Log from "@opencode-ai/core/util/log"
 import { SessionRevert } from "./revert"
 import * as Session from "./session"
@@ -87,6 +88,7 @@ export const engineLayer = Layer.effect(
     const bus = yield* Bus.Service
     const status = yield* SessionStatus.Service
     const sessions = yield* Session.Service
+    const history = yield* SessionHistory.Service
     const agents = yield* Agent.Service
     const provider = yield* Provider.Service
     const processor = yield* SessionProcessor.Service
@@ -287,6 +289,7 @@ export const engineLayer = Layer.effect(
             ops,
             cachedToolSchema,
             sync,
+            history,
           },
           input.sessionID,
         ),
@@ -317,7 +320,7 @@ export const engineLayer = Layer.effect(
             return ""
           }
           return yield* predict(
-            { config, sessions, agents, provider, signal: controller.signal, status },
+            { config, history, agents, provider, signal: controller.signal, status },
             input,
           ).pipe(
             Effect.ensuring(

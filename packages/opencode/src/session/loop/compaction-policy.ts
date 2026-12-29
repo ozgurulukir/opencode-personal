@@ -84,6 +84,7 @@ export function pruneAndCheckTurnCompaction(
   return Effect.gen(function* () {
     const slog = elog.with({ sessionID: input.sessionID })
 
+    let tokens = input.lastFinished.tokens
     // Prune only for regular finished turns — a summary turn's output IS
     // the compaction, there is nothing to prune underneath it.
     if (input.lastFinished.summary !== true) {
@@ -96,7 +97,7 @@ export function pruneAndCheckTurnCompaction(
         Effect.catch(() => Effect.succeed(0)),
       )
       if (pruned > 0) {
-        input.lastFinished.tokens = CompactionTrigger.adjustTokensAfterPrune(input.lastFinished.tokens, pruned)
+        tokens = CompactionTrigger.adjustTokensAfterPrune(tokens, pruned)
       }
     }
 
@@ -105,7 +106,7 @@ export function pruneAndCheckTurnCompaction(
       CompactionTrigger.shouldCompactAfterTurn({
         cfg,
         model: input.model,
-        tokens: input.lastFinished.tokens,
+        tokens,
         summary: input.lastFinished.summary === true,
         continueTurn: input.isCurrentTurnContinue,
       })

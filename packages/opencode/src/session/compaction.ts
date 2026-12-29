@@ -6,6 +6,7 @@ import { SessionID, MessageID, PartID } from "./schema"
 import { Provider } from "@/provider/provider"
 import { ProviderTransform } from "@/provider/transform"
 import { MessageV2 } from "./message-v2"
+import { SessionHistory } from "./history"
 import { Token } from "@/util/token"
 import * as Log from "@opencode-ai/core/util/log"
 import { SessionProcessor } from "./processor"
@@ -192,12 +193,14 @@ export const layer: Layer.Layer<
   | SessionProcessor.Service
   | Provider.Service
   | SyncEvent.Service
+  | SessionHistory.Service
 > = Layer.effect(
   Service,
   Effect.gen(function* () {
     const bus = yield* Bus.Service
     const config = yield* Config.Service
     const session = yield* Session.Service
+    const sessionHistory = yield* SessionHistory.Service
     const agents = yield* Agent.Service
     const plugin = yield* Plugin.Service
     const processors = yield* SessionProcessor.Service
@@ -581,7 +584,7 @@ export const layer: Layer.Layer<
           const summary =
             result === "continue"
               ? summaryText(
-                  (yield* session.messages({ sessionID: input.sessionID })).find((item) => item.info.id === msg.id) ?? {
+                  (yield* sessionHistory.get({ sessionID: input.sessionID, messageID: msg.id })) ?? {
                     info: msg,
                     parts: [],
                   },

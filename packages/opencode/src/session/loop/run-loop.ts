@@ -8,6 +8,7 @@
 import { Effect, Exit, Scope } from "effect"
 import * as EffectLogger from "@opencode-ai/core/effect/logger"
 import { MessageV2 } from "../message-v2"
+import { SessionHistory } from "../history"
 import { MessageID, SessionID } from "../schema"
 import * as Session from "../session"
 import { Agent } from "@/agent/agent"
@@ -74,6 +75,7 @@ export interface RunLoopDeps {
   ops: () => Effect.Effect<TaskPromptOps>
   cachedToolSchema: CachedToolSchema
   sync: SyncEvent.Interface
+  history: SessionHistory.Interface
 }
 
 export const runLoop: (deps: RunLoopDeps, sessionID: SessionID) => Effect.Effect<MessageV2.WithParts> = Effect.fn(
@@ -94,7 +96,7 @@ export const runLoop: (deps: RunLoopDeps, sessionID: SessionID) => Effect.Effect
       yield* deps.status.set(sessionID, { type: "busy" })
       yield* slog.info("loop", { step })
 
-      let msgs = yield* MessageV2.filterCompactedEffect(sessionID)
+      let msgs: MessageV2.WithParts[] = Array.from(yield* deps.history.compacted(sessionID))
 
       const {
         user: lastUser,
@@ -294,6 +296,10 @@ export const runLoop: (deps: RunLoopDeps, sessionID: SessionID) => Effect.Effect
           msgs = wrapMessageContinuation(msgs, lastFinished.id)
         }
 
+        // Plugin transforms may mutate message/part objects in place; clone the
+        // loop's working copy so cached history stays immutable while plugin
+        // edits still apply to the model conversion below.
+        msgs = structuredClone(msgs)
         yield* deps.plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs })
 
         const cfg = yield* deps.config.get()

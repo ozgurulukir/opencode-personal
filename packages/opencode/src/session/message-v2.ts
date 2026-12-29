@@ -168,14 +168,14 @@ export const cursor = {
   },
 }
 
-const info = (row: typeof MessageTable.$inferSelect) =>
+export const info = (row: typeof MessageTable.$inferSelect) =>
   ({
     ...row.data,
     id: row.id,
     sessionID: row.session_id,
   }) as Info
 
-const part = (row: typeof PartTable.$inferSelect) =>
+export const part = (row: typeof PartTable.$inferSelect) =>
   ({
     ...row.data,
     id: row.id,

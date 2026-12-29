@@ -18,17 +18,16 @@ import { Agent } from "@/agent/agent"
 import { Provider } from "@/provider/provider"
 import { cleanPrediction, PREDICT_NUDGE, PREDICT_SYSTEM } from "../prompt/predict"
 import { MessageV2 } from "../message-v2"
+import { SessionHistory } from "../history"
 import { SessionID } from "../schema"
-import { Session } from "../session"
 import { SessionStatus } from "../status"
 
 const elog = EffectLogger.create({ service: "session.prompt" })
 
 // Ghost prediction is best-effort: bound how much history we decode and how
-// many output tokens a single request can burn, even on long sessions. Most
-// turns fit in one 50-message page; if a turn has more assistant steps than
-// that, page backwards (capped by PREDICT_MAX_PAGES) until the real user
-// message is found. A hard cap keeps worst-case reads bounded.
+// many output tokens a single request can burn, even on long sessions. Only
+// the newest PREDICT_HISTORY_LIMIT * PREDICT_MAX_PAGES messages are considered
+// so worst-case reads stay bounded.
 const PREDICT_HISTORY_LIMIT = 50
 const PREDICT_MAX_PAGES = 4
 const PREDICT_MAX_OUTPUT_TOKENS = 256
@@ -36,7 +35,7 @@ const PREDICT_TOOL_OUTPUT_MAX_CHARS = 2_000
 
 export interface PredictDeps {
   config: Config.Interface
-  sessions: Session.Interface
+  history: SessionHistory.Interface
   agents: Agent.Interface
   provider: Provider.Interface
   signal?: AbortSignal
@@ -57,35 +56,17 @@ export const predict = Effect.fn("SessionPrompt.predict")(function* (
 
   const real = (m: MessageV2.WithParts) =>
     m.info.role === "user" && !m.parts.every((p) => "synthetic" in p && p.synthetic)
-  let before: string | undefined
-  const pages: MessageV2.WithParts[][] = []
-  let history: MessageV2.WithParts[] = []
-  let userIdx = -1
-  for (let page = 0; page < PREDICT_MAX_PAGES; page++) {
-    if (deps.signal?.aborted) return ""
-    const items = yield* deps.sessions.messages({
-      sessionID: input.sessionID,
-      limit: PREDICT_HISTORY_LIMIT,
-      ...(before ? { before } : {}),
-    })
-    if (items.length === 0) break
-    pages.push(items)
-    // Keep all paged windows in chronological order so the latest assistant
-    // step and any in-flight assistant after the user are still visible.
-    history = pages.length === 1 ? items : pages.slice().reverse().flat()
-    // ⚡ Bolt Optimization: Using backward loop instead of .findLastIndex() to avoid GC pressure and O(N) traversal overhead
-    for (let i = history.length - 1; i >= 0; i--) {
-      if (real(history[i])) {
-        userIdx = i
-        break
-      }
+  const lastUserIndex = (msgs: readonly MessageV2.WithParts[]) => {
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (real(msgs[i])) return i
     }
-    if (userIdx !== -1) break
-    // No real user in this window: page backwards past the assistant steps of
-    // a long turn. A short page means no older messages remain.
-    if (items.length < PREDICT_HISTORY_LIMIT) break
-    before = MessageV2.cursor.encode({ id: items[0].info.id })
+    return -1
   }
+  // Bounded newest-first tail (at most 200 messages, matching the previous
+  // 4-page cap). A later full read extends the partial cache on demand.
+  const history = yield* deps.history.tail(input.sessionID, PREDICT_HISTORY_LIMIT * PREDICT_MAX_PAGES)
+  if (deps.signal?.aborted) return ""
+  const userIdx = lastUserIndex(history)
   if (userIdx === -1) return ""
   const lastUser = history[userIdx]
   if (lastUser.info.role !== "user") return ""
