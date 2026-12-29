@@ -749,7 +749,7 @@ export const layer: Layer.Layer<
           Effect.catch(() =>
             Effect.gen(function* () {
               const { from, to } = MessageV2.boundarySnapshots(sessionID)
-              if (!from || !to) return [] as Snapshot.FileDiff[]
+              if (!from || !to || from === to) return [] as Snapshot.FileDiff[]
               const diffs = yield* snapshot.diffFull(from, to)
               yield* storage.write(["session_diff", sessionID], diffs).pipe(Effect.ignore)
               return diffs

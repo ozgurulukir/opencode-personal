@@ -183,6 +183,7 @@ function stubCompactionLayer() {
     create: () => Effect.void,
     process: () => Effect.succeed("stop" as const),
     prune: () => Effect.succeed(0),
+    stats: () => Effect.succeed({ pruneCalls: 0, pruneScans: 0 }),
   })
   return { layer }
 }

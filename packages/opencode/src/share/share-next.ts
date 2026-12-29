@@ -17,7 +17,8 @@ import * as Log from "@opencode-ai/core/util/log"
 import { SessionShareTable } from "./share.sql"
 
 const log = Log.create({ service: "share-next" })
-const envDisabled = process.env["OPENCODE_DISABLE_SHARE"] === "true" || process.env["OPENCODE_DISABLE_SHARE"] === "1"
+const isEnvDisabled = () =>
+  process.env["OPENCODE_DISABLE_SHARE"] === "true" || process.env["OPENCODE_DISABLE_SHARE"] === "1"
 
 // Bounded retry cadence for a failed flush: one attempt per delay entry. When
 // attempts are exhausted the payload stays queued and the next lifecycle event
@@ -56,6 +57,7 @@ type State = {
   syncing: Set<SessionID>
   pendingSync: Set<SessionID>
   flushing: Set<SessionID>
+  watching: boolean
 }
 
 type Data =
@@ -132,7 +134,7 @@ export const layer = Layer.effect(
     const session = yield* Session.Service
 
     const isDisabled = Effect.gen(function* () {
-      return envDisabled || (yield* cfg.get()).share === "disabled"
+      return isEnvDisabled() || (yield* cfg.get()).share === "disabled"
     })
 
     function schedule(sessionID: SessionID, scope: Scope.Closeable) {
@@ -174,10 +176,8 @@ export const layer = Layer.effect(
 
     const syncMessages = Effect.fn("ShareNext.syncMessages")(function* (sessionID: SessionID) {
       // Unshared sessions must not pay for a full hydrated history read on
-      // every lifecycle/stream event. Watchers are always installed (state can
-      // materialize via remove() while disabled) and gate per call instead:
-      // getCached DB-loads the share row on a cache miss, create() refreshes
-      // the cache entry, and remove() deletes it.
+      // every lifecycle/stream event. getCached DB-loads the share row on a
+      // cache miss, create() refreshes the cache entry, and remove() deletes it.
       if (yield* isDisabled) return
       const share = yield* getCached(sessionID)
       if (!share) return
@@ -223,6 +223,7 @@ export const layer = Layer.effect(
           syncing: new Set(),
           pendingSync: new Set(),
           flushing: new Set(),
+          watching: false,
         }
 
         yield* Effect.addFinalizer(() =>
@@ -234,15 +235,28 @@ export const layer = Layer.effect(
                 cache.syncing.clear()
                 cache.pendingSync.clear()
                 cache.flushing.clear()
+                cache.watching = false
               }),
             ),
           ),
         )
 
-        // Watchers are installed unconditionally: state may first materialize
-        // via remove() while sharing is disabled, and a watcher-less state
-        // would never recover if sharing is later re-enabled. Every handler
-        // gates on isDisabled (and the cached share) before doing any work.
+        return cache
+      }),
+    )
+
+    // Disabled instances install no watchers at all. create() (and init() on a
+    // later boot with sharing enabled) calls this to install them lazily, so
+    // toggling config at runtime followed by create() still recovers.
+    const ensureWatchers = (): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        const s = yield* InstanceState.get(state)
+        if (s.watching) return
+        if (yield* isDisabled) return
+        // Claim before the first suspension so concurrent init()/create()
+        // cannot install duplicate subscriptions on the same scope.
+        s.watching = true
+
         const watch = <D extends { type: string }>(
           def: D,
           fn: (evt: { properties: any }) => Effect.Effect<void, unknown>,
@@ -257,43 +271,50 @@ export const layer = Layer.effect(
                 ),
               ),
             ),
-            Effect.forkScoped,
+            Effect.forkIn(s.scope),
           )
 
-        yield* watch(SessionEvent.Updated.Sync, (evt) =>
-          Effect.gen(function* () {
-            const sessionID = evt.properties.sessionID ?? evt.properties.info?.id
-            if (!sessionID) return
-            if (yield* isDisabled) return
-            if (!(yield* getCached(sessionID))) return
-            const info = yield* session.get(sessionID)
-            yield* sync(sessionID, [{ type: "session", data: info }])
-          }),
+        let installed = false
+        yield* Effect.gen(function* () {
+          yield* watch(SessionEvent.Updated.Sync, (evt) =>
+            Effect.gen(function* () {
+              const sessionID = evt.properties.sessionID ?? evt.properties.info?.id
+              if (!sessionID) return
+              if (yield* isDisabled) return
+              if (!(yield* getCached(sessionID))) return
+              const info = yield* session.get(sessionID)
+              yield* sync(sessionID, [{ type: "session", data: info }])
+            }),
+          )
+          for (const def of [
+            SessionEvent.Prompted.Sync,
+            SessionEvent.Synthetic.Sync,
+            SessionEvent.Shell.Started.Sync,
+            SessionEvent.Shell.Ended.Sync,
+            SessionEvent.Step.Started.Sync,
+            SessionEvent.Step.Ended.Sync,
+            SessionEvent.Step.Failed.Sync,
+            SessionEvent.Text.Ended.Sync,
+            SessionEvent.Reasoning.Ended.Sync,
+            SessionEvent.Tool.Success.Sync,
+            SessionEvent.Tool.Failed.Sync,
+            SessionEvent.Compaction.Ended.Sync,
+          ]) {
+            yield* watch(def, (evt) => syncMessages(evt.properties.sessionID))
+          }
+          yield* watch(SessionEvent.DiffUpdated.Sync, (evt) =>
+            sync(evt.properties.sessionID, [{ type: "session_diff", data: evt.properties.diff }]),
+          )
+          yield* watch(SessionEvent.Deleted.Sync, (evt) => remove(evt.properties.sessionID))
+          installed = true
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (!installed) s.watching = false
+            }),
+          ),
         )
-        for (const def of [
-          SessionEvent.Prompted.Sync,
-          SessionEvent.Synthetic.Sync,
-          SessionEvent.Shell.Started.Sync,
-          SessionEvent.Shell.Ended.Sync,
-          SessionEvent.Step.Started.Sync,
-          SessionEvent.Step.Ended.Sync,
-          SessionEvent.Step.Failed.Sync,
-          SessionEvent.Text.Ended.Sync,
-          SessionEvent.Reasoning.Ended.Sync,
-          SessionEvent.Tool.Success.Sync,
-          SessionEvent.Tool.Failed.Sync,
-          SessionEvent.Compaction.Ended.Sync,
-        ]) {
-          yield* watch(def, (evt) => syncMessages(evt.properties.sessionID))
-        }
-        yield* watch(SessionEvent.DiffUpdated.Sync, (evt) =>
-          sync(evt.properties.sessionID, [{ type: "session_diff", data: evt.properties.diff }]),
-        )
-        yield* watch(SessionEvent.Deleted.Sync, (evt) => remove(evt.properties.sessionID))
-
-        return cache
-      }),
-    )
+      })
 
     const request = Effect.fn("ShareNext.request")(function* () {
       const headers: Record<string, string> = {}
@@ -432,9 +453,7 @@ export const layer = Layer.effect(
     })
 
     const init = Effect.fn("ShareNext.init")(function* () {
-      // Materialize state (and its watchers) even while disabled so a later
-      // re-enable takes effect without waiting for create()/remove().
-      yield* InstanceState.get(state)
+      yield* ensureWatchers()
     })
 
     const url = Effect.fn("ShareNext.url")(function* () {
@@ -463,6 +482,7 @@ export const layer = Layer.effect(
       )
       const s = yield* InstanceState.get(state)
       s.shared.set(sessionID, result)
+      yield* ensureWatchers()
       yield* full(sessionID).pipe(
         Effect.catchCause((cause) =>
           Effect.sync(() => {

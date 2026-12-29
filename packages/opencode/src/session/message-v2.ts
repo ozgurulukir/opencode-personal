@@ -217,12 +217,18 @@ function providerMeta(metadata: Record<string, any> | undefined) {
   return Object.keys(rest).length > 0 ? rest : undefined
 }
 
-export const toModelMessagesEffect = Effect.fnUntraced(function* (
+function buildUIMessages(
   input: WithParts[],
   model: Provider.Model,
   options?: { stripMedia?: boolean; toolOutputMaxChars?: number },
 ) {
   const result: UIMessage[] = []
+  // Maps each input message index to its starting index in `result`, so
+  // converted model messages can be sliced by input-message boundary.
+  const boundaries: number[] = []
+  const push = (msg: UIMessage) => {
+    if (msg.parts.some((part) => part.type !== "step-start")) result.push(msg)
+  }
   const toolNames = new Set<string>()
   // Track media from tool results that need to be injected as user messages
   // for providers that don't support that media type in tool results.
@@ -271,6 +277,7 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
   }
 
   for (const msg of input) {
+    boundaries.push(result.length)
     if (msg.parts.length === 0) continue
 
     if (msg.info.role === "user") {
@@ -316,7 +323,7 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
           })
         }
       }
-      if (userMessage.parts.length > 0) result.push(userMessage)
+      if (userMessage.parts.length > 0) push(userMessage)
     }
 
     if (msg.info.role === "assistant") {
@@ -462,11 +469,11 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
         }
       }
       if (assistantMessage.parts.length > 0) {
-        result.push(assistantMessage)
+        push(assistantMessage)
         // Inject pending media as a user message for providers that don't support
         // media (images, PDFs) in tool results
         if (media.length > 0) {
-          result.push({
+          push({
             id: MessageID.ascending(),
             role: "user",
             parts: [
@@ -487,17 +494,52 @@ export const toModelMessagesEffect = Effect.fnUntraced(function* (
     }
   }
 
+  boundaries.push(result.length)
   const tools = Object.fromEntries(Array.from(toolNames).map((toolName) => [toolName, { toModelOutput }]))
+  return { result, boundaries, tools }
+}
 
+export const toModelMessagesEffect = Effect.fnUntraced(function* (
+  input: WithParts[],
+  model: Provider.Model,
+  options?: { stripMedia?: boolean; toolOutputMaxChars?: number },
+) {
+  const { result, tools } = buildUIMessages(input, model, options)
   return yield* Effect.promise(() =>
-    convertToModelMessages(
-      result.filter((msg) => msg.parts.some((part) => part.type !== "step-start")),
-      {
-        //@ts-expect-error (convertToModelMessages expects a ToolSet but only actually needs tools[name]?.toModelOutput)
-        tools,
-      },
-    ),
+    convertToModelMessages(result, {
+      //@ts-expect-error (convertToModelMessages expects a ToolSet but only actually needs tools[name]?.toModelOutput)
+      tools,
+    }),
   )
+})
+
+/**
+ * Converts once and returns per-input-message offsets into the resulting
+ * `ModelMessage[]`, so suffixes of `input` can be estimated by slicing without
+ * re-running conversion for each dropped prefix.
+ */
+export const toModelMessagesWithOffsetsEffect = Effect.fnUntraced(function* (
+  input: WithParts[],
+  model: Provider.Model,
+  options?: { stripMedia?: boolean; toolOutputMaxChars?: number },
+) {
+  const { result, boundaries, tools } = buildUIMessages(input, model, options)
+  const messages: ModelMessage[] = []
+  const offsets = Array.from({ length: input.length + 1 }, () => 0)
+  for (let i = 0; i < input.length; i++) {
+    offsets[i] = messages.length
+    for (let j = boundaries[i]; j < boundaries[i + 1]; j++) {
+      const chunk = yield* Effect.promise(() =>
+        convertToModelMessages([result[j]], {
+          //@ts-expect-error (convertToModelMessages expects a ToolSet but only actually needs tools[name]?.toModelOutput)
+          tools,
+        }),
+      )
+      messages.push(...chunk)
+    }
+  }
+  offsets[input.length] = messages.length
+  return { messages, offsets }
 })
 
 export function page(input: { sessionID: SessionID; limit: number; before?: string }) {

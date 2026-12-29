@@ -157,7 +157,13 @@ export function isRealUserTurn(msg: MessageV2.WithParts): msg is MessageV2.WithP
   return true
 }
 
+export interface Stats {
+  pruneCalls: number
+  pruneScans: number
+}
+
 export interface Interface {
+  readonly stats: () => Effect.Effect<Stats>
   readonly prune: (input: { sessionID: SessionID }) => Effect.Effect<number>
   readonly process: (input: {
     parentID: MessageID
@@ -207,6 +213,26 @@ export const layer: Layer.Layer<
     const provider = yield* Provider.Service
     const sync = yield* SyncEvent.Service
     const todo = yield* Effect.serviceOption(Todo.Service)
+    const pruneRevisions = yield* InstanceState.make(
+      Effect.fn("SessionCompaction.pruneRevisions")(() =>
+        Effect.gen(function* () {
+          const revisions = new Map<SessionID, number>()
+          const stats: Stats = { pruneCalls: 0, pruneScans: 0 }
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              revisions.clear()
+              stats.pruneCalls = 0
+              stats.pruneScans = 0
+            }),
+          )
+          return { revisions, stats }
+        }),
+      ),
+    )
+    const stats = Effect.fn("SessionCompaction.stats")(function* () {
+      const state = yield* InstanceState.get(pruneRevisions)
+      return { ...state.stats }
+    })
 
     const estimate = Effect.fn("SessionCompaction.estimate")(function* (input: {
       messages: MessageV2.WithParts[]
@@ -248,6 +274,14 @@ export const layer: Layer.Layer<
       const cfg = yield* config.get()
       const cc = ContextBudget.compactionConfig(cfg)
       if (!cc.prune) return 0
+      // Revision is bumped by SQLite triggers on every message/part write,
+      // including prune's own `time.compacted` updates. Skipping when unchanged
+      // avoids rescanning history when no new tool output arrived.
+      const state = yield* InstanceState.get(pruneRevisions)
+      state.stats.pruneCalls++
+      const before = yield* sessionHistory.revision(input.sessionID)
+      if (state.revisions.get(input.sessionID) === before) return 0
+      state.stats.pruneScans++
       log.info("pruning")
 
       let total = 0
@@ -282,6 +316,7 @@ export const layer: Layer.Layer<
       }
 
       log.info("found", { pruned, total })
+      let result = 0
       if (pruned > cc.pruneMinimumTokens) {
         const now = Date.now()
         const updated: MessageV2.ToolPart[] = []
@@ -295,9 +330,12 @@ export const layer: Layer.Layer<
           yield* session.updateParts(updated)
         }
         log.info("pruned", { count: toPrune.length, tokens: pruned })
-        return pruned
+        result = pruned
       }
-      return 0
+      // Record the post-write revision so our own compaction marks do not
+      // trigger another scan on the next model call.
+      state.revisions.set(input.sessionID, yield* sessionHistory.revision(input.sessionID))
+      return result
     })
 
     const processCompaction = Effect.fn("SessionCompaction.process")(function* (input: {
@@ -469,28 +507,42 @@ export const layer: Layer.Layer<
         const summarizerCapacity = Math.max(1000, ContextBudget.usable(cfg, model) - maxSummaryTokens)
         const msgs = structuredClone(selected.head)
         yield* plugin.trigger("experimental.chat.messages.transform", {}, { messages: msgs })
-        // Memoizes the last conversion so the summarizer input reuses the one
-        // planHead already estimated instead of repeating the (potentially
-        // large) head conversion + stringify.
+        // Converts `msgs` once per toolOutputMaxChars and estimates each suffix
+        // by slicing the converted ModelMessage[], avoiding a full re-conversion
+        // per dropped message in planHead.
         const buildSummarizerMessages = (target: Provider.Model, capacity: number) =>
           Effect.gen(function* () {
-            let last:
-              { head: MessageV2.WithParts[]; chars: number; tokens: number; modelMessages: ModelMessage[] } | undefined
-            const estimateHead = (head: MessageV2.WithParts[], toolOutputMaxChars: number) => {
-              if (last && last.head === head && last.chars === toolOutputMaxChars) return Effect.succeed(last.tokens)
+            const converted = new Map<number, { messages: ModelMessage[]; offsets: number[] }>()
+            const conversion = (chars: number) => {
+              const hit = converted.get(chars)
+              if (hit) return Effect.succeed(hit)
               return Effect.map(
-                MessageV2.toModelMessagesEffect(head, target, { stripMedia: true, toolOutputMaxChars }),
-                (modelMessages) => {
-                  last = {
-                    head,
-                    chars: toolOutputMaxChars,
-                    tokens: Token.estimate(JSON.stringify(modelMessages)),
-                    modelMessages,
-                  }
-                  return last.tokens
+                MessageV2.toModelMessagesWithOffsetsEffect(msgs, target, {
+                  stripMedia: true,
+                  toolOutputMaxChars: chars,
+                }),
+                (result) => {
+                  converted.set(chars, result)
+                  return result
                 },
               )
             }
+            // planHead drops oldest messages with slice(1), so `head` is always
+            // a suffix of `msgs`; verify identity defensively before slicing.
+            const isSuffix = (head: MessageV2.WithParts[]) => {
+              const dropped = msgs.length - head.length
+              return dropped >= 0 && (dropped === 0 || head[0]?.info.id === msgs[dropped]?.info.id)
+            }
+            const suffixMessages = (head: MessageV2.WithParts[], chars: number) =>
+              isSuffix(head)
+                ? Effect.map(conversion(chars), ({ messages, offsets }) =>
+                    messages.slice(offsets[msgs.length - head.length]),
+                  )
+                : MessageV2.toModelMessagesEffect(head, target, { stripMedia: true, toolOutputMaxChars: chars })
+            const estimateHead = (head: MessageV2.WithParts[], toolOutputMaxChars: number) =>
+              Effect.map(suffixMessages(head, toolOutputMaxChars), (modelMessages) =>
+                Token.estimate(JSON.stringify(modelMessages)),
+              )
             const headPlan = yield* CompactionShared.planHead({
               head: msgs,
               promptTokens: Token.estimate(nextPrompt),
@@ -505,18 +557,7 @@ export const layer: Layer.Layer<
                 summarizerCapacity: capacity,
               })
             }
-            // The final head is identical to planHead's last estimate input, so
-            // the memo above always hits; the fallback covers the degenerate empty-head case.
-            const memo =
-              last && last.head === headPlan.head && last.chars === headPlan.toolOutputMaxChars
-                ? last.modelMessages
-                : undefined
-            const modelMessages =
-              memo ??
-              (yield* MessageV2.toModelMessagesEffect(headPlan.head, target, {
-                stripMedia: true,
-                toolOutputMaxChars: headPlan.toolOutputMaxChars,
-              }))
+            const modelMessages = yield* suffixMessages(headPlan.head, headPlan.toolOutputMaxChars)
             return [...modelMessages, { role: "user", content: [{ type: "text", text: nextPrompt }] }] as ModelMessage[]
           })
 
@@ -845,6 +886,7 @@ export const layer: Layer.Layer<
     })
 
     return Service.of({
+      stats,
       prune,
       process: processCompaction,
       create,

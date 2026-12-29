@@ -11,6 +11,7 @@ import { NodeFileSystem } from "@effect/platform-node"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
 import { Global } from "@opencode-ai/core/global"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
+import { ChildProcessSpawner } from "effect/process"
 import { Effect, Layer } from "effect"
 import { FetchHttpClient } from "effect/http"
 import { Agent as AgentSvc } from "../../src/agent/agent"
@@ -56,6 +57,7 @@ export const summaryStub = Layer.succeed(
     summarize: () => Effect.void,
     diff: () => Effect.succeed([]),
     computeDiff: () => Effect.succeed([]),
+    stats: () => Effect.succeed({ calls: 0, commits: 0, diffPairs: [] }),
   }),
 )
 
@@ -120,13 +122,18 @@ export const embeddingStub = Layer.succeed(EmbeddingService, {
 
 const statusLayer = SessionStatus.layer.pipe(Layer.provideMerge(Bus.layer), Layer.provide(SyncEvent.defaultLayer))
 const runLayer = SessionRunState.layer.pipe(Layer.provide(statusLayer))
-const infraLayer = Layer.mergeAll(NodeFileSystem.layer, CrossSpawnSpawner.defaultLayer)
 
 export interface AppLayerOptions {
   /** Layer providing LLM.Service (real, queue stub, …). */
   llm: Layer.Layer<any, any, any>
   /** Layer providing SessionSummary.Service. Defaults to the no-op stub. */
   summary?: Layer.Layer<any, any, any>
+  /** Layer providing Snapshot.Service. Defaults to Snapshot.defaultLayer. */
+  snapshot?: Layer.Layer<Snapshot.Service>
+  /** Layer providing SessionRevert.Service. Defaults to SessionRevert.defaultLayer. */
+  revert?: Layer.Layer<any, any, any>
+  /** Layer providing ChildProcessSpawner. Defaults to CrossSpawnSpawner.defaultLayer. */
+  spawner?: Layer.Layer<ChildProcessSpawner.ChildProcessSpawner>
   /** Extra top-level layers merged alongside SessionPrompt (e.g. TestLLMServer). */
   extra?: Layer.Layer<any, any, any>[]
   /**
@@ -144,9 +151,10 @@ export interface AppLayerOptions {
  */
 export function appLayer(options: AppLayerOptions) {
   const summary = options.summary ?? summaryStub
+  const infraLayer = Layer.mergeAll(NodeFileSystem.layer, options.spawner ?? CrossSpawnSpawner.defaultLayer)
   const deps = Layer.mergeAll(
     Session.defaultLayer,
-    Snapshot.defaultLayer,
+    options.snapshot ?? Snapshot.defaultLayer,
     options.llm,
     Env.defaultLayer,
     AgentSvc.defaultLayer,
@@ -186,7 +194,7 @@ export function appLayer(options: AppLayerOptions) {
   )
   const compact = SessionCompaction.layer.pipe(Layer.provideMerge(proc), Layer.provideMerge(deps))
   const prompt = SessionPrompt.layer.pipe(
-    Layer.provide(SessionRevert.defaultLayer),
+    Layer.provide(options.revert ?? SessionRevert.defaultLayer),
     Layer.provide(Image.defaultLayer),
     Layer.provide(summary),
     Layer.provideMerge(runLayer),

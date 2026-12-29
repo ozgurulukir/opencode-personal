@@ -34,6 +34,7 @@ const summary = Layer.succeed(
     summarize: () => Effect.void,
     diff: () => Effect.succeed([]),
     computeDiff: () => Effect.succeed([]),
+    stats: () => Effect.succeed({ calls: 0, commits: 0, diffPairs: [] }),
   }),
 )
 

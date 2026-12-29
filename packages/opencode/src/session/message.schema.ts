@@ -7,7 +7,7 @@ import { namedSchemaError } from "@/util/named-schema-error"
 import { NonNegativeInt } from "@opencode-ai/core/schema"
 import { zod } from "@opencode-ai/core/effect-zod"
 import { LSP } from "@/lsp/lsp"
-import { Snapshot } from "@/snapshot"
+import { FileDiff } from "@/snapshot/schema"
 import * as ProviderError from "@/provider/error"
 
 // ── Errors ──────────────────────────────────────────────────────────────────
@@ -333,7 +333,7 @@ const _User = Schema.Struct({
     Schema.Struct({
       title: Schema.optional(Schema.String),
       body: Schema.optional(Schema.String),
-      diffs: Schema.Array(Snapshot.FileDiff),
+      diffs: Schema.Array(FileDiff),
     }),
   ),
   agent: Schema.String,

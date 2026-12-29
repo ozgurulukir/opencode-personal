@@ -1,8 +1,7 @@
-import { Cause, Duration, Effect, Layer, Schedule, Schema, Semaphore, Context, Stream } from "effect"
+import { Cause, Duration, Effect, Layer, Schedule, Semaphore, Context, Stream } from "effect"
 import { ChildProcess, ChildProcessSpawner } from "effect/process"
 import { formatPatch, structuredPatch } from "@opencode-ai/diff-wasm"
 import path from "path"
-import z from "zod"
 import { CrossSpawnSpawner } from "@opencode-ai/core/cross-spawn-spawner"
 import { InstanceState } from "@/effect/instance-state"
 import { AppFileSystem } from "@opencode-ai/core/filesystem"
@@ -10,29 +9,11 @@ import { Hash } from "@opencode-ai/core/util/hash"
 import { Config } from "@/config/config"
 import { Global } from "@opencode-ai/core/global"
 import * as Log from "@opencode-ai/core/util/log"
-import { NonNegativeInt, withStatics } from "@opencode-ai/core/schema"
-import { zod } from "@opencode-ai/core/effect-zod"
 import { parseNameStatus, parseNumstat } from "./parse"
+import { SessionStatus } from "@/session/status"
+import { FileDiff, Patch } from "./schema"
 
-export const Patch = Schema.Struct({
-  hash: Schema.String,
-  files: Schema.mutable(Schema.Array(Schema.String)),
-}).pipe(withStatics((s) => ({ zod: zod(s) })))
-export type Patch = typeof Patch.Type
-
-export const FileDiff = Schema.Struct({
-  // Optional because legacy/imported `summary_diffs` on disk may omit
-  // file details and patch text. Required Schema rejected the whole
-  // session response and broke session loading on Desktop.
-  file: Schema.optional(Schema.String),
-  patch: Schema.optional(Schema.String),
-  additions: Schema.Finite,
-  deletions: Schema.Finite,
-  status: Schema.optional(Schema.Literals(["added", "deleted", "modified"])),
-})
-  .annotate({ identifier: "SnapshotFileDiff" })
-  .pipe(withStatics((s) => ({ zod: zod(s) })))
-export type FileDiff = typeof FileDiff.Type
+export { FileDiff, Patch }
 
 const log = Log.create({ service: "snapshot" })
 const prune = "7.days"
@@ -65,13 +46,14 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Sn
 export const layer: Layer.Layer<
   Service,
   never,
-  AppFileSystem.Service | ChildProcessSpawner.ChildProcessSpawner | Config.Service
+  AppFileSystem.Service | ChildProcessSpawner.ChildProcessSpawner | Config.Service | SessionStatus.Service
 > = Layer.effect(
   Service,
   Effect.gen(function* () {
     const fs = yield* AppFileSystem.Service
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner
     const config = yield* Config.Service
+    const status = yield* SessionStatus.Service
     const locks = new Map<string, Semaphore.Semaphore>()
 
     const lock = (key: string) => {
@@ -91,6 +73,9 @@ export const layer: Layer.Layer<
           gitdir: path.join(Global.Path.data, "snapshot", ctx.project.id, Hash.fast(ctx.worktree)),
           vcs: ctx.project.vcs,
           lastHash: undefined as string | undefined,
+          excludePath: undefined as string | undefined,
+          excludeText: undefined as string | undefined,
+          diffCache: new Map<string, FileDiff[]>(),
         }
 
         const args = (cmd: string[]) => ["--git-dir", state.gitdir, "--work-tree", state.worktree, ...cmd]
@@ -201,27 +186,32 @@ export const layer: Layer.Layer<
           return (yield* config.get()).snapshot !== false
         })
 
+        // The source repo's exclude path is stable for the life of an instance;
+        // resolving it once removes a `git rev-parse` spawn from every track().
         const excludes = Effect.fnUntraced(function* () {
+          if (state.excludePath !== undefined) return state.excludePath
           const result = yield* git(["rev-parse", "--path-format=absolute", "--git-path", "info/exclude"], {
             cwd: state.worktree,
           })
           const file = result.text.trim()
-          if (!file) return
-          if (!(yield* exists(file))) return
-          return file
+          state.excludePath = file || undefined
+          return state.excludePath
         })
 
         const sync = Effect.fnUntraced(function* (list: string[] = []) {
           const file = yield* excludes()
           const target = path.join(state.gitdir, "info", "exclude")
           const text = [
-            file ? (yield* read(file)).trimEnd() : "",
+            file && (yield* exists(file)) ? (yield* read(file)).trimEnd() : "",
             ...list.filter((item) => !/[\r\n]/.test(item)).map((item) => `/${item.replaceAll("\\", "/")}`),
           ]
             .filter(Boolean)
             .join("\n")
+          const content = text ? `${text}\n` : ""
+          if (state.excludeText === content && (yield* exists(target))) return
           yield* fs.ensureDir(path.join(state.gitdir, "info")).pipe(Effect.orDie)
-          yield* fs.writeFileString(target, text ? `${text}\n` : "").pipe(Effect.orDie)
+          yield* fs.writeFileString(target, content).pipe(Effect.orDie)
+          state.excludeText = content
         })
 
         const add = Effect.fnUntraced(function* () {
@@ -293,11 +283,20 @@ export const layer: Layer.Layer<
           return all.length
         })
 
+        const active = Effect.fnUntraced(function* () {
+          return Array.from((yield* status.list()).values()).some((s) => s.type !== "idle")
+        })
+
         const cleanup = Effect.fnUntraced(function* () {
+          // Never hold the snapshot write lock for `git gc` while a prompt is
+          // active: step track() would queue behind it. The hourly repeat
+          // retries once the instance is idle.
+          if (yield* active()) return
           return yield* locked(
             Effect.gen(function* () {
               if (!(yield* enabled())) return
               if (!(yield* exists(state.gitdir))) return
+              if (yield* active()) return
               const result = yield* git(args(["gc", `--prune=${prune}`]), { cwd: state.worktree })
               if (result.code !== 0) {
                 log.warn("cleanup failed", {
@@ -825,7 +824,26 @@ export const layer: Layer.Layer<
           Effect.forkScoped,
         )
 
-        const diffFull = (from: string, to: string) => diffFullFn(from, to).pipe(Effect.orDie)
+        const DIFF_CACHE_LIMIT = 16
+        const diffFull = (from: string, to: string) =>
+          Effect.gen(function* () {
+            // Identical content-addressed trees have an empty diff.
+            if (from === to) return [] as FileDiff[]
+            const key = `${from}:${to}`
+            const hit = state.diffCache.get(key)
+            if (hit) {
+              // Refresh LRU recency.
+              state.diffCache.delete(key)
+              state.diffCache.set(key, hit)
+              return hit
+            }
+            const result = yield* diffFullFn(from, to)
+            state.diffCache.set(key, result)
+            if (state.diffCache.size > DIFF_CACHE_LIMIT) {
+              state.diffCache.delete(state.diffCache.keys().next().value!)
+            }
+            return result
+          }).pipe(Effect.orDie)
 
         return { cleanup, track, patch, diffNames, restore, revert, diff, diffFull }
       }),
@@ -867,6 +885,9 @@ export const defaultLayer = layer.pipe(
   Layer.provide(CrossSpawnSpawner.defaultLayer),
   Layer.provide(AppFileSystem.defaultLayer),
   Layer.provide(Config.defaultLayer),
+  // Provide the same SessionStatus layer used by AppLayer / httpapi server so
+  // the cleanup guard sees active prompts instead of an absent service.
+  Layer.provide(SessionStatus.defaultLayer),
 )
 
 export * as Snapshot from "."

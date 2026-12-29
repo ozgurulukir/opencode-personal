@@ -88,6 +88,7 @@ export const runLoop: (deps: RunLoopDeps, sessionID: SessionID) => Effect.Effect
   let titleForked = false
   let consecutiveAutoCompactions = 0
   let lastPrunedId: MessageID | undefined
+  let lastUserID: MessageID | undefined
   const session = yield* deps.sessions.get(sessionID).pipe(Effect.orDie)
   const runScope = yield* Scope.make()
 
@@ -111,6 +112,7 @@ export const runLoop: (deps: RunLoopDeps, sessionID: SessionID) => Effect.Effect
       }
 
       if (!lastUser) throw new Error("No user message found in stream. This should never happen.")
+      lastUserID = lastUser.id
 
       const lastAssistantMsg = msgs.findLast(
         (msg) => msg.info.role === "assistant" && msg.info.id === lastAssistant?.id,
@@ -218,8 +220,7 @@ export const runLoop: (deps: RunLoopDeps, sessionID: SessionID) => Effect.Effect
 
       // Count only iterations that reach the model call: subtask, compaction
       // and prune iterations above `continue` without one and must not
-      // consume the agent's step budget. The step===1 summary fork below
-      // stays tied to the first model turn; the title fork runs before the
+      // consume the agent's step budget. The title fork runs before the
       // task branches above so a compaction stop cannot lose it.
       step++
 
@@ -286,11 +287,6 @@ export const runLoop: (deps: RunLoopDeps, sessionID: SessionID) => Effect.Effect
             },
           })
         }
-
-        if (step === 1)
-          yield* deps.summary
-            .summarize({ sessionID, messageID: lastUser.id })
-            .pipe(Effect.ignore, Effect.forkIn(runScope))
 
         if (step > 1 && lastFinished) {
           msgs = wrapMessageContinuation(msgs, lastFinished.id)
@@ -410,6 +406,9 @@ export const runLoop: (deps: RunLoopDeps, sessionID: SessionID) => Effect.Effect
     }
   }).pipe(Effect.ensuring(Scope.close(runScope, Exit.void)))
 
-  yield* deps.compaction.prune({ sessionID }).pipe(Effect.ignore)
+  // One coalesced summary/diff commit per turn after the final step. The
+  // pre-call prune on the next prompt covers any remaining compacted state,
+  // so no exit prune is needed here.
+  if (lastUserID) yield* deps.summary.summarize({ sessionID, messageID: lastUserID })
   return yield* lastAssistant({ sessions: deps.sessions }, sessionID)
 })

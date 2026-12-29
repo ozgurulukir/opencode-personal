@@ -1,5 +1,5 @@
 import { MessageID, SessionID } from "@/session/schema"
-import { Snapshot } from "@/snapshot"
+import { FileDiff } from "@/snapshot/schema"
 import { NonNegativeInt } from "@opencode-ai/core/schema"
 import { EventV2 } from "./event"
 import { FileAttachment, Prompt } from "./session-prompt"
@@ -444,7 +444,7 @@ export const DiffUpdated = EventV2.define({
   version: 1,
   schema: {
     ...Base,
-    diff: Schema.Array(Snapshot.FileDiff),
+    diff: Schema.Array(FileDiff),
   },
 })
 export type DiffUpdated = Schema.Schema.Type<typeof DiffUpdated>

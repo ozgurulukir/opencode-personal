@@ -1,4 +1,4 @@
-import { Cause, Deferred, Effect, Exit, Layer, Context, Scope } from "effect"
+import { Cause, Deferred, Effect, Exit, Layer, Context } from "effect"
 import * as Stream from "effect/Stream"
 import { Agent } from "@/agent/agent"
 import { Bus } from "@/bus"
@@ -16,7 +16,6 @@ import { PartID } from "./schema"
 import type { SessionID } from "./schema"
 import { SessionRetry } from "./retry"
 import { SessionStatus } from "./status"
-import { SessionSummary } from "./summary"
 import type { Provider } from "@/provider/provider"
 import { Question } from "@/question"
 import { errorMessage } from "@/util/error"
@@ -96,7 +95,6 @@ export const layer: Layer.Layer<
   | Permission.Service
   | Plugin.Service
   | Image.Service
-  | SessionSummary.Service
   | SessionStatus.Service
   | SyncEvent.Service
 > = Layer.effect(
@@ -110,8 +108,6 @@ export const layer: Layer.Layer<
     const llm = yield* LLM.Service
     const permission = yield* Permission.Service
     const plugin = yield* Plugin.Service
-    const summary = yield* SessionSummary.Service
-    const scope = yield* Scope.Scope
     const status = yield* SessionStatus.Service
     const image = yield* Image.Service
     const sync = yield* SyncEvent.Service
@@ -475,30 +471,28 @@ export const layer: Layer.Layer<
             })
             yield* session.updateMessage(ctx.assistantMessage)
             if (ctx.snapshot) {
-              // track() just refreshed the index to `completedSnapshot`, so diff the two
-              // trees directly instead of re-staging via patch() (saves an add() pass).
-              const patch =
-                completedSnapshot != null
-                  ? yield* snapshot.diffNames(ctx.snapshot, completedSnapshot)
-                  : yield* snapshot.patch(ctx.snapshot)
-              if (patch.files.length) {
-                yield* session.updatePart({
-                  id: PartID.ascending(),
-                  messageID: ctx.assistantMessage.id,
-                  sessionID: ctx.sessionID,
-                  type: "patch",
-                  hash: patch.hash,
-                  files: patch.files,
-                })
+              // Content-addressed tree hashes: equal means the step made no
+              // file changes, so skip diffNames entirely (no git spawn).
+              if (completedSnapshot !== ctx.snapshot) {
+                // track() just refreshed the index to `completedSnapshot`, so diff the two
+                // trees directly instead of re-staging via patch() (saves an add() pass).
+                const patch =
+                  completedSnapshot != null
+                    ? yield* snapshot.diffNames(ctx.snapshot, completedSnapshot)
+                    : yield* snapshot.patch(ctx.snapshot)
+                if (patch.files.length) {
+                  yield* session.updatePart({
+                    id: PartID.ascending(),
+                    messageID: ctx.assistantMessage.id,
+                    sessionID: ctx.sessionID,
+                    type: "patch",
+                    hash: patch.hash,
+                    files: patch.files,
+                  })
+                }
               }
               ctx.snapshot = undefined
             }
-            yield* summary
-              .summarize({
-                sessionID: ctx.sessionID,
-                messageID: ctx.assistantMessage.parentID,
-              })
-              .pipe(Effect.ignore, Effect.forkIn(scope))
             if (
               shouldCompactAfterTurn({
                 cfg: yield* config.get(),
@@ -782,7 +776,6 @@ export const defaultLayer = Layer.suspend(() =>
     Layer.provide(LLM.defaultLayer),
     Layer.provide(Permission.defaultLayer),
     Layer.provide(Plugin.defaultLayer),
-    Layer.provide(SessionSummary.defaultLayer),
     Layer.provide(SessionStatus.defaultLayer),
     Layer.provide(Image.defaultLayer),
     Layer.provide(Bus.layer),

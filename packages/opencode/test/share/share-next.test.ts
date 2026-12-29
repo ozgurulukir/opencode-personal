@@ -53,17 +53,38 @@ function live(client: HttpClient.HttpClient) {
   )
 }
 
-function wired(client: HttpClient.HttpClient, sessionLayer: Layer.Layer<Session.Service> = Session.defaultLayer) {
+function countingBusLayer(count: { subscribes: number }) {
+  return Layer.effect(
+    Bus.Service,
+    Bus.Service.use((real) =>
+      Effect.succeed(
+        Bus.Service.of({
+          ...real,
+          subscribe: (def) => {
+            count.subscribes++
+            return real.subscribe(def)
+          },
+        }),
+      ),
+    ),
+  ).pipe(Layer.provide(Bus.layer))
+}
+
+function wired(
+  client: HttpClient.HttpClient,
+  sessionLayer: Layer.Layer<Session.Service> = Session.defaultLayer,
+  busLayer: Layer.Layer<Bus.Service> = Bus.layer,
+) {
   const http = Layer.succeed(HttpClient.HttpClient, client)
   return Layer.mergeAll(
-    Bus.layer,
+    busLayer,
     ShareNext.layer,
     sessionLayer,
     AccountRepo.layer,
     NodeFileSystem.layer,
     CrossSpawnSpawner.defaultLayer,
   ).pipe(
-    Layer.provide(Bus.layer),
+    Layer.provide(busLayer),
     Layer.provide(Account.layer.pipe(Layer.provide(AccountRepo.layer), Layer.provide(http))),
     // provideMerge so the test body shares ShareNext's Config instance and can
     // toggle `share` at runtime via cfg.update().
@@ -209,6 +230,49 @@ describe("ShareNext", () => {
         }).pipe(Effect.provide(wired(client, trackingSessionLayer(count))))
       },
       { config: { share: "disabled", enterprise: { url: "https://legacy-share.example.com" } } },
+    ),
+  )
+
+  it.live("share disabled installs zero watchers", () =>
+    provideTmpdirInstance(
+      () => {
+        const count = { messages: 0, subscribes: 0 }
+        const client = HttpClient.make(() => Effect.die("unexpected http call"))
+        return Effect.gen(function* () {
+          const shareNext = yield* ShareNext.Service
+          yield* shareNext.init()
+          yield* Effect.sleep(300)
+          expect(count.subscribes).toBe(0)
+        }).pipe(Effect.provide(wired(client, trackingSessionLayer(count), countingBusLayer(count))))
+      },
+      { config: { share: "disabled", enterprise: { url: "https://legacy-share.example.com" } } },
+    ),
+  )
+
+  it.live("OPENCODE_DISABLE_SHARE installs zero watchers", () =>
+    provideTmpdirInstance(
+      () => {
+        const previous = process.env["OPENCODE_DISABLE_SHARE"]
+        process.env["OPENCODE_DISABLE_SHARE"] = "true"
+        return Effect.gen(function* () {
+          const count = { messages: 0, subscribes: 0 }
+          const client = HttpClient.make(() => Effect.die("unexpected http call"))
+          return yield* Effect.gen(function* () {
+            const shareNext = yield* ShareNext.Service
+            yield* shareNext.init()
+            yield* Effect.sleep(300)
+            expect(count.subscribes).toBe(0)
+          }).pipe(Effect.provide(wired(client, trackingSessionLayer(count), countingBusLayer(count))))
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (previous === undefined) delete process.env["OPENCODE_DISABLE_SHARE"]
+              else process.env["OPENCODE_DISABLE_SHARE"] = previous
+            }),
+          ),
+        )
+      },
+      { config: { enterprise: { url: "https://legacy-share.example.com" } } },
     ),
   )
 
